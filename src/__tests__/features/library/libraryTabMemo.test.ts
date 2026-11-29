@@ -95,7 +95,9 @@ describe("props tab dari library.tsx — stabil untuk komparator default memo", 
     expect(library).toContain("const playlistItems: PlaylistItem[] = useMemo(");
     expect(library).toContain("const handleSongPress = useCallback(");
     expect(library).toContain("const handlePlaylistPress = useCallback(");
-    expect(library).toContain("const favoriteIdSet = useMemo(");
+    // FAV-1: favoriteIdSet dibaca langsung dari store (cermin Set) —
+    // bukan lagi useMemo dari array favoriteIds.
+    expect(library).toContain("useLibraryStore((s) => s.favoriteIdSet)");
   });
 
   it("tab menerima array memo + primitif + callback stabil (bukan inline)", () => {

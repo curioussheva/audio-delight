@@ -50,9 +50,10 @@ describe("playlist node render", () => {
   test("useFavorites: selector turunan + shallow, bukan array tracks utuh", () => {
     const src = read("../../../features/favorites/hooks/useFavorites.ts");
     expect(src).toContain('import { shallow } from "zustand/shallow"');
-    expect(src).toContain(
-      "state.tracks.filter((t) => t.isFavorite).map((t) => t.id),",
-    );
+    // FAV-1: favoriteIds dari Set store (bukan filter tracks O(n) tiap
+    // selector run); isFavorite = Set.has O(1).
+    expect(src).toContain("[...state.favoriteIdSet]");
+    expect(src).toContain("favoriteIdSet.has(songId)");
     expect(src).toContain("selectFavorites(state.tracks) as Song[],");
     expect(src).toContain("shallow,");
     expect(src).not.toContain("useLibraryStore((state) => state.tracks)");
