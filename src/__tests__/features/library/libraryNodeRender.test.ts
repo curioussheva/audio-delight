@@ -594,3 +594,42 @@ describe("LIB-50 — refresh tidak memotong tracks ke halaman 1", () => {
     }
   });
 });
+
+describe("Header 3 tombol — pill enrichment pindah ke baris stats (2026-11-30)", () => {
+  const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+
+  it("badge Enhance tidak lagi di bar header LibraryHeader", () => {
+    // Guard JSX badge lama hanya ada sekali di file — sekarang gerbangnya
+    // jadi `if` di EnrichmentStatsRow, bukan JSX di header.
+    expect(library).not.toContain(
+      "{!isScanning && hasPendingEnrichment && unenrichedCount > 0 && (",
+    );
+    // Stats header tanpa sufiks "• N pending".
+    expect(library).not.toContain("unenrichedCount} pending");
+    expect(library).toContain(
+      "{totalTracks} tracks • {artistsCount} artists",
+    );
+  });
+
+  it("EnrichmentStatsRow: komponen memo sendiri di bawah header", () => {
+    expect(library).toContain(
+      "const EnrichmentStatsRow = memo(function EnrichmentStatsRow",
+    );
+    expect(library).toContain(
+      "<EnrichmentStatsRow onEnhanceMetadata={handleEnhanceMetadata} />",
+    );
+    // Kondisi tampil SAMA dengan badge lama.
+    expect(library).toContain(
+      "if (isScanning || !hasPendingEnrichment || unenrichedCount <= 0) {",
+    );
+    // Pill yang sama (ikon + angka) + teks penjelas.
+    expect(library).toContain('accessibilityLabel="Enhance metadata"');
+    expect(library).toContain("lagu belum diperkaya");
+  });
+
+  it("jaring pengaman susut di tengah: headerCenter flexShrink + numberOfLines", () => {
+    expect(library).toContain("flexShrink: 1,");
+    expect(library).toContain("minWidth: 0,");
+    expect(library).toContain("numberOfLines={1}");
+  });
+});

@@ -190,13 +190,12 @@ function useDebouncedValue<T>(value: T, delayMs: number, active: boolean): T {
 // Sekarang komponen `memo` sendiri yang melanggan potongannya sendiri:
 // - `tracks` → hitungan "N tracks • N artists" (selectLibraryStats,
 //   ter-debounce 2 dtk selama enrichment — SEL-1);
-// - `unenrichedCount` + `enrichmentQueueSize` (via useEnrichmentCounts,
-//   hanya hitungan — tanpa objek progres) → "N pending" + badge
-//   Enhance — berubah saat enrichment maju, dan HANYA header yang
-//   bangun karenanya (tick `enrichmentProgress` tidak membangunkan
-//   header);
-// - flag scan (via useScanFlags) → tombol scan AUTO/SCAN, badge
-//   disembunyikan + filter dimatikan saat scan jalan.
+// - flag scan (via useScanFlags) → tombol scan AUTO/SCAN, filter
+//   dimatikan saat scan jalan.
+// Hitungan pending + badge Enhance TIDAK lagi di sini: bar header 360 dp
+// hanya muat 3 tombol aksi (Search/Filter/Scan) — pill enrichment
+// (ikon + angka) mendorong Filter + Scan keluar layar (2026-11-30).
+// Keduanya pindah ke EnrichmentStatsRow, baris stats di bawah header.
 // Prop dari layar hanya state lokal pencarian/filter (berubah saat user
 // mengetik/mengganti filter — saat itulah header memang harus bangun) +
 // handler yang stabil (useCallback). JSX dipindah verbatim dari
@@ -210,7 +209,6 @@ interface LibraryHeaderProps {
   setFilterType: React.Dispatch<
     React.SetStateAction<"all" | "lossless" | "hi-res">
   >;
-  onEnhanceMetadata: () => void;
   onManualRescan: () => void;
   onCancelScan: () => void;
 }
@@ -222,7 +220,6 @@ const LibraryHeader = memo(function LibraryHeader({
   onToggleSearch,
   filterType,
   setFilterType,
-  onEnhanceMetadata,
   onManualRescan,
   onCancelScan,
 }: LibraryHeaderProps) {
@@ -240,7 +237,6 @@ const LibraryHeader = memo(function LibraryHeader({
   const debouncedTracks = useDebouncedValue(tracks, 2000, isEnriching);
   const stats = useMemo(() => selectLibraryStats(debouncedTracks), [debouncedTracks]);
   const { isManualScanning, isAutoScanning } = useScanFlags();
-  const { unenrichedCount, hasPendingEnrichment } = useEnrichmentCounts();
   const isScanning = isManualScanning || isAutoScanning;
   const { totalTracks = 0, artistsCount = 0 } = stats || {};
 
@@ -278,12 +274,19 @@ const LibraryHeader = memo(function LibraryHeader({
       <DrawerMenuButton />
 
       <View style={s.headerCenter}>
-        <Text style={[s.headerTitle, { color: colors.text.primary }]}>
+        <Text
+          style={[s.headerTitle, { color: colors.text.primary }]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           LIBRARY
         </Text>
-        <Text style={[s.headerStats, { color: colors.text.tertiary }]}>
+        <Text
+          style={[s.headerStats, { color: colors.text.tertiary }]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           {totalTracks} tracks • {artistsCount} artists
-          {unenrichedCount > 0 && ` • ${unenrichedCount} pending`}
         </Text>
       </View>
 
@@ -297,21 +300,6 @@ const LibraryHeader = memo(function LibraryHeader({
         >
           <Search size={22} color={colors.text.primary} strokeWidth={2} />
         </TouchableOpacity>
-
-        {!isScanning && hasPendingEnrichment && unenrichedCount > 0 && (
-          <TouchableOpacity
-            onPress={onEnhanceMetadata}
-            hitSlop={12}
-            style={s.headerIconBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Enhance metadata"
-          >
-            <View style={s.enhanceBadge}>
-              <Sparkles size={18} color={colors.status.success} />
-              <Text style={s.enhanceBadgeText}>{unenrichedCount}</Text>
-            </View>
-          </TouchableOpacity>
-        )}
 
         {/* Fase 3 Library: tombol filter memakai mekanisme ON/OFF
             yang sama dengan shuffle/repeat Player (d0ddf23d) — ON =
@@ -382,6 +370,55 @@ const LibraryHeader = memo(function LibraryHeader({
   );
 });
 
+// ── EnrichmentStatsRow (2026-11-30 — header 3 tombol) ────────────────────
+// Baris stats enrichment DI BAWAH header: pill Enhance (ikon Sparkles +
+// angka, perilaku + label aksesibilitas SAMA dengan badge lama) + teks
+// "lagu belum diperkaya". Komponen `memo` sendiri yang melanggan
+// hitungannya sendiri (useEnrichmentCounts — hanya hitungan, tanpa objek
+// progres) — pola yang sama dengan LibraryHeader: tick
+// `enrichmentProgress` tidak membangunkan baris ini, dan baris ini tidak
+// membangunkan layar. Tampil hanya bila kondisi lama yang sama:
+// bukan saat scan + ada yang belum diperkaya.
+interface EnrichmentStatsRowProps {
+  onEnhanceMetadata: () => void;
+}
+
+const EnrichmentStatsRow = memo(function EnrichmentStatsRow({
+  onEnhanceMetadata,
+}: EnrichmentStatsRowProps) {
+  const { theme } = useTheme();
+  const { colors } = theme;
+  const s = useMemo(() => createStyles(colors), [colors]);
+
+  const { isManualScanning, isAutoScanning } = useScanFlags();
+  const { unenrichedCount, hasPendingEnrichment } = useEnrichmentCounts();
+  const isScanning = isManualScanning || isAutoScanning;
+
+  if (isScanning || !hasPendingEnrichment || unenrichedCount <= 0) {
+    return null;
+  }
+
+  return (
+    <View style={s.enrichRow}>
+      <TouchableOpacity
+        onPress={onEnhanceMetadata}
+        hitSlop={12}
+        style={s.headerIconBtn}
+        accessibilityRole="button"
+        accessibilityLabel="Enhance metadata"
+      >
+        <View style={s.enhanceBadge}>
+          <Sparkles size={18} color={colors.status.success} />
+          <Text style={s.enhanceBadgeText}>{unenrichedCount}</Text>
+        </View>
+      </TouchableOpacity>
+      <Text style={[s.enrichRowText, { color: colors.text.tertiary }]}>
+        lagu belum diperkaya
+      </Text>
+    </View>
+  );
+});
+
 export default function LibraryScreen() {
   const insets = useSafeAreaInsets();
   const { theme } = useTheme();
@@ -399,10 +436,10 @@ export default function LibraryScreen() {
   // Sekarang layar hanya melanggan potongan yang mengubah STRUKTUR-nya:
   // tab aktif, daftar lagu, dan flag boolean scan (berubah hanya saat
   // scan mulai/selesai — bukan tiap tick). Angka progres TIDAK ada di
-  // sini: bar/pill progres dilanggan LibraryTabBar sendiri, badge
-  // pending + hitungan header dilanggan LibraryHeader sendiri, chip
-  // status dilanggan ScanStatusBar sendiri. Tick progres tidak lagi
-  // menyentuh layar ini.
+  // sini: bar/pill progres dilanggan LibraryTabBar sendiri, hitungan
+  // header dilanggan LibraryHeader sendiri, pill + hitungan pending
+  // dilanggan EnrichmentStatsRow sendiri, chip status dilanggan
+  // ScanStatusBar sendiri. Tick progres tidak lagi menyentuh layar ini.
   const activeTab = useLibraryStore((s) => s.activeTab);
   const setActiveTab = useLibraryStore((s) => s.setActiveTab);
   const tracks = useLibraryStore((s) => s.tracks);
@@ -872,8 +909,8 @@ export default function LibraryScreen() {
   }, [isManualScanning, isAutoScanning, manualRescan, showToast]);
 
   // Guard baca hitungan lewat getState() (bukan langganan): layar tidak
-  // boleh bangun tiap unenrichedCount berubah — badge-nya hidup di
-  // LibraryHeader, yang melanggan hitungan itu sendiri.
+  // boleh bangun tiap unenrichedCount berubah — pill-nya hidup di
+  // EnrichmentStatsRow, yang melanggan hitungan itu sendiri.
   const handleEnhanceMetadata = useCallback(() => {
     if (useLibraryStore.getState().unenrichedCount === 0) return;
     setShowEnrichModal(true);
@@ -1440,11 +1477,14 @@ export default function LibraryScreen() {
           onToggleSearch={toggleSearch}
           filterType={filterType}
           setFilterType={setFilterType}
-          onEnhanceMetadata={handleEnhanceMetadata}
           onManualRescan={handleManualRescan}
           onCancelScan={cancelScan}
         />
       </View>
+
+      {/* Baris stats enrichment (2026-11-30 — header 3 tombol): pill
+          Enhance pindah dari bar header ke sini. */}
+      <EnrichmentStatsRow onEnhanceMetadata={handleEnhanceMetadata} />
 
       {/* Active Filter Indicator */}
       {filterType !== "all" && !showSearch && (
@@ -1585,6 +1625,12 @@ const createStyles = (colors: any) =>
     },
     headerCenter: {
       alignItems: "center",
+      // 2026-11-30 (header 3 tombol): bar header 360 dp hanya muat
+      // 3 tombol aksi + judul + stats (325,1 dp tanpa sufiks pending,
+      // lebih 5,1 dp) — tengah boleh menyusut 5 dp, stats terpotong
+      // satu-dua huruf, bukan mendorong tombol keluar layar lagi.
+      flexShrink: 1,
+      minWidth: 0,
     },
     headerTitle: {
       fontSize: 16,
@@ -1647,6 +1693,23 @@ const createStyles = (colors: any) =>
       fontSize: 12,
       fontFamily: FONT_FAMILY.bold,
       color: colors.status.success,
+    },
+    // 2026-11-30 (header 3 tombol): baris stats enrichment — pill
+    // Enhance yang dulu di bar header (ikon + angka) pindah ke sini
+    // supaya Filter + Scan kembali muat di layar 360 dp. Kondisi
+    // tampilnya SAMA dengan badge lama: bukan saat scan, ada yang
+    // belum diperkaya. Angka tetap kelihatan di pill; teks di
+    // sampingnya hanya penjelas ("lagu belum diperkaya").
+    enrichRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 20,
+      paddingBottom: 8,
+    },
+    enrichRowText: {
+      fontSize: 12,
+      fontFamily: FONT_FAMILY.medium,
     },
     // (Fase 3 Library: searchBar/searchInput dihapus — SearchInput
     // bersama yang dipakai, gayanya dari buildSearchInputStyles.)
