@@ -1266,7 +1266,12 @@ export default function LibraryScreen() {
           <PlaylistList
             playlists={playlistItems}
             smartPlaylists={smartItems}
-            favoriteCount={tracks.filter((t) => isFavorite(t.id)).length}
+            // FAV-3: favoriteIds SUDAH diturunkan dari tracks (useFavorites)
+            // — panjangnya identik dengan tracks.filter(isFavorite).length,
+            // jadi ini murni hemat O(n)→O(1) per render, BUKAN hitungan
+            // yang lebih benar: favorit di luar halaman termuat tetap
+            // tidak terhitung (itu butuh COUNT dari DB, di luar butir ini).
+            favoriteCount={favoriteIds.length}
             onPlaylistPress={handlePlaylistPress}
             onCreateNew={handleCreatePlaylist}
             onImportM3U={handleImportM3U}

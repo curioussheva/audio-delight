@@ -479,6 +479,17 @@ describe("useScanProgress dipecah — tiap pemakai hanya melanggan kelompoknya",
   });
 });
 
+describe("FAV-3 — favoriteCount = favoriteIds.length (O(1), bukan filter O(n))", () => {
+  const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+
+  it("PlaylistList menerima favoriteIds.length, bukan tracks.filter(...).length", () => {
+    expect(library).toContain("favoriteCount={favoriteIds.length}");
+    expect(library).not.toContain(
+      "tracks.filter((t) => isFavorite(t.id)).length",
+    );
+  });
+});
+
 describe("LIB-52 — pencarian tab Library lewat SQL + debounce", () => {
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
 
