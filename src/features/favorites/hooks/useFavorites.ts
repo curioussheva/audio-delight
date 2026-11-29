@@ -18,17 +18,22 @@ import { Song } from "@/shared/types/audio";
  * tab Songs, Song Detail, detail view, player — melihat nilai yang sama.
  */
 export const useFavorites = () => {
+  // FAV-1: isFavorite = Set.has(id) O(1) — Set `favoriteIdSet` di
+  // store adalah cermin dari tracks.isFavorite (satu sumber kebenaran
+  // tetap tracks; Set dirawat di setTracks/toggleFavorite/updateTrack/
+  // clearLibrary). Dulu tiap isFavorite() memindai array favoriteIds
+  // O(n) — tiap baris daftar memindai seluruh favorit tiap render.
+  const favoriteIdSet = useLibraryStore((state) => state.favoriteIdSet);
   // Per-node render (2026-11-22): dulu hook ini melanggan SELURUH array
   // `tracks` + useMemo di atasnya — update track mana pun (enrichment,
   // rescan, toggle favorit lagu lain) mengganti identitas array dan
   // me-render ulang SEMUA pemakai hook ini (Player, Song Detail,
   // Playlist, tab Library) walau daftar favoritnya tidak berubah.
-  // Sekarang selector turunan + `shallow`: array hasil filter hanya
-  // dianggap berubah bila ISI-nya berubah (perbandingan per elemen,
-  // referensi track dipertahankan updateTrack/toggleFavorite) — jadi
-  // pemakai hanya bangun bila favoritnya sendiri berubah.
+  // Sekarang selector turunan + `shallow`: array hasil spread Set hanya
+  // dianggap berubah bila ISI-nya berubah (perbandingan per elemen) —
+  // jadi pemakai hanya bangun bila favoritnya sendiri berubah.
   const favoriteIds = useLibraryStore(
-    (state) => state.tracks.filter((t) => t.isFavorite).map((t) => t.id),
+    (state) => [...state.favoriteIdSet],
     shallow,
   );
   const favoriteSongs = useLibraryStore(
@@ -51,8 +56,8 @@ export const useFavorites = () => {
   );
 
   const isFavorite = useCallback(
-    (songId: string) => favoriteIds.includes(songId),
-    [favoriteIds],
+    (songId: string) => favoriteIdSet.has(songId),
+    [favoriteIdSet],
   );
 
   return {

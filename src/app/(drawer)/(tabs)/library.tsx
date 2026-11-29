@@ -508,12 +508,10 @@ export default function LibraryScreen() {
   const [smartLoading, setSmartLoading] = useState(false);
 
   // U-P1-18: detail view (Album/Artist/Genre/Folder/Format) menerima
-  // favoriteIds sebagai Set — dulu tidak pernah dioper, jadi semua hati
-  // jatuh ke default kosong. Set dibuat ulang hanya saat daftar berubah.
-  const favoriteIdSet = useMemo(
-    () => new Set(favoriteIds),
-    [favoriteIds],
-  );
+  // favoriteIds sebagai Set. FAV-1: baca Set store LANGSUNG (cermin
+  // tracks.isFavorite) — dulu dibuat ulang dari array favoriteIds
+  // tiap daftar berubah.
+  const favoriteIdSet = useLibraryStore((s) => s.favoriteIdSet);
 
   // ── Library Stats ──────────────────────────────────────────────────────────
   // Hitungan header ("N tracks • N artists") DULU dihitung di sini dari
