@@ -1,5 +1,5 @@
 // src/app/playlist.tsx
-import React, { useState, useCallback, useMemo, useEffect } from "react";
+import React, { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -139,11 +139,18 @@ export default function PlaylistsScreen() {
     };
   }, [selectedPlaylist, loadSmartPlaylist]);
 
+  // LIST-1 (mekanisme yang sama dengan Library): handleSongPress dulu
+  // menutup `selectedSongs` — komparator SongListItem mengabaikan
+  // onPress, jadi baris yang sama setelah antrean berganti (mis. lagu
+  // dihapus dari playlist, atau pindah playlist dengan lagu yang sama)
+  // bisa memutar dengan antrean playlist LAMA. Sekarang stabil via ref.
+  const selectedSongsRef = useRef(selectedSongs);
+  selectedSongsRef.current = selectedSongs;
   const handleSongPress = useCallback(
     (song: Song) => {
-      playSong(song, selectedSongs);
+      playSong(song, selectedSongsRef.current);
     },
-    [playSong, selectedSongs],
+    [playSong],
   );
 
   const handleDeletePlaylist = useCallback(() => {

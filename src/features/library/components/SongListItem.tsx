@@ -242,14 +242,20 @@ export const SongListItem = memo(
       </TouchableOpacity>
     );
   },
-  // Custom equality — cegah re-render yang tidak perlu
+  // Custom equality — cegah re-render yang tidak perlu.
+  // LIST-2: bandingkan REFERENSI item (mergeTrackList mempertahankan
+  // referensi lagu yang tak berubah) + onPress (LIST-1: identitasnya
+  // stabil via ref di induk; arrow baru tiap render akan selalu
+  // menggagalkan memo — lihat §4.1 laporan verifikasi ronde 3).
+  // colors dibandingkan by-reference: objek tema di-memo provider,
+  // identitasnya hanya berubah saat tema berganti.
   (prev, next) =>
-    prev.item.id === next.item.id &&
-    prev.item.artwork === next.item.artwork &&
+    prev.item === next.item &&
     prev.isNowPlaying === next.isNowPlaying &&
     prev.isFavorite === next.isFavorite &&
     prev.onRemove === next.onRemove &&
-    prev.colors.primary[500] === next.colors.primary[500],
+    prev.onPress === next.onPress &&
+    prev.colors === next.colors,
 );
 
 const styles = StyleSheet.create({

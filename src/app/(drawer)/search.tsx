@@ -1,5 +1,5 @@
 // src/app/search.tsx
-import React, { memo, useState, useEffect, useCallback } from "react";
+import React, { memo, useState, useEffect, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -106,17 +106,20 @@ export default function SearchScreen() {
     };
   }, [debouncedQuery, filterBy, searchNonce]);
 
-  // Handler tekan hasil — identitas hanya berubah bila daftar hasil
-  // berubah (bukan tiap render induk); baris memo di bawah mengabaikan
-  // callback ini di komparatornya, jadi baris diam saat induk render
-  // ulang karena ketikan yang tidak mengubah hasil baris itu.
+  // LIST-10: handler tekan hasil stabil via ref — dulu menutup
+  // `results` dan komparator baris mengabaikan onPress, jadi baris yang
+  // sama setelah ketikan berikutnya memutar antrean hasil LAMA. Sekarang
+  // identitas stabil (hanya berubah bila playSong berubah) dan antrean
+  // dibaca terbaru lewat ref; komparator ikut membandingkan onPress.
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
   const handleResultPress = useCallback(
     (song: Song) => {
       // Antrean = hasil pencarian saat ini; playSong menaruh lagu
       // yang di-tap di index 0 (reorder internal) seperti di Library.
-      playSong(song, results);
+      playSong(song, resultsRef.current);
     },
-    [playSong, results],
+    [playSong],
   );
 
   return (
@@ -367,9 +370,10 @@ export default function SearchScreen() {
 
 // ─── SearchResultRow ──────────────────────────────────────────────────────
 // Baris hasil pencarian, memo + komparator kustom ala GenreSongRow /
-// SongListItem: hanya field tampil + colors/spacing yang dibandingkan;
-// `onPress` diabaikan (identitasnya berubah tiap `results` berubah, tapi
-// perilakunya sama — tekan baris memutar lagu itu dengan antrean hasil).
+// SongListItem: hanya field tampil + colors/spacing yang dibandingkan,
+// plus onPress (LIST-10: identitasnya stabil via ref di induk, jadi
+// membandingkannya aman — dulu diabaikan karena arrow baru tiap
+// `results` berubah, dan antrean lama tertinggal di baris yang sama).
 // Tanpa ini tiap ketikan query me-render ulang SEMUA baris hasil yang
 // terlihat, walau datanya tidak berubah.
 const SearchResultRow = memo(
@@ -422,6 +426,7 @@ const SearchResultRow = memo(
     prev.item.artist === next.item.artist &&
     prev.item.album === next.item.album &&
     prev.item.duration === next.item.duration &&
+    prev.onPress === next.onPress &&
     prev.colors === next.colors &&
     prev.spacing === next.spacing,
 );

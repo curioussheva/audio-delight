@@ -84,6 +84,47 @@ describe("baris detail — handler tekan lagu stabil (pola GenreList)", () => {
   });
 });
 
+describe("LIST-1+LIST-2+LIST-10 — onPress stabil via ref + komparator referensi", () => {
+  it("SongListItem: komparator bandingkan referensi item + onPress + colors", () => {
+    const row = readSource(
+      "../../../features/library/components/SongListItem.tsx",
+    );
+    expect(row).toContain("prev.item === next.item");
+    expect(row).toContain("prev.onPress === next.onPress");
+    expect(row).toContain("prev.colors === next.colors");
+    expect(row).toContain("prev.onRemove === next.onRemove");
+    // Field tampil tidak lagi dibandingkan satu-satu (referensi item
+    // sudah cukup — mergeTrackList mempertahankan referensi lagu tak
+    // berubah). Jangan kembalikan perbandingan id/artwork di sini.
+    expect(row).not.toContain("prev.item.id === next.item.id");
+  });
+
+  it("Library: onPress stabil via filteredSourceRef + selectedSongsRef", () => {
+    const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+    expect(library).toContain("filteredSourceRef");
+    expect(library).toContain("selectedSongsRef");
+    expect(library).toContain("onPress={onSongPress}");
+    expect(library).toContain("onPress={onPlaylistSongPress}");
+    // Tidak ada lagi arrow inline yang menutup antrean saat itu.
+    expect(library).not.toContain("handleSongPress(item, filteredSource)");
+    expect(library).not.toContain("handleSongPress(item, selectedSongs)");
+  });
+
+  it("Playlist drawer: handleSongPress stabil via selectedSongsRef", () => {
+    const playlist = readSource("../../../app/(drawer)/playlist.tsx");
+    expect(playlist).toContain("selectedSongsRef");
+    expect(playlist).toContain("playSong(song, selectedSongsRef.current)");
+  });
+
+  it("Search: handleResultPress stabil via resultsRef + komparator ikut onPress", () => {
+    const search = readSource("../../../app/(drawer)/search.tsx");
+    expect(search).toContain("resultsRef");
+    expect(search).toContain("playSong(song, resultsRef.current)");
+    expect(search).toContain("prev.onPress === next.onPress");
+    expect(search).not.toContain("playSong(song, results)");
+  });
+});
+
 describe("detail playlist — onRemove stabil supaya komparator SongListItem hidup", () => {
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
 

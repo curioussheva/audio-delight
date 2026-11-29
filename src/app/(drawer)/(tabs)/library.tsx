@@ -1201,6 +1201,26 @@ export default function LibraryScreen() {
     playSong(track, queue);
   }, [playSong]);
 
+  // LIST-1: onPress stabil via ref — dulu renderSongItem memakai arrow
+  // inline yang menutup `filteredSource`/`selectedSongs`, tapi komparator
+  // SongListItem mengabaikan onPress, jadi baris yang sama (id sama)
+  // tetap memakai closure lama setelah filter/playlist berganti → ketuk
+  // lagu memutar dengan antrean LAMA. Sekarang handler stabil (identitas
+  // hanya berubah bila handleSongPress berubah) dan membaca sumber
+  // TERBARU lewat ref.
+  const filteredSourceRef = useRef(filteredSource);
+  filteredSourceRef.current = filteredSource;
+  const selectedSongsRef = useRef(selectedSongs);
+  selectedSongsRef.current = selectedSongs;
+  const onSongPress = useCallback(
+    (song: Song) => handleSongPress(song, filteredSourceRef.current),
+    [handleSongPress],
+  );
+  const onPlaylistSongPress = useCallback(
+    (song: Song) => handleSongPress(song, selectedSongsRef.current),
+    [handleSongPress],
+  );
+
   // ── Stabilisasi FlashList (lazyload-fix butir 2) ─────────────────────────
   // Dulu renderItem/keyExtractor/contentContainerStyle/refreshControl dibuat
   // ulang (inline) tiap render layar — FlashList (PureComponent) melihat
@@ -1224,21 +1244,13 @@ export default function LibraryScreen() {
         isNowPlaying={currentSongId === item.id}
         isFavorite={isFavorite(item.id)}
         colors={colors}
-        // Gunakan handleSongPress agar konsisten
-        onPress={() => {
-          handleSongPress(item, filteredSource);
-        }}
+        // LIST-1: onPress stabil (baca antrean terbaru lewat ref) —
+        // dulu arrow inline menutup filteredSource saat itu.
+        onPress={onSongPress}
         onToggleFavorite={toggleFavorite}
       />
     ),
-    [
-      currentSongId,
-      isFavorite,
-      colors,
-      handleSongPress,
-      toggleFavorite,
-      filteredSource,
-    ],
+    [currentSongId, isFavorite, colors, onSongPress, toggleFavorite],
   );
 
   const renderPlaylistSongItem = useCallback(
@@ -1248,9 +1260,9 @@ export default function LibraryScreen() {
         isNowPlaying={currentSongId === item.id}
         isFavorite={isFavorite(item.id)}
         colors={colors}
-        onPress={() => {
-          handleSongPress(item, selectedSongs);
-        }}
+        // LIST-1: onPress stabil (baca antrean terbaru lewat ref) —
+        // dulu arrow inline menutup selectedSongs saat itu.
+        onPress={onPlaylistSongPress}
         onToggleFavorite={toggleFavorite}
         // Item CRUD playlist: tombol × hanya untuk playlist DB —
         // "Lagu Disukai" + smart playlist bukan playlist, jadi tidak
@@ -1274,9 +1286,8 @@ export default function LibraryScreen() {
       currentSongId,
       isFavorite,
       colors,
-      handleSongPress,
+      onPlaylistSongPress,
       toggleFavorite,
-      selectedSongs,
       selectedPlaylist,
       handleRemoveSong,
     ],
