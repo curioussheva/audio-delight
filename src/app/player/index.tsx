@@ -437,6 +437,16 @@ export default function PlayerScreen() {
   const repeatOn = repeat !== "off";
   const toggleOnBackground = hexToRGBA(primaryColor, 0.15);
 
+  // LAYOUT-V4 (redesain Gemini, diverifikasi — #1): panel isi (judul,
+  // visualizer, kontrol) translusen 0.92 supaya gradien hangat kelihatan.
+  // Diukur worst-case atas SELURUH gradien (101 titik), 3 tema merek:
+  // teks 4.52–7.25, primary[500] 4.59–7.16, badge emas 4.59–10.31,
+  // ikon di atas disc 3.77–5.44 — semua lolos ambang (teks 4.5, ikon 3.0).
+  // Alpha 0.85 GAGAL (teks Noir 4.15, Porcelain 4.09). Header TIDAK ikut
+  // (tetap solid) — teks FALLBACK merah di Porcelain 4.18 di atas komposit
+  // 0.92, bahkan 4.34 di 0.95, di bawah 4.5.
+  const panelTranslucent = hexToRGBA(colors.background.primary, 0.92);
+
   // U-P1-20: jangan `return null` — layar hitam tanpa penjelasan saat
   // player dibuka tanpa lagu (deep link / antrean habis). Cabang ini tetap
   // SETELAH semua hook di atas (U-P0-4), hanya mengganti layar kosong
@@ -548,16 +558,17 @@ export default function PlayerScreen() {
   ].join(" · ");
 
   // LAYOUT-V3: ukuran sampul dari anggaran vertikal (playerLayout.ts) —
-  // tinggi layar − insets − chrome tetap 552 (−41 bila chip tampil),
-  // supaya header + judul + sampul + visualizer + kontrol + utilitas
-  // muat 1 layar tanpa scroll di portrait POCO M6 (360×800: 176,
-  // 393×873: 249). Dibatasi lebar (layar − 100) dan lantai 96.
+  // tinggi layar − insets − chrome tetap 568 (−41 ruang chip, SELALU
+  // direservasi — LAYOUT-V4 #8), supaya header + judul + sampul +
+  // visualizer + kontrol + utilitas muat 1 layar tanpa scroll di portrait
+  // POCO M6 (360×800: 119, 393×873: 192). Dibatasi lebar (layar − 100)
+  // dan lantai 96.
   const artSize = artworkSize(
     windowWidth,
     windowHeight,
     insets.top,
     insets.bottom,
-    !!(speedChip || tuningChip),
+    true,
   );
 
   return (
@@ -580,7 +591,9 @@ export default function PlayerScreen() {
             ikon/teks. Warna token dirancang untuk latar solid ini, bukan
             untuk gradien — terukur lolos WCAG di Noir/Ember/Porcelain
             (lihat player-fix-report.md). Pola yang sama dengan panel
-            solid FullLyricsView. */}
+            solid FullLyricsView. LAYOUT-V4: header TETAP solid, tidak ikut
+            translusen 0.92 panel isi — teks FALLBACK merah di Porcelain
+            4.18 < 4.5 di atas komposit (lihat panelTranslucent). */}
         <View
           style={[
             styles.header,
@@ -711,7 +724,7 @@ export default function PlayerScreen() {
           style={[
             styles.panel,
             styles.songInfoContainer,
-            { backgroundColor: colors.background.primary },
+            { backgroundColor: panelTranslucent },
           ]}
         >
           <View style={styles.songTextWrapper}>
@@ -765,6 +778,24 @@ export default function PlayerScreen() {
             ]}
           >
             <FullLyricsView />
+            {/* LAYOUT-V4 (#2): tombol tutup lirik — masuk lewat ketuk
+                sampul, keluar harus bisa dari tempat yang sama (dulu hanya
+                lewat tombol "Lirik" di bar utilitas bawah). */}
+            <TouchableOpacity
+              onPress={() => setShowLyrics(false)}
+              style={[
+                styles.lyricsCloseBtn,
+                {
+                  backgroundColor: colors.background.secondary,
+                  borderWidth: 1,
+                  borderColor: colors.border.medium,
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Tutup lirik"
+            >
+              <X size={20} color={textPrimary} />
+            </TouchableOpacity>
           </View>
         ) : (
           <View style={styles.artworkSection}>
@@ -844,7 +875,7 @@ export default function PlayerScreen() {
         <View
           style={[
             styles.visualizerPanel,
-            { backgroundColor: colors.background.primary },
+            { backgroundColor: panelTranslucent },
           ]}
           accessible
           accessibilityRole="image"
@@ -852,17 +883,17 @@ export default function PlayerScreen() {
         >
           <View style={styles.visualizerScale}>
             <Text
-              style={[styles.visualizerScaleText, { color: textTertiary }]}
+              style={[styles.visualizerScaleText, { color: textSecondary }]}
             >
               0
             </Text>
             <Text
-              style={[styles.visualizerScaleText, { color: textTertiary }]}
+              style={[styles.visualizerScaleUnit, { color: textTertiary }]}
             >
               dBFS
             </Text>
             <Text
-              style={[styles.visualizerScaleText, { color: textTertiary }]}
+              style={[styles.visualizerScaleText, { color: textSecondary }]}
             >
               −80
             </Text>
@@ -902,7 +933,7 @@ export default function PlayerScreen() {
           style={[
             styles.controlsSection,
             styles.panel,
-            { backgroundColor: colors.background.primary },
+            { backgroundColor: panelTranslucent },
           ]}
         >
           {/* LAYOUT-V2 (3): baris tombol — slider ada di bawah baris ini,
@@ -1033,45 +1064,45 @@ export default function PlayerScreen() {
         {/* LAYOUT-V3: panel info audio DIHAPUS — isinya pindah menyatu ke
             blok judul (fileInfoText di atas). Jangan duplikat. */}
 
-        {/* P2: chip status speed/tuning — hanya bila bukan default. */}
-        {(speedChip || tuningChip) && (
-          <View style={styles.playbackChips}>
-            {speedChip && (
-              <View
+        {/* P2: chip status speed/tuning — LAYOUT-V4 (#8): SELALU dirender
+            (kosong saat default) supaya sampul tidak lompat; lihat
+            playbackChips minHeight. */}
+        <View style={styles.playbackChips}>
+          {speedChip && (
+            <View
+              style={[
+                styles.playbackChip,
+                { backgroundColor: colors.background.tertiary },
+              ]}
+            >
+              <Text
                 style={[
-                  styles.playbackChip,
-                  { backgroundColor: colors.background.tertiary },
+                  styles.playbackChipText,
+                  { color: colors.text.secondary },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.playbackChipText,
-                    { color: colors.text.secondary },
-                  ]}
-                >
-                  {speedChip}
-                </Text>
-              </View>
-            )}
-            {tuningChip && (
-              <View
+                {speedChip}
+              </Text>
+            </View>
+          )}
+          {tuningChip && (
+            <View
+              style={[
+                styles.playbackChip,
+                { backgroundColor: colors.background.tertiary },
+              ]}
+            >
+              <Text
                 style={[
-                  styles.playbackChip,
-                  { backgroundColor: colors.background.tertiary },
+                  styles.playbackChipText,
+                  { color: colors.text.secondary },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.playbackChipText,
-                    { color: colors.text.secondary },
-                  ]}
-                >
-                  {tuningChip}
-                </Text>
-              </View>
-            )}
-          </View>
-        )}
+                {tuningChip}
+              </Text>
+            </View>
+          )}
+        </View>
 
         {/* BOTTOM UTILITY BAR — A3: latar selalu background.secondary
             (solid). Dulu mode terang memakai rgba(0,0,0,0.03) sehingga
@@ -1249,6 +1280,9 @@ const styles = StyleSheet.create({
   },
   artworkSection: {
     alignItems: "center",
+    // LAYOUT-V4 (#2): relative supaya tombol tutup lirik (absolute)
+    // bisa berlabuh di pojok kotak lirik.
+    position: "relative",
     // LAYOUT-V2 (1): marginTop 20 → 0 — jarak dari header kini diberikan
     // songInfoContainer (marginTop 20); jarak info→sampul tetap 20
     // dari marginBottom songInfoContainer.
@@ -1282,6 +1316,19 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
+  // LAYOUT-V4 (#2): tombol tutup lirik — lingkaran 44dp di pojok kanan
+  // atas kotak lirik (latar + border diisi inline, pola yang sama dengan
+  // pil petunjuk lirik di sampul).
+  lyricsCloseBtn: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: "center",
+    alignItems: "center",
+  },
   // P2: panel visualizer — skala dBFS di kiri (kolom 28px, tinggi sama
   // dengan kanvas; 0 di atas = 0 dB, −80 di bawah = lantai).
   // LAYOUT-V3: kanvas 120 → VISUALIZER_CANVAS_HEIGHT (64) + marginBottom
@@ -1302,16 +1349,29 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginRight: 8,
   },
+  // LAYOUT-V4 (#4): angka skala 10 → 12 + tebal + secondary (dulu 10px
+  // tertiary, susah dibaca); satuan dBFS dibedakan dari angka — 10px +
+  // tertiary + letterSpacing, supaya tidak kebaca sebagai nilai.
   visualizerScaleText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  visualizerScaleUnit: {
     fontSize: 10,
     fontWeight: "600",
+    letterSpacing: 1,
   },
-  // P2: chip status speed/tuning (hanya bila bukan default).
+  // P2: chip status speed/tuning.
+  // LAYOUT-V4 (#8, koreksi usulan Gemini): minHeight 21 SAJA tidak cukup
+  // — container conditional tidak mereservasi apa-apa saat hilang. Baris
+  // ini SELALU dirender (kosong saat tak ada chip), jadi tinggi 21 + mb 20
+  // = 41dp selalu direservasi (= PLAYER_CHIPS_DP) dan sampul tidak lompat.
   playbackChips: {
     flexDirection: "row",
     justifyContent: "center",
     gap: 8,
     marginBottom: 20,
+    minHeight: 21,
   },
   playbackChip: {
     borderRadius: 999,
@@ -1349,19 +1409,24 @@ const styles = StyleSheet.create({
   },
   slider: {
     width: "100%",
-    height: 40,
+    // LAYOUT-V4 (#6): 40 → 44 — standar sentuh minimum.
+    height: 44,
   },
   // U-P2-11: trek statis pengganti slider saat durasi 0 — tinggi sama
-  // dengan slider supaya layout tidak lompat.
+  // dengan slider supaya layout tidak lompat. marginTop 20 menengahkan
+  // trek 4dp di dalam slider 44 (20 + 2 = 22 = tengah).
   sliderDisabledTrack: {
     height: 4,
     borderRadius: 2,
-    marginTop: 18,
+    marginTop: 20,
   },
   timeRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    marginTop: -8,
+    // LAYOUT-V4 (#5): marginTop -8 → 4 — negative margin rapuh, ganti
+    // jarak bersih. Anggaran: baris waktu 6 → 18 (+12, lihat
+    // PLAYER_CHROME_DP di playerLayout.ts).
+    marginTop: 4,
     paddingHorizontal: 8,
   },
   timeText: {
@@ -1412,19 +1477,20 @@ const styles = StyleSheet.create({
   // sama (di bawah ikon, tengah), gaya badge yang sama dengan sleepBadge
   // (latar primaryColor, teks playIconColor). repeatOneDot di atas tetap
   // dipakai dot indikator sleep (A4).
+  // LAYOUT-V4 (#7): 14 → 18, teks 9 → 10 — badge 14px terlalu kecil.
   repeatOneBadge: {
     position: "absolute",
     bottom: 0,
     alignSelf: "center",
-    minWidth: 14,
-    height: 14,
-    borderRadius: 7,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 3,
   },
   repeatOneBadgeText: {
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: "800",
     textAlign: "center",
   },
@@ -1557,8 +1623,13 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     lineHeight: 18,
   },
+  // LAYOUT-V4 (#3): 13 → 14 + padding supaya target sentuh ≥44dp:
+  // teks ~17 + padding 16 = 33 visual + hitSlop 8×2 = 49 efektif.
+  // (Angka literal, bukan token spacing — StyleSheet ini statis.)
   errorBannerRetry: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "700",
+    paddingVertical: 8,
+    paddingHorizontal: 8,
   },
 });

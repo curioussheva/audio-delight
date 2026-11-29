@@ -25,36 +25,33 @@ export const VISUALIZER_CANVAS_HEIGHT = 64;
  * + blok judul 128 (mt 8 + panel 112: pad 16 + judul 20px 2 baris 56
  *     + mb 6 + artis 14px 17 + info file mt 4 + 11px 13, + mb 8)
  * + visualizer 96 (panel 88: pad 24 + kanvas 64, + mb 8)
- * + kontrol 142 (panel 126: pad 24 + baris tombol 56 + slider 40 +
- *     baris waktu 6, + mb 16)
+ * + kontrol 158 (panel 142: pad 24 + baris tombol 56 + slider 44 +
+ *     baris waktu 18, + mb 16)
  * + utilitas 86 (mt 8 + paddingVertical 24 + isi 54: padding tombol
  *     20 + ikon 20 + label mt 2 + 12)
  * + gap bawah 8 (playerBottomPadding = insets.bottom + 8)
  * + marginBottom sampul 8
- * = 552.
+ * = 568.
  *
- * FASE 3 (1): 578 → 586 (+8). Judul lagu kini Playfair Display Bold
- * (lineHeight 28 peran h4): judul 2 baris 48 → 56. Playfair diukur
- * dari file TTF-nya (natural 26,7dp @20px, Inter 24,2) — bukan
- * tebakan. Sampul menyerap selisihnya (150 → 142 di 360×800,
- * 223 → 215 di 393×873); anggaran total tetap pas 800/873, layar
- * tetap muat 1 layar tanpa scroll.
+ * LAYOUT-V4 (redesain Gemini, 2026-11-29): 552 → 568 (+16). Slider 40 →
+ * 44 (+4, #6); baris waktu marginTop -8 → +4, kontribusinya 6 → 18 (+12,
+ * #5). Hitungan Gemini (556) SALAH — dia hanya menghitung +4 slider dan
+ * lupa +12 baris waktu; dikoreksi di sini + di playerLayout.test.ts.
  *
- * 2026-11-20 (sampul contain + rapatkan): 586 → 552 (−34). Semua
- * jarak antar-seksi diratakan ke spacing.sm (8) — header mb 12→8,
- * judul mt/mb 10→8, sampul mb 12→8, visualizer mb 12→8, gap bawah
- * 12→8 — kecuali kontrol→utilitas yang tetap jadi jeda seksi
- * (mb kontrol 30→16/spacing.md + mt utilitas 8 = 24). Sampul
- * membesar 34dp (142 → 176 di 360×800, 215 → 249 di 393×873).
+ * (Riwayat: FASE 3 (1): 578 → 586 (+8, judul Playfair); 2026-11-20:
+ * 586 → 552 (−34, rapatkan ke spacing.sm).)
  *
  * Asumsi insets (bukan tebakan — layar 17:44 memakai nav 3-tombol):
  * insets.top 24 (status bar), insets.bottom 48 (nav bar). Bila device
  * memakai gesture nav (insets.bottom ~16–20), selisihnya jadi ruang
  * ekstra untuk sampul (artworkSize membesar sendiri).
  */
-export const PLAYER_CHROME_DP = 552;
+export const PLAYER_CHROME_DP = 568;
 
-/** Tinggi bar chip speed/tuning saat tampil (isi 21 + marginBottom 20). */
+/** Tinggi bar chip speed/tuning (isi 21 + marginBottom 20). LAYOUT-V4:
+// ruang ini SELALU direservasi (baris chip selalu dirender, kosong saat
+// tak ada chip) supaya sampul tidak lompat saat chip muncul/hilang —
+// layar memanggil artworkSize(..., true) tanpa syarat. */
 export const PLAYER_CHIPS_DP = 41;
 
 /** Lantai ukuran sampul — layar kecil/landscape tetap punya sampul. */
@@ -72,11 +69,9 @@ export const PLAYER_ARTWORK_MIN_DP = 96;
  * tetap jadi pengaman scroll. Anggaran memakai judul 2 baris (kasus
  * terburuk); judul 1 baris menyisakan 24dp kosong di tengah.
  *
- * FASE 3 (1): 360×800 (24/48): 142 — 393×873 (24/48): 215
- * (dulu 150/223 — judul Playfair +8dp, lihat PLAYER_CHROME_DP).
- *
- * 2026-11-20 (sampul contain + rapatkan): 360×800 (24/48): 176 —
- * 393×873 (24/48): 249 (chrome 586 → 552, lihat PLAYER_CHROME_DP).
+ * LAYOUT-V4 (2026-11-29): chrome 552 → 568, dan layar SELALU
+ * mereservasi ruang chip — 360×800 (24/48): 119; 393×873 (24/48): 192.
+ * Tanpa chip (hanya dipakai util/test): 160 / 233.
  */
 export function artworkSize(
   windowWidth: number,

@@ -9,22 +9,29 @@ import {
 } from "@/features/player/utils/playerLayout";
 
 describe("playerLayout — artworkSize (LAYOUT-V3: anggaran vertikal)", () => {
-  it("POCO M6 360x800 muat 1 layar: 800 - 24 - 48 - 552 = 176", () => {
-    expect(artworkSize(360, 800)).toBe(176);
+  it("POCO M6 360x800 muat 1 layar: 800 - 24 - 48 - 568 = 160", () => {
+    expect(artworkSize(360, 800)).toBe(160);
   });
 
-  it("POCO M6 393x873 muat 1 layar: 873 - 24 - 48 - 552 = 249", () => {
-    expect(artworkSize(393, 873)).toBe(249);
+  it("POCO M6 393x873 muat 1 layar: 873 - 24 - 48 - 568 = 233", () => {
+    expect(artworkSize(393, 873)).toBe(233);
   });
 
   it("chip speed/tuning tampil: sampul mengecil 41dp supaya tetap muat", () => {
-    expect(artworkSize(360, 800, 24, 48, true)).toBe(135);
-    expect(artworkSize(393, 873, 24, 48, true)).toBe(208);
+    expect(artworkSize(360, 800, 24, 48, true)).toBe(119);
+    expect(artworkSize(393, 873, 24, 48, true)).toBe(192);
+  });
+
+  it("LAYOUT-V4: layar selalu mereservasi ruang chip — sampul yang tampil selalu 119/192", () => {
+    // Layar memanggil artworkSize(..., true) tanpa syarat (baris chip
+    // selalu dirender); angka tanpa chip (160/233) hanya perilaku util.
+    expect(artworkSize(360, 800, 24, 48, true)).toBe(119);
+    expect(artworkSize(393, 873, 24, 48, true)).toBe(192);
   });
 
   it("gesture nav (insets.bottom kecil): selisihnya jadi ruang sampul", () => {
-    // insets.bottom 20 (bukan 48): 800 - 24 - 20 - 552 = 204.
-    expect(artworkSize(360, 800, 24, 20)).toBe(204);
+    // insets.bottom 20 (bukan 48): 800 - 24 - 20 - 568 = 188.
+    expect(artworkSize(360, 800, 24, 20)).toBe(188);
   });
 
   it("dibatasi lebar: tidak lebih dari lebar layar - 100", () => {
@@ -39,7 +46,7 @@ describe("playerLayout — artworkSize (LAYOUT-V3: anggaran vertikal)", () => {
   });
 
   it("konstanta anggaran terdokumentasi (bila style berubah, ubah ini)", () => {
-    expect(PLAYER_CHROME_DP).toBe(552);
+    expect(PLAYER_CHROME_DP).toBe(568);
     expect(PLAYER_CHIPS_DP).toBe(41);
     expect(PLAYER_ARTWORK_MIN_DP).toBe(96);
     expect(VISUALIZER_CANVAS_HEIGHT).toBe(64);

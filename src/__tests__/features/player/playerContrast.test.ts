@@ -252,3 +252,119 @@ describe("FloatingPlayer — kontras ON/OFF Shuffle/Repeat di pill", () => {
     },
   );
 });
+
+// LAYOUT-V4 — panel isi translusen 0.92 (judul, visualizer, kontrol).
+// Diukur worst-case atas gradien (stop + titik tengah), 3 tema merek:
+// teks terburuk 4.52 (Porcelain tertiary), primary[500] 4.59, badge emas
+// 4.59, ikon di atas disc 3.77 — semua lolos ambang. Alpha 0.85 GAGAL
+// (teks Noir 4.15, Porcelain 4.09), jadi 0.92 adalah batas bawah yang
+// aman. Header TIDAK diuji di sini — tetap solid, karena teks FALLBACK
+// merah di Porcelain hanya 4.18 di atas komposit 0.92 (di bawah 4.5);
+// error di blok ini hanya diuji sebagai IKON (hati favorit, bar 3:1).
+const TRANSLUCENT_ALPHA = 0.92;
+
+// Warna gradien pada posisi t (0..1) — stop di 0/1 (2 stop) atau 0/0.5/1
+// (3 stop), interpolasi linear sRGB seperti LinearGradient.
+const gradientAt = (theme: Theme, t: number): string => {
+  const stops = theme.colors.gradient?.primary ?? [
+    theme.colors.background.primary,
+  ];
+  const locs = stops.length === 3 ? [0, 0.5, 1] : [0, 1];
+  if (t <= locs[0]) return stops[0];
+  for (let i = 1; i < locs.length; i++) {
+    if (t <= locs[i]) {
+      const f = parseHex(stops[i - 1]);
+      const g = parseHex(stops[i]);
+      if (!f || !g) throw new Error("stop gradien tidak terbaca");
+      const k = (t - locs[i - 1]) / (locs[i] - locs[i - 1]);
+      const mix = (x: number, y: number) => Math.round(x + (y - x) * k);
+      return `#${[mix(f.r, g.r), mix(f.g, g.g), mix(f.b, g.b)]
+        .map((v) => v.toString(16).padStart(2, "0"))
+        .join("")}`;
+    }
+  }
+  return stops[stops.length - 1];
+};
+
+const gradientSamples = (theme: Theme): string[] =>
+  [0, 0.25, 0.5, 0.75, 1].map((t) => gradientAt(theme, t));
+
+describe("Player LAYOUT-V4 — kontras panel translusen 0.92", () => {
+  it.each(BRAND_THEMES)(
+    "$name: teks di atas komposit panel 0.92 lolos 4.5:1",
+    (theme) => {
+      const panel = theme.colors.background.primary;
+      for (const g of gradientSamples(theme)) {
+        const comp = tintOver(panel, g, TRANSLUCENT_ALPHA);
+        expect(
+          contrastRatio(theme.colors.text.primary, comp),
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(theme.colors.text.secondary, comp),
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(theme.colors.text.tertiary, comp),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
+
+  it.each(BRAND_THEMES)(
+    "$name: ikon primary[500] di atas komposit panel 0.92 lolos 3:1",
+    (theme) => {
+      const panel = theme.colors.background.primary;
+      for (const g of gradientSamples(theme)) {
+        const comp = tintOver(panel, g, TRANSLUCENT_ALPHA);
+        expect(
+          contrastRatio(theme.colors.primary[500], comp),
+        ).toBeGreaterThanOrEqual(3);
+      }
+    },
+  );
+
+  it.each(BRAND_THEMES)(
+    "$name: teks badge mode (accentOn, dihitung di atas panel solid seperti komponen) lolos 4.5:1 di atas komposit",
+    (theme) => {
+      const panel = theme.colors.background.primary;
+      // Komponen menghitung gold dari panel SOLID — kunci perilaku itu,
+      // lalu ukur gold tersebut di atas komposit translusen.
+      const gold = accentOn(
+        [theme.colors.accent.primary],
+        panel,
+        [theme.colors.text.primary],
+      );
+      for (const g of gradientSamples(theme)) {
+        const comp = tintOver(panel, g, TRANSLUCENT_ALPHA);
+        expect(contrastRatio(gold, comp)).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
+
+  it.each(BRAND_THEMES)(
+    "$name: ikon error (hati favorit) di atas komposit panel 0.92 lolos 3:1",
+    (theme) => {
+      const panel = theme.colors.background.primary;
+      for (const g of gradientSamples(theme)) {
+        const comp = tintOver(panel, g, TRANSLUCENT_ALPHA);
+        expect(
+          contrastRatio(theme.colors.status.error, comp),
+        ).toBeGreaterThanOrEqual(3);
+      }
+    },
+  );
+
+  it.each(BRAND_THEMES)(
+    "$name: ikon ON di atas disc tint 15% (di atas komposit) lolos 3:1, disc terlihat beda ≥ 1.15",
+    (theme) => {
+      const panel = theme.colors.background.primary;
+      for (const g of gradientSamples(theme)) {
+        const comp = tintOver(panel, g, TRANSLUCENT_ALPHA);
+        const disc = tintOver(theme.colors.primary[500], comp, 0.15);
+        expect(
+          contrastRatio(theme.colors.primary[500], disc),
+        ).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(disc, comp)).toBeGreaterThanOrEqual(1.15);
+      }
+    },
+  );
+});
