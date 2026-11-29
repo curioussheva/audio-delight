@@ -35,4 +35,13 @@ describe("search node render", () => {
     expect(src).toContain("useLibraryStore((s) => s.setTracks)");
     expect(src).not.toContain("useLibraryStore((s) => s.tracks)");
   });
+
+  test("LIB-59 — komentar playSong tanpa klaim reorder ke index 0", () => {
+    const src = read("../../../app/(drawer)/search.tsx");
+    // Rotasi ke index 0 dihapus 2026-11-15 (B17-P-b): antrean dikirim
+    // asli + tapIndex sebagai startIndex ke native.
+    expect(src).not.toContain("di index 0 (reorder internal)");
+    expect(src).toContain("playSong TIDAK me-reorder");
+    expect(src).toContain("startIndex ke native");
+  });
 });

@@ -115,8 +115,9 @@ export default function SearchScreen() {
   resultsRef.current = results;
   const handleResultPress = useCallback(
     (song: Song) => {
-      // Antrean = hasil pencarian saat ini; playSong menaruh lagu
-      // yang di-tap di index 0 (reorder internal) seperti di Library.
+      // Antrean = hasil pencarian saat ini; playSong TIDAK me-reorder —
+      // antrean dikirim asli + tapIndex sebagai startIndex ke native
+      // (B17-P-b, playerStore.ts: rotasi ke index 0 dihapus 2026-11-15).
       playSong(song, resultsRef.current);
     },
     [playSong],
