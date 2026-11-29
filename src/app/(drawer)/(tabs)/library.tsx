@@ -94,6 +94,7 @@ import { CreatePlaylistModal } from "@/features/playlist/components/CreatePlayli
 import { AddSongsModal } from "@/features/playlist/components/AddSongsModal";
 import { parseM3U } from "@/features/library/api/m3u";
 import { formatTime } from "@/shared/utils/time";
+import { isLosslessCodec } from "@/shared/utils/audioQuality";
 import type { Song } from "@/shared/types/audio";
 import {
   isSmartPlaylistId,
@@ -528,8 +529,13 @@ export default function LibraryScreen() {
 
     // Apply quality filter
     if (filterType === "lossless") {
-      const losslessCodecs = ["FLAC", "ALAC", "WAV", "AIFF", "APE", "DSD"];
-      source = source.filter((t) => losslessCodecs.includes(t.codec || ""));
+      // LIB-54: pakai isLosslessCodec kanonik (10 codec, incl. DFF) —
+      // larik lokal dulu hanya 6 codec, jadi DFF/DSF/WAVPACK/TTA
+      // terbuang dari filter "Lossless Only". Catatan jujur: yang
+      // benar-benar terperbaiki hanya DFF — WAVPACK/TTA salah
+      // klasifikasi di Kotlin sebagai "MP3", jadi codec-nya di DB
+      // tetap "MP3" dan isLosslessCodec tetap menolaknya.
+      source = source.filter((t) => isLosslessCodec(t.codec));
     } else if (filterType === "hi-res") {
       source = source.filter((t) => t.isHiRes === true);
     }

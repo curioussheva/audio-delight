@@ -479,6 +479,17 @@ describe("useScanProgress dipecah — tiap pemakai hanya melanggan kelompoknya",
   });
 });
 
+describe("LIB-54 — filter Lossless Only pakai isLosslessCodec kanonik", () => {
+  const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+
+  it("tidak ada lagi larik lokal 6 codec; pakai isLosslessCodec", () => {
+    expect(library).toContain("isLosslessCodec(t.codec)");
+    expect(library).not.toContain(
+      'const losslessCodecs = ["FLAC", "ALAC", "WAV", "AIFF", "APE", "DSD"]',
+    );
+  });
+});
+
 describe("FAV-3 — favoriteCount = favoriteIds.length (O(1), bukan filter O(n))", () => {
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
 
