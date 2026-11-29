@@ -1,5 +1,5 @@
 // src/features/library/components/AlbumGrid.tsx
-import React, { memo, useState, useMemo, useCallback } from "react";
+import React, { memo, useState, useMemo, useCallback, useEffect } from "react";
 import {
   View,
   Text,
@@ -107,6 +107,12 @@ const AlbumTile = memo(
     colors: any;
   }) => {
     const [imgError, setImgError] = useState(false);
+    // LIST-3 (pola yang sama dengan ArtworkThumb): reset saat artwork
+    // berubah — mis. enrichment mengganti artwork album — supaya satu
+    // kegagalan lama tidak menahan placeholder selamanya. (FlatList di
+    // sini tidak mendaur ulang instans seperti FlashList, jadi ini
+    // hanya soal perubahan artwork, bukan sel daur ulang.)
+    useEffect(() => setImgError(false), [item.artwork]);
     const showImage = !!item.artwork && !imgError;
 
     const handlePress = useCallback(() => {

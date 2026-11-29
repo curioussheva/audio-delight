@@ -125,6 +125,25 @@ describe("LIST-1+LIST-2+LIST-10 — onPress stabil via ref + komparator referens
   });
 });
 
+describe("LIST-3 — reset imgError saat uri berubah + recyclingKey", () => {
+  it("ArtworkThumb: reset imgError di useEffect [uri] + recyclingKey", () => {
+    const row = readSource(
+      "../../../features/library/components/SongListItem.tsx",
+    );
+    expect(row).toContain("useEffect(() => setImgError(false), [uri])");
+    expect(row).toContain("recyclingKey={uri ?? undefined}");
+  });
+
+  it("AlbumTile: reset imgError saat artwork berubah", () => {
+    const grid = readSource(
+      "../../../features/library/components/AlbumGrid.tsx",
+    );
+    expect(grid).toContain(
+      "useEffect(() => setImgError(false), [item.artwork])",
+    );
+  });
+});
+
 describe("detail playlist — onRemove stabil supaya komparator SongListItem hidup", () => {
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
 

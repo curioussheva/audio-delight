@@ -1,5 +1,5 @@
 // src/features/library/components/SongListItem.tsx
-import React, { memo, useState } from "react";
+import React, { memo, useState, useEffect } from "react";
 import {
   TouchableOpacity,
   View,
@@ -47,6 +47,11 @@ const ArtworkThumb = memo(
     colors: any;
   }) => {
     const [imgError, setImgError] = useState(false);
+    // LIST-3: FlashList v2 MENDAUR ULANG sel — instans komponen dipakai
+    // ulang untuk item lain. Tanpa reset, satu artwork yang pernah gagal
+    // membuat sel itu tampil placeholder selamanya walau artwork item
+    // berikutnya valid. Reset saat uri berubah.
+    useEffect(() => setImgError(false), [uri]);
     // Lewati URI yang sudah terbukti gagal (negative cache) — jangan
     // coba lagi tiap remount saat fling.
     const showImage =
@@ -84,6 +89,9 @@ const ArtworkThumb = memo(
             style={StyleSheet.absoluteFillObject}
             contentFit="cover"
             cachePolicy="memory-disk"
+            // LIST-3: kunci daur ulang — artwork lama tidak berkedip di
+            // sel yang dipakai ulang FlashList (expo-image ~55.0.11).
+            recyclingKey={uri ?? undefined}
             onError={() => {
               // Catat URI gagal ke negative cache supaya remount
               // berikutnya (fling) tidak mencoba lagi.
