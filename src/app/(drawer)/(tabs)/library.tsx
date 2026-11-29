@@ -45,6 +45,7 @@ import { useLibrary } from "@/features/library/hooks/useLibrary";
 import { noteFlingStart, noteFlingEnd } from "@/features/library/api/flingDiag";
 import { useFavorites } from "@/features/favorites/hooks/useFavorites";
 import { useLibraryStore } from "@/features/library/store/libraryStore";
+import type { MediaTrack } from "@/features/library/store/libraryStore";
 import {
   selectArtists,
   selectFolders,
@@ -389,6 +390,15 @@ export default function LibraryScreen() {
 
   // ── UI States ──────────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState("");
+  // LIB-52: pencarian tab Library lewat SQL (bukan filter klien di
+  // atas halaman termuat) — pola yang sama dengan layar Search:
+  // debounce 250 ms + query getLibrarySongs({ searchQuery, limit: 200 })
+  // ke state lokal, terpisah dari store.tracks.
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
+  const [sqlSearchResults, setSqlSearchResults] = useState<
+    MediaTrack[] | null
+  >(null);
+  const [sqlSearching, setSqlSearching] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   // U-P1-30: state pengendali EnrichMetadataModal (dulu tidak ada — tombol
@@ -486,6 +496,18 @@ export default function LibraryScreen() {
 
   // ── CORE LOGIC: Reactive Filtering ─────────────────────────────────────────
   const filteredSource = useMemo(() => {
+    // LIB-52: saat mencari dan hasil SQL sudah ada, pakai hasil SQL
+    // (seluruh library, cap 200) — bukan filter klien di atas halaman
+    // termuat. Selama debounce/query berjalan, pakai filter klien
+    // sementara supaya daftar tidak berkedip kosong tiap ketikan.
+    if (
+      searchQuery.trim() &&
+      debouncedSearchQuery &&
+      sqlSearchResults !== null
+    ) {
+      return sqlSearchResults;
+    }
+
     let source = tracks ?? [];
 
     // Apply search filter
@@ -513,7 +535,62 @@ export default function LibraryScreen() {
     }
 
     return source;
-  }, [tracks, searchQuery, filterType]);
+  }, [
+    tracks,
+    searchQuery,
+    filterType,
+    debouncedSearchQuery,
+    sqlSearchResults,
+  ]);
+
+  // LIB-52: debounce 250 ms — tiap ketikan tidak memicu query SQL.
+  useEffect(() => {
+    const t = setTimeout(
+      () => setDebouncedSearchQuery(searchQuery.trim()),
+      250,
+    );
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  // LIB-52: pencarian SQL atas SELURUH library (cap 200) — sama
+  // seperti layar Search. Kualitas ikut difilter di SQL supaya
+  // hasilnya konsisten dengan chip Lossless/Hi-Res.
+  useEffect(() => {
+    if (!debouncedSearchQuery) {
+      setSqlSearchResults(null);
+      setSqlSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSqlSearching(true);
+    LibraryScanner.getLibrarySongs({
+      searchQuery: debouncedSearchQuery,
+      searchField: "all",
+      filterBy:
+        filterType === "lossless"
+          ? "lossless"
+          : filterType === "hi-res"
+            ? "hi-res"
+            : "all",
+      limit: 200,
+    })
+      .then((rows) => {
+        if (cancelled) return;
+        setSqlSearchResults(rows as unknown as MediaTrack[]);
+        setSqlSearching(false);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        // Gagal query = jatuh kembali ke filter klien (perilaku lama),
+        // bukan daftar kosong.
+        console.error("[Library] Pencarian SQL gagal:", e);
+        setSqlSearchResults(null);
+        setSqlSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedSearchQuery, filterType]);
 
   // Tab data
   const artists = useMemo(() => selectArtists(filteredSource), [filteredSource]);
@@ -1055,7 +1132,13 @@ export default function LibraryScreen() {
       );
     }
 
-    if (filteredSource.length === 0 && searchQuery.length > 0) {
+    // LIB-52: jangan berkedip "No results" selama query SQL masih
+    // berjalan — selama itu daftar memakai filter klien sementara.
+    if (
+      filteredSource.length === 0 &&
+      searchQuery.length > 0 &&
+      !sqlSearching
+    ) {
       return (
         <View style={s.emptySearch}>
           {/* U-P2-53: empty state bersama. State error (di atas) dan

@@ -479,6 +479,34 @@ describe("useScanProgress dipecah — tiap pemakai hanya melanggan kelompoknya",
   });
 });
 
+describe("LIB-52 — pencarian tab Library lewat SQL + debounce", () => {
+  const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+
+  it("query SQL dengan searchField all + limit 200, hasil ke state lokal", () => {
+    expect(library).toContain("LibraryScanner.getLibrarySongs({");
+    expect(library).toContain('searchField: "all"');
+    expect(library).toContain("limit: 200");
+    expect(library).toContain("setSqlSearchResults(rows");
+  });
+
+  it("debounce 250 ms sebelum query", () => {
+    expect(library).toContain("setDebouncedSearchQuery(searchQuery.trim())");
+    expect(library).toMatch(
+      /setTimeout\(\s*\(\) => setDebouncedSearchQuery\(searchQuery\.trim\(\)\),\s*250,/,
+    );
+  });
+
+  it("hasil SQL dipakai sebagai filteredSource; gagal query jatuh ke filter klien", () => {
+    expect(library).toContain("sqlSearchResults !== null");
+    expect(library).toContain("setSqlSearchResults(null)");
+    expect(library).toContain("[Library] Pencarian SQL gagal:");
+  });
+
+  it("cabang empty-search digerbang sqlSearching (tanpa flash No results)", () => {
+    expect(library).toContain("!sqlSearching");
+  });
+});
+
 describe("LIB-50 — refresh tidak memotong tracks ke halaman 1", () => {
   it("refreshLibrary: satu baca via reload() dengan limit = halaman termuat", () => {
     const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
