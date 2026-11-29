@@ -350,6 +350,56 @@ class PlaylistService {
     return row ? this.mapRowToSong(row) : null;
   }
 
+  // LIB-56: resolver batch untuk impor M3U — SATU SELECT atas seluruh
+  // tabel songs, lalu pencocokan di memori. getSongByPathOrFilename
+  // menjalankan s.d. 3 SELECT* sinkron per baris (uri, originalUri,
+  // filename/LIKE) — playlist 5.000 baris = 15.000 query. Metode ini
+  // mempertahankan urutan pencocokan yang sama (uri → originalUri →
+  // filename → uri berisi nama file), first-wins per kunci. Satu
+  // perbedaan sengaja: bila dua baris berbeda cocok — satu lewat
+  // filename persis, satu lewat LIKE — yang filename persis menang,
+  // padahal SQL `LIMIT 1` tanpa ORDER BY akan mengambil yang rowid-nya
+  // lebih dulu. Itu lebih tepat (cocok persis > cocok substring).
+  // getSongByPathOrFilename sendiri TIDAK diubah (API publik tetap).
+  async resolveSongIds(paths: string[]): Promise<string[]> {
+    const rows =
+      db.execute("SELECT id, uri, originalUri, filename FROM songs").rows
+        ?._array || [];
+    const byUri = new Map<string, string>();
+    const byOriginalUri = new Map<string, string>();
+    const byFilename = new Map<string, string>();
+    for (const row of rows) {
+      if (row.uri && !byUri.has(row.uri)) byUri.set(row.uri, row.id);
+      if (row.originalUri && !byOriginalUri.has(row.originalUri))
+        byOriginalUri.set(row.originalUri, row.id);
+      if (row.filename && !byFilename.has(row.filename))
+        byFilename.set(row.filename, row.id);
+    }
+    const songIds: string[] = [];
+    for (const path of paths) {
+      let id = byUri.get(path) ?? byOriginalUri.get(path);
+      if (!id) {
+        const filename = path.split(/[\\/]/).pop();
+        if (filename) {
+          id = byFilename.get(filename);
+          if (!id) {
+            // Fallback LIKE lama (uri berisi nama file): linear scan
+            // urutan baris — O(n) per path tapi hanya banding string
+            // di memori, bukan query SQLite.
+            for (const row of rows) {
+              if (row.uri && row.uri.includes(filename)) {
+                id = row.id;
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (id) songIds.push(id);
+    }
+    return songIds;
+  }
+
   async getSongById(id: string): Promise<Song | null> {
     const result = db.execute("SELECT * FROM songs WHERE id = ?", [id]);
     const row = result.rows?._array[0];
@@ -410,19 +460,16 @@ class PlaylistService {
   // ===== M3U IMPORT/EXPORT =====
 
   // Menerima path lagu (URI) langsung — hasil parse M3U (lihat api/m3u.ts).
-  // Setiap path di-resolve ke songId lewat getSongByUri(); path yang
-  // tidak ketemu di tabel songs (belum di-scan/tidak dikenal) dilewati.
+  // LIB-56: resolve batch — SATU SELECT untuk semua path, bukan
+  // getSongByPathOrFilename per baris (s.d. 3 SELECT* sinkron/baris).
+  // Path yang tidak ketemu di tabel songs (belum di-scan/tidak dikenal)
+  // dilewati.
   async importM3UPaths(
     name: string,
     paths: string[],
     description?: string,
   ): Promise<Playlist> {
-    const songIds: string[] = [];
-
-    for (const path of paths) {
-      const song = await this.getSongByPathOrFilename(path);
-      if (song) songIds.push(song.id);
-    }
+    const songIds = await this.resolveSongIds(paths);
 
     return this.createPlaylist({
       name,
@@ -435,15 +482,16 @@ class PlaylistService {
   // string content, bukan array path yang sudah di-parse).
   async importM3U(content: string): Promise<Playlist> {
     const lines = content.split("\n");
-    const songIds: string[] = [];
+    const paths: string[] = [];
 
     for (const line of lines) {
       if (line && !line.startsWith("#")) {
         const uri = line.trim();
-        const song = await this.getSongByPathOrFilename(uri);
-        if (song) songIds.push(song.id);
+        if (uri) paths.push(uri);
       }
     }
+
+    const songIds = await this.resolveSongIds(paths);
 
     return this.createPlaylist({
       name: `Imported ${new Date().toLocaleDateString()}`,

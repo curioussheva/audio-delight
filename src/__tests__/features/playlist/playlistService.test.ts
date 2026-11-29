@@ -213,3 +213,72 @@ describe("PlaylistService smart playlist — SQL live", () => {
     expect(byId["smart:never-played"]).toBe(25);
   });
 });
+
+describe("LIB-56 — resolveSongIds: satu SELECT untuk semua path M3U", () => {
+  const rows = [
+    { id: "s1", uri: "content://media/1", originalUri: "/storage/a.mp3", filename: "a.mp3" },
+    { id: "s2", uri: "content://media/2", originalUri: null, filename: "b.mp3" },
+    { id: "s3", uri: "content://media/3/sub/c.mp3", originalUri: null, filename: "c.mp3" },
+    // Duplikat filename: first-wins (s1, bukan s4).
+    { id: "s4", uri: "content://media/4", originalUri: null, filename: "a.mp3" },
+    // Filename kolomnya "other.mp3", tapi uri-nya berisi "nested-song.mp3".
+    { id: "s5", uri: "content://media/5/deep/nested-song.mp3", originalUri: null, filename: "other.mp3" },
+  ];
+  const selectSql = "SELECT id, uri, originalUri, filename FROM songs";
+
+  beforeEach(() => {
+    mockedExecute.mockImplementation((sql: string) => {
+      if (sql.startsWith(selectSql)) {
+        return { rows: { _array: rows } };
+      }
+      if (sql.startsWith("SELECT * FROM playlists WHERE id")) {
+        return { rows: { _array: [playlistRow("p1")] } };
+      }
+      if (sql.includes("FROM playlist_songs")) {
+        return { rows: { _array: [songRow("s1")] } };
+      }
+      return { rows: { _array: [] } };
+    });
+  });
+
+  const selectCalls = () =>
+    mockedExecute.mock.calls.filter(([sql]: [string]) =>
+      sql.startsWith(selectSql),
+    );
+
+  it("satu SELECT untuk 5 path; urutan uri → originalUri → filename; tak dikenal dilewati", async () => {
+    const ids = await PlaylistService.resolveSongIds([
+      "content://media/1", // uri persis → s1
+      "/storage/a.mp3", // originalUri → s1
+      "/storage/emulated/0/b.mp3", // filename → s2
+      "/lain/c.mp3", // filename → s3
+      "/tidak/ada.mp3", // tidak ketemu → dilewati
+    ]);
+    expect(ids).toEqual(["s1", "s1", "s2", "s3"]);
+    expect(selectCalls()).toHaveLength(1);
+  });
+
+  it("filename duplikat first-wins; fallback LIKE uri berisi nama file", async () => {
+    const ids = await PlaylistService.resolveSongIds([
+      "/z/a.mp3", // filename "a.mp3" ada di s1 dan s4 → s1
+      "/x/nested-song.mp3", // filename tidak ada di kolom mana pun → LIKE ke s5
+    ]);
+    expect(ids).toEqual(["s1", "s5"]);
+    expect(selectCalls()).toHaveLength(1);
+  });
+
+  it("importM3UPaths: satu SELECT untuk N path + playlist berisi id ter-resolve", async () => {
+    const pl = await PlaylistService.importM3UPaths("Test", [
+      "content://media/1",
+      "/storage/emulated/0/b.mp3",
+      "/tidak/ada.mp3",
+    ]);
+    expect(pl.songIds).toEqual(["s1", "s2"]);
+    expect(selectCalls()).toHaveLength(1);
+    // getSongByPathOrFilename (3 SELECT*/baris) tidak lagi dipanggil.
+    expect(mockedExecute).not.toHaveBeenCalledWith(
+      expect.stringContaining("WHERE originalUri = ?"),
+      expect.anything(),
+    );
+  });
+});
