@@ -57,4 +57,23 @@ describe("playlist node render", () => {
     expect(src).toContain("shallow,");
     expect(src).not.toContain("useLibraryStore((state) => state.tracks)");
   });
+
+  test("LIB-57 — impor M3U satu hook useImportM3U di kedua layar", () => {
+    const hook = read("../../../features/playlist/hooks/useImportM3U.ts");
+    expect(hook).toContain("DocumentPicker.getDocumentAsync");
+    expect(hook).toContain("parseM3U(file.uri)");
+    expect(hook).toContain("importM3UPaths(");
+    for (const rel of [
+      "../../../app/(drawer)/(tabs)/library.tsx",
+      "../../../app/(drawer)/playlist.tsx",
+    ]) {
+      const src = stripComments(read(rel));
+      expect(src).toContain("useImportM3U(importM3UPaths)");
+      // Tidak ada lagi handler inline duplikat di layar.
+      expect(src).not.toContain("DocumentPicker.getDocumentAsync");
+      expect(src).not.toContain("parseM3U(file.uri)");
+      expect(src).not.toContain('import * as DocumentPicker');
+      expect(src).not.toContain('import { parseM3U }');
+    }
+  });
 });

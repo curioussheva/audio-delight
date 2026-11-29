@@ -18,7 +18,6 @@ import {
 import { FlashList } from "@shopify/flash-list";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
-import * as DocumentPicker from "expo-document-picker";
 import { useRouter } from "expo-router";
 
 // Icons
@@ -90,9 +89,9 @@ import { FolderList } from "@/features/library/components/FolderList";
 import { FileTypeList } from "@/features/library/components/FileTypeList";
 import { PlaylistList, PlaylistItem } from "@/features/library/components/PlaylistList";
 import { usePlaylists } from "@/features/playlist/hooks/usePlaylists";
+import { useImportM3U } from "@/features/playlist/hooks/useImportM3U";
 import { CreatePlaylistModal } from "@/features/playlist/components/CreatePlaylistModal";
 import { AddSongsModal } from "@/features/playlist/components/AddSongsModal";
-import { parseM3U } from "@/features/library/api/m3u";
 import { formatTime } from "@/shared/utils/time";
 import { isLosslessCodec } from "@/shared/utils/audioQuality";
 import type { Song } from "@/shared/types/audio";
@@ -833,7 +832,8 @@ export default function LibraryScreen() {
   // ── Playlist handlers (F) ────────────────────────────────────────────────
   // Pola yang sama dengan layar drawer Playlist
   // (src/app/(drawer)/playlist.tsx): modal lintas-platform untuk nama,
-  // DocumentPicker + parseM3U untuk import, Alert konfirmasi untuk hapus.
+  // impor M3U lewat hook useImportM3U (LIB-57), Alert konfirmasi untuk
+  // hapus.
   // B2 (ronde 9): tap "Buat Playlist Baru" → buka modal; submit nama →
   // createPlaylist → tutup modal. Alert.prompt dihapus — iOS-only,
   // di Android no-op tanpa warning.
@@ -858,58 +858,9 @@ export default function LibraryScreen() {
     [createPlaylist, showToast],
   );
 
-  const handleImportM3U = useCallback(async () => {
-    try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ["audio/x-mpegurl", "application/x-mpegurl", "text/plain"],
-        copyToCacheDirectory: true,
-      });
-
-      if (result.canceled || !result.assets || result.assets.length === 0) {
-        return;
-      }
-
-      const file = result.assets[0];
-      const parsedData = await parseM3U(file.uri);
-
-      // PENTING: jangan pakai parsedData.name untuk nama playlist.
-      // Dengan copyToCacheDirectory: true, DocumentPicker meng-copy
-      // file terpilih ke cache app dengan nama file yang di-generate
-      // ulang (biasanya UUID) — parseM3U() menebak nama dari path
-      // hasil copy itu, bukan nama asli. Nama asli file tersimpan di
-      // file.name (metadata dari picker), pakai itu.
-      const originalName =
-        file.name?.replace(/\.(m3u|m3u8)$/i, "") ||
-        parsedData?.name ||
-        "Imported Playlist";
-
-      if (parsedData && parsedData.paths.length > 0) {
-        // Simpan playlist baru dari hasil parse M3U/M3U8 — tiap path
-        // lagu di-resolve ke songId di database lewat importM3UPaths.
-        const newPlaylist = await importM3UPaths(
-          originalName,
-          parsedData.paths,
-        );
-
-        const matchedCount = newPlaylist.songIds.length;
-        const skippedCount = parsedData.paths.length - matchedCount;
-
-        // Fase 3 Library: umpan balik sukses lewat toast global,
-        // bukan Alert.alert (pola yang sama dengan layar Playlist).
-        showToast(
-          skippedCount > 0
-            ? `Playlist "${originalName}" ditambahkan (${matchedCount} track cocok, ${skippedCount} track dilewati karena tidak ditemukan di library).`
-            : `Playlist "${originalName}" berhasil ditambahkan (${matchedCount} track).`,
-          "success",
-        );
-      } else {
-        showToast("File M3U/M3U8 kosong atau format tidak valid.", "error");
-      }
-    } catch (error) {
-      console.error("[M3U Import Error]:", error);
-      showToast("Gagal membaca file M3U/M3U8.", "error");
-    }
-  }, [importM3UPaths, showToast]);
+  // LIB-57: impor M3U/M3U8 tinggal di hook useImportM3U (satu
+  // implementasi untuk layar ini + layar Playlist).
+  const handleImportM3U = useImportM3U(importM3UPaths);
 
   const handlePlaylistPress = useCallback((playlist: PlaylistItem) => {
     setSelectedPlaylist(playlist);

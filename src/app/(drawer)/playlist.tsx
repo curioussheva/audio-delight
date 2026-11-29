@@ -6,7 +6,6 @@ import {
   StyleSheet,
   TouchableOpacity,
 } from "react-native";
-import * as DocumentPicker from "expo-document-picker";
 import { ChevronLeft, Trash2, Music2, Plus } from "lucide-react-native";
 
 import { useTheme } from "@/shared/context/ThemeContext";
@@ -17,6 +16,7 @@ import { ScreenLoading } from "@/shared/components/ui/ScreenLoading";
 import { ConfirmDialog } from "@/shared/components/ui/ConfirmDialog";
 import { useToastStore } from "@/shared/store/toastStore";
 import { usePlaylists } from "@/features/playlist/hooks/usePlaylists";
+import { useImportM3U } from "@/features/playlist/hooks/useImportM3U";
 import {
   isSmartPlaylistId,
   SmartPlaylistId,
@@ -29,7 +29,6 @@ import { usePlayerStore } from "@/features/player/store/playerStore";
 import { useFavorites } from "@/features/favorites/hooks/useFavorites";
 import { formatTime } from "@/shared/utils/time";
 import type { Song } from "@/shared/types/audio";
-import { parseM3U } from "@/features/library/api/m3u";
 
 // Playlist virtual (bukan baris DB): "Lagu Disukai" + smart playlist —
 // tidak ada tambah/hapus lagu, tidak bisa dihapus. Dipakai semua guard
@@ -274,56 +273,8 @@ export default function PlaylistsScreen() {
   );
 
   // ── Handler: Import File M3U / M3U8 ──────────────────────────────────────
-  const handleImportM3U = useCallback(async () => {
-    try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ["audio/x-mpegurl", "application/x-mpegurl", "text/plain"],
-        copyToCacheDirectory: true,
-      });
-
-      if (result.canceled || !result.assets || result.assets.length === 0) {
-        return;
-      }
-
-      const file = result.assets[0];
-      const parsedData = await parseM3U(file.uri);
-
-      // PENTING: jangan pakai parsedData.name untuk nama playlist.
-      // Dengan copyToCacheDirectory: true, DocumentPicker meng-copy
-      // file terpilih ke cache app dengan nama file yang di-generate
-      // ulang (biasanya UUID) — parseM3U() menebak nama dari path
-      // hasil copy itu, bukan nama asli. Nama asli file tersimpan di
-      // file.name (metadata dari picker), pakai itu.
-      const originalName =
-        file.name?.replace(/\.(m3u|m3u8)$/i, "") || parsedData?.name || "Imported Playlist";
-
-      if (parsedData && parsedData.paths.length > 0) {
-        // Simpan playlist baru dari hasil parse M3U/M3U8 — tiap path
-        // lagu di-resolve ke songId di database lewat importM3UPaths
-        const newPlaylist = await importM3UPaths(
-          originalName,
-          parsedData.paths,
-        );
-
-        const matchedCount = newPlaylist.songIds.length;
-        const skippedCount = parsedData.paths.length - matchedCount;
-
-        // Fase 2 redesign: umpan balik sukses lewat toast global,
-        // bukan Alert.alert.
-        showToast(
-          skippedCount > 0
-            ? `Playlist "${originalName}" ditambahkan (${matchedCount} track cocok, ${skippedCount} track dilewati karena tidak ditemukan di library).`
-            : `Playlist "${originalName}" berhasil ditambahkan (${matchedCount} track).`,
-          "success",
-        );
-      } else {
-        showToast("File M3U/M3U8 kosong atau format tidak valid.", "error");
-      }
-    } catch (error) {
-      console.error("[M3U Import Error]:", error);
-      showToast("Gagal membaca file M3U/M3U8.", "error");
-    }
-  }, [importM3UPaths, showToast]);
+  // LIB-57: satu hook dengan layar Library.
+  const handleImportM3U = useImportM3U(importM3UPaths);
 
   // ── Handler: Klik Row Playlist ───────────────────────────────────────────
   const handlePlaylistPress = useCallback((playlist: PlaylistItem) => {
