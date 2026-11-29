@@ -633,3 +633,24 @@ describe("Header 3 tombol — pill enrichment pindah ke baris stats (2026-11-30)
     expect(library).toContain("numberOfLines={1}");
   });
 });
+
+describe("Enrichment full — tanpa batas 100 per sesi (2026-11-30)", () => {
+  const modal = readSource(
+    "../../../features/library/components/EnrichMetadataModal.tsx",
+  );
+
+  it("modal tidak lagi mengirim limit: sekali ketuk proses semua yang belum diperkaya", () => {
+    expect(modal).not.toContain("limit: 100");
+    expect(modal).toContain("`Enhance ${unenrichedCount} Songs`");
+    expect(modal).not.toContain("Math.min(100, unenrichedCount)");
+  });
+
+  it("service tetap memotong HANYA bila limit diisi (tidak diubah butir ini)", () => {
+    const service = readSource(
+      "../../../features/library/services/UnifiedScanService.ts",
+    );
+    expect(service).toContain(
+      "if (options.limit) targetIds = targetIds.slice(0, options.limit);",
+    );
+  });
+});

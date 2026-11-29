@@ -48,7 +48,12 @@ export function EnrichMetadataModal({ visible, onClose }: Props) {
     setError(null);
     try {
       const res = await enrichMetadata({
-        limit: 100, // Batch size per session
+        // 2026-11-30 (enrichment full): tanpa limit — dulu limit 100
+        // per sesi, sekali ketuk hanya memproses 100 lagu pertama dan
+        // sisanya menunggu ketukan berikut. Sekarang sekali ketuk
+        // memproses SEMUA yang belum diperkaya (UnifiedScanService hanya
+        // memotong bila limit diisi). Pacing worker, jeda saat lagu
+        // diputar, progress, cancel, dan guard isRunning tidak berubah.
         onProgress: () => {}, // Progress di-handle oleh store
       });
       setResult(res);
@@ -140,7 +145,7 @@ export function EnrichMetadataModal({ visible, onClose }: Props) {
               >
                 <Text style={styles.primaryButtonText}>
                   {unenrichedCount > 0
-                    ? `Enhance ${Math.min(100, unenrichedCount)} Songs`
+                    ? `Enhance ${unenrichedCount} Songs`
                     : "All Songs Enriched ✓"}
                 </Text>
               </TouchableOpacity>
