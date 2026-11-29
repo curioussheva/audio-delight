@@ -479,6 +479,43 @@ describe("useScanProgress dipecah — tiap pemakai hanya melanggan kelompoknya",
   });
 });
 
+describe("SEL-1 — gerbang tab aktif + debounce saat enrichment", () => {
+  const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+
+  it("useDebouncedValue: flush langsung saat tidak aktif, timer saat aktif", () => {
+    expect(library).toContain(
+      "function useDebouncedValue<T>(value: T, delayMs: number, active: boolean): T",
+    );
+    expect(library).toContain("if (!active) {");
+    expect(library).toContain("setTimeout(() => setDebounced(value), delayMs)");
+  });
+
+  it("stats header dari tracks ter-debounce 2 dtk selama enrichment", () => {
+    expect(library).toContain(
+      "const debouncedTracks = useDebouncedValue(tracks, 2000, isEnriching)",
+    );
+    expect(library).toContain(
+      "selectLibraryStats(debouncedTracks), [debouncedTracks]",
+    );
+  });
+
+  it("grouping digerbang tab aktif + pakai filteredSource ter-debounce", () => {
+    expect(library).toContain('activeTab === "artist"');
+    expect(library).toContain('activeTab === "folder"');
+    expect(library).toContain('activeTab === "genre"');
+    expect(library).toContain('activeTab === "filetype"');
+    expect(library).toContain("selectArtists(debouncedFilteredSource)");
+    expect(library).toContain("selectFolders(debouncedFilteredSource)");
+    expect(library).toContain("selectGenres(debouncedFilteredSource)");
+    expect(library).toContain("selectFileTypes(debouncedFilteredSource)");
+  });
+
+  it("daftar lagu utama tetap live (bukan ter-debounce)", () => {
+    expect(library).toContain("data={filteredSource}");
+    expect(library).not.toContain("data={debouncedFilteredSource}");
+  });
+});
+
 describe("LIB-54 — filter Lossless Only pakai isLosslessCodec kanonik", () => {
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
 

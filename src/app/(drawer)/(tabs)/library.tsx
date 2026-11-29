@@ -165,11 +165,31 @@ const songKeyExtractor = (item: Song) => item.id;
 // → 500 (≈20 baris) → 350.
 const LIBRARY_DRAW_DISTANCE_DP = 3570;
 
+// ── useDebouncedValue (SEL-1) ────────────────────────────────────────────────
+// Menahan recompute mahal saat enrichment berjalan: nilai terbaru hanya
+// diteruskan setelah `delayMs` tanpa perubahan; saat `active` false
+// (enrichment selesai) nilai langsung di-flush tanpa tunggu. Dipakai
+// stats header + memo grouping (bukan daftar lagu utama — itu harus
+// tetap live).
+function useDebouncedValue<T>(value: T, delayMs: number, active: boolean): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    if (!active) {
+      setDebounced(value);
+      return;
+    }
+    const t = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(t);
+  }, [value, delayMs, active]);
+  return debounced;
+}
+
 // ── LibraryHeader (per-node render, 2026-11-22 — pola opsi 2 EQ) ───────────
 // Dulu `renderHeader()` adalah fungsi polos DI DALAM LibraryScreen: tiap
 // render layar (termasuk tiap tick progres scan) membangun ulang header.
 // Sekarang komponen `memo` sendiri yang melanggan potongannya sendiri:
-// - `tracks` → hitungan "N tracks • N artists" (selectLibraryStats);
+// - `tracks` → hitungan "N tracks • N artists" (selectLibraryStats,
+//   ter-debounce 2 dtk selama enrichment — SEL-1);
 // - `unenrichedCount` + `enrichmentQueueSize` (via useEnrichmentCounts,
 //   hanya hitungan — tanpa objek progres) → "N pending" + badge
 //   Enhance — berubah saat enrichment maju, dan HANYA header yang
@@ -211,7 +231,14 @@ const LibraryHeader = memo(function LibraryHeader({
   const s = useMemo(() => createStyles(colors), [colors]);
 
   const tracks = useLibraryStore((st) => st.tracks);
-  const stats = useMemo(() => selectLibraryStats(tracks), [tracks]);
+  const isEnriching = useLibraryStore((st) => st.isEnriching);
+  // SEL-1: stats dihitung dari tracks ter-debounce 2 dtk selama
+  // enrichment — tiap updateTrack (satu lagu) tidak lagi memicu
+  // recompute O(n) selectLibraryStats + render header; flush langsung
+  // saat enrichment selesai. (Hitungan header boleh tertinggal ≤2 dtk
+  // selama enrichment; daftar lagu utama tetap live.)
+  const debouncedTracks = useDebouncedValue(tracks, 2000, isEnriching);
+  const stats = useMemo(() => selectLibraryStats(debouncedTracks), [debouncedTracks]);
   const { isManualScanning, isAutoScanning } = useScanFlags();
   const { unenrichedCount, hasPendingEnrichment } = useEnrichmentCounts();
   const isScanning = isManualScanning || isAutoScanning;
@@ -597,16 +624,42 @@ export default function LibraryScreen() {
     };
   }, [debouncedSearchQuery, filterType]);
 
-  // Tab data
-  const artists = useMemo(() => selectArtists(filteredSource), [filteredSource]);
-  const folders = useMemo(
-    () => selectFolders(filteredSource),
-    [filteredSource],
+  // Tab data — SEL-1: tiap grouping hanya dihitung untuk tab aktifnya
+  // (tab lain mendapat array kosong); dulu keempat grouping O(n)
+  // dihitung ulang tiap filteredSource berubah, walau tabnya tidak
+  // tampil. Sumbernya filteredSource ter-debounce 2 dtk selama
+  // enrichment (daftar lagu utama di bawah tetap live).
+  const isEnriching = useLibraryStore((s) => s.isEnriching);
+  const debouncedFilteredSource = useDebouncedValue(
+    filteredSource,
+    2000,
+    isEnriching,
   );
-  const genres = useMemo(() => selectGenres(filteredSource), [filteredSource]);
+  const artists = useMemo(
+    () =>
+      activeTab === "artist"
+        ? selectArtists(debouncedFilteredSource)
+        : [],
+    [activeTab, debouncedFilteredSource],
+  );
+  const folders = useMemo(
+    () =>
+      activeTab === "folder"
+        ? selectFolders(debouncedFilteredSource)
+        : [],
+    [activeTab, debouncedFilteredSource],
+  );
+  const genres = useMemo(
+    () =>
+      activeTab === "genre" ? selectGenres(debouncedFilteredSource) : [],
+    [activeTab, debouncedFilteredSource],
+  );
   const fileTypes = useMemo(
-    () => selectFileTypes(filteredSource),
-    [filteredSource],
+    () =>
+      activeTab === "filetype"
+        ? selectFileTypes(debouncedFilteredSource)
+        : [],
+    [activeTab, debouncedFilteredSource],
   );
 
   // F: PlaylistList mengharapkan `count`, Playlist pakai `songCount`.
