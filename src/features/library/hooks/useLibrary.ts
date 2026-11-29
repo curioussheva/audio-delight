@@ -23,7 +23,10 @@ interface UseLibraryReturn {
   songs: Song[];
   loading: boolean;
   error: string | null;
-  reload: () => Promise<void>;
+  // LIB-50: reload boleh membawa limit eksplisit — refresh harus
+  // mempertahankan jumlah halaman termuat (bukan memotong ke 1000).
+  // Kembalikan boolean: false bila muat gagal (bukan throw).
+  reload: (limitOverride?: number) => Promise<boolean>;
   loadMore: () => Promise<void>;
   hasMore: boolean;
   total: number;
@@ -33,7 +36,7 @@ interface UseLibraryReturn {
 }
 
 // Global cache untuk mencegah multiple loading
-let globalLoadingPromise: Promise<void> | null = null;
+let globalLoadingPromise: Promise<boolean> | null = null;
 let globalSongsCache: Song[] | null = null;
 // N31: cache dulu tidak membedakan query — pemanggil kedua yang memuat
 // dengan filter lain dalam 5 detik menerima hasil filter pertama.
@@ -76,24 +79,31 @@ export const useLibrary = (
   const isMountedRef = useRef(true);
   const loadIdRef = useRef(0);
 
-  // Load songs dengan cache dan deduplication
+  // Load songs dengan cache dan deduplication.
+  // Kembalikan boolean: true bila muat berhasil (atau cache hit /
+  // load digantikan load yang lebih baru), false bila query gagal.
   const loadSongs = useCallback(
     async (
       isLoadMore = false,
       newSearchQuery?: string,
       newFilterBy?: string,
       newSortBy?: string,
-    ) => {
+      // LIB-50: limit eksplisit per panggilan — reload saat refresh
+      // boleh meminta lebih dari 1000 supaya halaman termuat tidak
+      // terpotong. Default = limit hook (1000).
+      newLimit?: number,
+    ): Promise<boolean> => {
       const currentLoadId = ++loadIdRef.current;
       const currentSearch = newSearchQuery ?? searchQuery;
       const currentFilter = newFilterBy ?? filterBy;
       const currentSort = newSortBy ?? sortBy;
       const loadOffset = isLoadMore ? currentOffset : 0;
+      const effectiveLimit = newLimit ?? limit;
       const cacheKey = buildSongsCacheKey(
         currentSearch,
         currentFilter,
         currentSort,
-        limit,
+        effectiveLimit,
       );
 
       // Cek cache untuk initial load (bukan load more)
@@ -108,7 +118,7 @@ export const useLibrary = (
           setSongs(globalSongsCache);
           setLoading(false);
         }
-        return;
+        return true;
       }
 
       // Jika sudah ada promise yang berjalan, tunggu
@@ -120,7 +130,7 @@ export const useLibrary = (
           globalSongsCacheKey === cacheKey
         ) {
           setSongs(globalSongsCache);
-          return;
+          return true;
         }
         // N31: cache yang selesai itu milik query LAIN (atau kosong) —
         // jangan pakai hasilnya; lanjut muat sendiri di bawah. Dulu
@@ -141,18 +151,18 @@ export const useLibrary = (
       // "await globalLoadingPromise; return" dan jadi no-op permanen
       // sampai restart app. Sekarang promise yang selesai menghapus
       // dirinya sendiri; loadId tetap hanya menggerbang setState.
-      const myPromise = (async () => {
+      const myPromise = (async (): Promise<boolean> => {
         try {
           const result = await LibraryScanner.getLibrarySongs({
             searchQuery: currentSearch,
             filterBy: currentFilter as any,
             sortBy: currentSort as any,
-            limit,
+            limit: effectiveLimit,
             offset: loadOffset,
           });
 
-          if (currentLoadId !== loadIdRef.current) return;
-          if (!isMountedRef.current) return;
+          if (currentLoadId !== loadIdRef.current) return true;
+          if (!isMountedRef.current) return true;
 
           if (isLoadMore) {
             // N2: halaman tambahan harus sampai ke STORE — layar Library
@@ -191,16 +201,18 @@ export const useLibrary = (
             }
           }
 
-          setHasMore(result.length === limit);
+          setHasMore(result.length === effectiveLimit);
           setCurrentOffset(loadOffset + result.length);
 
           const stats = await LibraryScanner.getLibraryStats();
           setTotal(stats.totalSongs);
+          return true;
         } catch (error: any) {
-          if (currentLoadId !== loadIdRef.current) return;
+          if (currentLoadId !== loadIdRef.current) return true;
           if (isMountedRef.current) {
             setError(error?.message || "Gagal memuat lagu dari database");
           }
+          return false;
         } finally {
           // Identitas promise: hanya promise ini yang boleh menghapus
           // dirinya dari slot global — load yang lebih baru (bila ada)
@@ -218,7 +230,7 @@ export const useLibrary = (
       })();
       globalLoadingPromise = myPromise;
 
-      await globalLoadingPromise;
+      return globalLoadingPromise;
     },
     [searchQuery, filterBy, sortBy, limit, currentOffset, setTracks],
   );
@@ -228,13 +240,13 @@ export const useLibrary = (
     await loadSongs(true);
   }, [hasMore, loading, loadSongs]);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (limitOverride?: number): Promise<boolean> => {
     // Invalidate cache
     globalSongsCache = null;
     globalSongsCacheKey = null;
     setCurrentOffset(0);
     setHasMore(true);
-    await loadSongs(false);
+    return loadSongs(false, undefined, undefined, undefined, limitOverride);
   }, [loadSongs]);
 
   const refresh = useCallback(async () => {

@@ -44,7 +44,11 @@ export async function runInitialScan(store: InitialScanStore): Promise<void> {
   // setTracks, lagu baru tetap diantre + worker tetap jalan di bawah.
   let freshSongs: { id: string; uri: string; isEnriched?: boolean }[] = [];
   try {
-    freshSongs = await LibraryScanner.getLibrarySongs();
+    // LIB-50: limit eksplisit (default 1000) — didokumentasikan, bukan
+    // diubah: scan perdana memang memuat halaman 1; halaman berikut
+    // dimuat loadMore / refresh berikutnya (yang kini mempertahankan
+    // jumlah halaman termuat).
+    freshSongs = await LibraryScanner.getLibrarySongs({ limit: 1000 });
     store.setTracks(freshSongs);
   } catch (error) {
     console.warn("[initialScan] getLibrarySongs gagal, daftar lama dipertahankan:", error);

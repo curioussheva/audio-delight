@@ -378,7 +378,8 @@ export default function LibraryScreen() {
   const activeTab = useLibraryStore((s) => s.activeTab);
   const setActiveTab = useLibraryStore((s) => s.setActiveTab);
   const tracks = useLibraryStore((s) => s.tracks);
-  const setTracks = useLibraryStore((s) => s.setTracks);
+  // LIB-50: refreshLibrary tidak lagi setTracks langsung — reload()
+  // hook yang menulis store (satu baca, limit eksplisit).
 
   // Hanya flag + aksi (useScanManager tidak lagi mengembalikan objek
   // progres — lihat useScanManager.ts). `isEnriching` tidak dipakai
@@ -637,14 +638,16 @@ export default function LibraryScreen() {
       if (showRefreshIndicator) setRefreshing(true);
       try {
         return await libraryRefreshCoalescer.run(async () => {
-          // N3: getLibrarySongs kini MELEMPAR saat query gagal (bukan []
-          // lagi) — catch di bawah mengembalikan false TANPA setTracks,
-          // jadi satu galat DB sesaat tidak lagi mengosongkan tampilan
-          // library. `?? []` lama dihapus: null tidak pernah dikembalikan.
-          const freshSongs = await LibraryScanner.getLibrarySongs();
-          setTracks(freshSongs as any);
-          await reload();
-          return true;
+          // LIB-50: JANGAN baca dua kali (getLibrarySongs + reload) dan
+          // JANGAN potong tracks ke halaman 1. Satu baca lewat reload()
+          // dengan limit eksplisit = jumlah halaman termuat (min. 1000):
+          // store tetap memegang semua halaman yang sudah dimuat
+          // loadMore, dan cache/offset hook ikut tersinkron. Galat query
+          // ditangkap loadSongs (reload kembalikan false) — catch di
+          // bawah hanya jaring pengaman; tanpa setTracks, daftar lama
+          // tetap tampil (N3).
+          const loadedCount = useLibraryStore.getState().tracks.length;
+          return reload(Math.max(1000, loadedCount));
         });
       } catch (err) {
         console.error("Refresh Error:", err);
@@ -653,7 +656,7 @@ export default function LibraryScreen() {
         if (showRefreshIndicator) setRefreshing(false);
       }
     },
-    [setTracks, reload],
+    [reload],
   );
 
   // FASE 4 — refreshKey global: SATU jalur refresh terkoordinasi.

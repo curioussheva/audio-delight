@@ -478,3 +478,32 @@ describe("useScanProgress dipecah — tiap pemakai hanya melanggan kelompoknya",
     }
   });
 });
+
+describe("LIB-50 — refresh tidak memotong tracks ke halaman 1", () => {
+  it("refreshLibrary: satu baca via reload() dengan limit = halaman termuat", () => {
+    const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+    expect(library).toContain("reload(Math.max(1000, loadedCount))");
+    expect(library).not.toContain("LibraryScanner.getLibrarySongs()");
+    // Layar tidak lagi setTracks langsung (itu tugas reload hook).
+    expect(library).not.toContain("setTracks(freshSongs");
+  });
+
+  it("useLibrary: reload menerima limitOverride + kembalikan boolean", () => {
+    const hook = readSource("../../../features/library/hooks/useLibrary.ts");
+    expect(hook).toContain("reload: (limitOverride?: number) => Promise<boolean>");
+    expect(hook).toContain("newLimit?: number");
+    expect(hook).toContain("limit: effectiveLimit");
+  });
+
+  it("retry detail lagu + initial scan: limit eksplisit, tanpa panggilan tanpa opsi", () => {
+    const detail = readSource("../../../app/(drawer)/song/[id].tsx");
+    expect(detail).toContain("limit: Math.max(1000, loadedCount)");
+    const scan = readSource(
+      "../../../features/library/services/initialScan.ts",
+    );
+    expect(scan).toContain("getLibrarySongs({ limit: 1000 })");
+    for (const src of [detail, scan]) {
+      expect(src).not.toContain("getLibrarySongs()");
+    }
+  });
+});

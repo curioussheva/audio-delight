@@ -518,7 +518,13 @@ export default function SongDetailScreen() {
   const handleRetryLoad = async () => {
     setIsRetrying(true);
     try {
-      const fresh = await LibraryScanner.getLibrarySongs();
+      // LIB-50: limit eksplisit — jangan potong store ke halaman 1
+      // (retry ini juga me-reload store; halaman termuat harus
+      // dipertahankan, termasuk append fallback AUD2-3).
+      const loadedCount = useLibraryStore.getState().tracks.length;
+      const fresh = await LibraryScanner.getLibrarySongs({
+        limit: Math.max(1000, loadedCount),
+      });
       if (fresh) setTracks(fresh as any);
     } catch (e) {
       console.warn("[SongDetail] Retry load failed:", e);
