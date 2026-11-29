@@ -1,5 +1,7 @@
 // src/app/playlist.tsx
 import React, { useState, useCallback, useMemo, useEffect, useRef } from "react";
+import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
 import {
   View,
   Text,
@@ -150,6 +152,17 @@ export default function PlaylistsScreen() {
       playSong(song, selectedSongsRef.current);
     },
     [playSong],
+  );
+
+  // LIST-5: long-press → Song Detail — dulu di dalam SongListItem
+  // (useRouter per baris); sekarang satu handler stabil dari induk.
+  const router = useRouter();
+  const handleSongLongPress = useCallback(
+    (song: Song) => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.push({ pathname: "/song/[id]", params: { id: song.id } });
+    },
+    [router],
   );
 
   const handleDeletePlaylist = useCallback(() => {
@@ -386,6 +399,7 @@ export default function PlaylistsScreen() {
                 isFavorite={isFavorite(item.id)}
                 colors={colors}
                 onPress={handleSongPress}
+                onLongPress={handleSongLongPress}
                 onToggleFavorite={toggleFavorite}
                 onRemove={
                   isReadOnlyPlaylistId(selectedPlaylist.id)

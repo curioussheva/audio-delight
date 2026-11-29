@@ -125,6 +125,41 @@ describe("LIST-1+LIST-2+LIST-10 — onPress stabil via ref + komparator referens
   });
 });
 
+describe("LIST-5 — pickReadable hanya di cabang isNowPlaying; long-press dari induk", () => {
+  it("SongListItem: tanpa useRouter; onLongPress wajib; colors ThemeColors", () => {
+    const row = readSource(
+      "../../../features/library/components/SongListItem.tsx",
+    );
+    expect(row).not.toContain("useRouter");
+    expect(row).toContain("onLongPress: (song: Song) => void");
+    expect(row).toContain("colors: ThemeColors");
+    expect(row).not.toContain("colors: any");
+    expect(row).toContain("prev.onLongPress === next.onLongPress");
+  });
+
+  it("ArtworkThumb: pickReadable hanya di dalam cabang isNowPlaying", () => {
+    const row = readSource(
+      "../../../features/library/components/SongListItem.tsx",
+    );
+    // pickReadable muncul tepat sekali — di dalam `if (isNowPlaying)`.
+    expect(row.match(/pickReadable\(/g)?.length).toBe(1);
+    expect(row).toMatch(
+      /if \(isNowPlaying\) \{\s*const onPrimary =\s*pickReadable/,
+    );
+  });
+
+  it("induk mengirim handler long-press stabil (Library ×2, Playlist ×1)", () => {
+    for (const rel of [
+      "../../../app/(drawer)/(tabs)/library.tsx",
+      "../../../app/(drawer)/playlist.tsx",
+    ]) {
+      const src = readSource(rel);
+      expect(src).toContain("handleSongLongPress");
+      expect(src).toContain("onLongPress={handleSongLongPress}");
+    }
+  });
+});
+
 describe("LIST-3 — reset imgError saat uri berubah + recyclingKey", () => {
   it("ArtworkThumb: reset imgError di useEffect [uri] + recyclingKey", () => {
     const row = readSource(

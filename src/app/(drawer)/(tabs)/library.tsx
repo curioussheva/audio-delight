@@ -1269,6 +1269,16 @@ export default function LibraryScreen() {
     [handleSongPress],
   );
 
+  // LIST-5: long-press → Song Detail — dulu di dalam SongListItem
+  // (useRouter per baris); sekarang satu handler stabil dari induk.
+  const handleSongLongPress = useCallback(
+    (song: Song) => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.push({ pathname: "/song/[id]", params: { id: song.id } });
+    },
+    [router],
+  );
+
   // ── Stabilisasi FlashList (lazyload-fix butir 2) ─────────────────────────
   // Dulu renderItem/keyExtractor/contentContainerStyle/refreshControl dibuat
   // ulang (inline) tiap render layar — FlashList (PureComponent) melihat
@@ -1295,10 +1305,18 @@ export default function LibraryScreen() {
         // LIST-1: onPress stabil (baca antrean terbaru lewat ref) —
         // dulu arrow inline menutup filteredSource saat itu.
         onPress={onSongPress}
+        onLongPress={handleSongLongPress}
         onToggleFavorite={toggleFavorite}
       />
     ),
-    [currentSongId, isFavorite, colors, onSongPress, toggleFavorite],
+    [
+      currentSongId,
+      isFavorite,
+      colors,
+      onSongPress,
+      handleSongLongPress,
+      toggleFavorite,
+    ],
   );
 
   const renderPlaylistSongItem = useCallback(
@@ -1311,6 +1329,7 @@ export default function LibraryScreen() {
         // LIST-1: onPress stabil (baca antrean terbaru lewat ref) —
         // dulu arrow inline menutup selectedSongs saat itu.
         onPress={onPlaylistSongPress}
+        onLongPress={handleSongLongPress}
         onToggleFavorite={toggleFavorite}
         // Item CRUD playlist: tombol × hanya untuk playlist DB —
         // "Lagu Disukai" + smart playlist bukan playlist, jadi tidak
@@ -1335,6 +1354,7 @@ export default function LibraryScreen() {
       isFavorite,
       colors,
       onPlaylistSongPress,
+      handleSongLongPress,
       toggleFavorite,
       selectedPlaylist,
       handleRemoveSong,

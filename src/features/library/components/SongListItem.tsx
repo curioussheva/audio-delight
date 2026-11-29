@@ -8,9 +8,9 @@ import {
   Platform,
 } from "react-native";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { Song } from "@/shared/types/audio";
+import type { ThemeColors } from "@/shared/constants/themes/types";
 import {
   isFailedArtworkUri,
   markArtworkUriFailed,
@@ -26,8 +26,11 @@ interface SongListItemProps {
   item: Song;
   isNowPlaying: boolean;
   isFavorite: boolean;
-  colors: any;
+  colors: ThemeColors;
   onPress: (song: Song) => void;
+  // LIST-5: long-press → Song Detail dikirim dari induk (handler
+  // stabil) — dulu SongListItem memanggil useRouter sendiri per baris.
+  onLongPress: (song: Song) => void;
   onToggleFavorite: (id: string) => void;
   // Item CRUD playlist (Opsi A): bila diisi, tombol × muncul di samping
   // hati. Tidak diisi (mis. daftar Library) → tampilan sama seperti dulu.
@@ -44,7 +47,7 @@ const ArtworkThumb = memo(
   }: {
     uri?: string | null;
     isNowPlaying: boolean;
-    colors: any;
+    colors: ThemeColors;
   }) => {
     const [imgError, setImgError] = useState(false);
     // LIST-3: FlashList v2 MENDAUR ULANG sel — instans komponen dipakai
@@ -57,14 +60,15 @@ const ArtworkThumb = memo(
     const showImage =
       !!uri && !imgError && !isNowPlaying && !isFailedArtworkUri(uri);
 
-    // Ikon di atas thumb primary[500] (lagu sedang diputar) — dipilih dari
-    // luminansi primary (background.primary 1,12:1 di charcoal-black),
-    // bukan warna latar mentah.
-    const onPrimary =
-      pickReadable(["#FFFFFF", "#000000"], colors.primary[500], AA_NORMAL) ??
-      "#FFFFFF";
-
     if (isNowPlaying) {
+      // LIST-5: pickReadable hanya dihitung di cabang ini — dulu
+      // dihitung tiap render walau baris tidak sedang diputar.
+      // Ikon di atas thumb primary[500] (lagu sedang diputar) — dipilih
+      // dari luminansi primary (background.primary 1,12:1 di
+      // charcoal-black), bukan warna latar mentah.
+      const onPrimary =
+        pickReadable(["#FFFFFF", "#000000"], colors.primary[500], AA_NORMAL) ??
+        "#FFFFFF";
       return (
         <View
           style={[
@@ -125,11 +129,10 @@ export const SongListItem = memo(
     isFavorite,
     colors,
     onPress,
+    onLongPress,
     onToggleFavorite,
     onRemove,
   }: SongListItemProps) => {
-    const router = useRouter();
-
     const handlePress = () => {
       if (Platform.OS !== "web") {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -139,9 +142,11 @@ export const SongListItem = memo(
 
     // U-P2-09: long-press → Song Detail, pola yang sama dengan
     // ArtistSongRow — dulu hanya ArtistSongRow yang punya jalan ini.
+    // LIST-5: navigasi dikirim dari induk (onLongPress) — komponen
+    // baris tidak lagi memanggil useRouter sendiri.
     const handleLongPress = () => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.push({ pathname: "/song/[id]", params: { id: item.id } });
+      onLongPress(item);
     };
 
     return (
@@ -255,6 +260,7 @@ export const SongListItem = memo(
   // referensi lagu yang tak berubah) + onPress (LIST-1: identitasnya
   // stabil via ref di induk; arrow baru tiap render akan selalu
   // menggagalkan memo — lihat §4.1 laporan verifikasi ronde 3).
+  // onLongPress ikut dibandingkan (LIST-5: handler stabil dari induk).
   // colors dibandingkan by-reference: objek tema di-memo provider,
   // identitasnya hanya berubah saat tema berganti.
   (prev, next) =>
@@ -263,6 +269,7 @@ export const SongListItem = memo(
     prev.isFavorite === next.isFavorite &&
     prev.onRemove === next.onRemove &&
     prev.onPress === next.onPress &&
+    prev.onLongPress === next.onLongPress &&
     prev.colors === next.colors,
 );
 
