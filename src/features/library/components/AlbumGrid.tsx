@@ -1,5 +1,5 @@
 // src/features/library/components/AlbumGrid.tsx
-import React, { memo, useState, useMemo, useCallback, useEffect } from "react";
+import React, { memo, useState, useMemo, useCallback, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -28,6 +28,15 @@ import type { MediaTrack } from "../store/libraryStore";
 import { formatTime } from "@/shared/utils/time";
 import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
 import QualityBadge from "@/shared/components/ui/QualityBadge";
+import {
+  AlphabetSlider,
+  createScrollToIndexFailedHandler,
+} from "@/features/library/components/AlphabetSlider";
+import {
+  ALPHABET_MIN_ITEMS,
+  buildAlphabetIndex,
+  resolveLetterTarget,
+} from "@/features/library/utils/alphabetIndex";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const COLS = 2;
@@ -361,6 +370,39 @@ export const AlbumGrid = memo(function AlbumGrid({
 
   const albums = useMemo(() => getGroupedAlbums(tracks), [tracks]);
 
+  // ── AlphabetSlider (2026-11-30) ──────────────────────────────────────
+  // Album diurutkan nama ASC (getGroupedAlbums — localeCompare), jadi
+  // slider alfabetis valid. Grid 2 kolom: scrollToIndex memakai indeks
+  // album; fallback offset dihitung per baris (numColumns=2). Tanpa
+  // loadMore: album dihitung dari halaman termuat; huruf yang belum ada
+  // di situ langsung clamp ke huruf terdekat (tidak pernah lompat ke
+  // album yang salah).
+  const albumsListRef = useRef<FlatList<Album>>(null);
+  const albumsIndex = useMemo(
+    () => buildAlphabetIndex(albums, (a) => a.name ?? ""),
+    [albums],
+  );
+  const showAlbumsSlider = albums.length > ALPHABET_MIN_ITEMS;
+
+  const handleAlbumsLetter = useCallback(
+    (letter: string) => {
+      const target = resolveLetterTarget(albumsIndex, letter);
+      if (target !== null) {
+        albumsListRef.current?.scrollToIndex({
+          index: target,
+          animated: true,
+          viewPosition: 0,
+        });
+      }
+    },
+    [albumsIndex],
+  );
+
+  const handleAlbumsScrollToIndexFailed = useMemo(
+    () => createScrollToIndexFailedHandler(() => albumsListRef.current, COLS),
+    [],
+  );
+
   const handleSelectAlbum = useCallback((album: Album) => {
     setHeroImgError(false);
     setSelectedAlbum(album);
@@ -402,29 +444,45 @@ export const AlbumGrid = memo(function AlbumGrid({
   // ── Grid View ──
   if (!selectedAlbum) {
     return (
-      <FlatList
-        data={albums}
-        numColumns={COLS}
-        keyExtractor={(item) => item.id}
-        columnWrapperStyle={styles.gridRow}
-        contentContainerStyle={[styles.gridContent, { paddingBottom: 120 }]}
-        renderItem={({ item }) => (
-          <AlbumTile item={item} onPress={handleSelectAlbum} colors={colors} />
+      <View style={{ flex: 1 }}>
+        <FlatList
+          ref={albumsListRef}
+          data={albums}
+          numColumns={COLS}
+          keyExtractor={(item) => item.id}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={[styles.gridContent, { paddingBottom: 120 }]}
+          renderItem={({ item }) => (
+            <AlbumTile item={item} onPress={handleSelectAlbum} colors={colors} />
+          )}
+          // AlphabetSlider (2026-11-30): lompat jauh ke indeks yang
+          // belum terukur gagal diam-diam tanpa handler ini.
+          onScrollToIndexFailed={handleAlbumsScrollToIndexFailed}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Disc3 size={48} color={colors.text.disabled} strokeWidth={1} />
+              <Text style={[styles.emptyText, { color: colors.text.disabled }]}>
+                No albums found
+              </Text>
+              <Text
+                style={[styles.emptySubText, { color: colors.text.disabled }]}
+              >
+                {tracks.length} tracks loaded
+              </Text>
+            </View>
+          }
+        />
+        {/* AlphabetSlider (2026-11-30): grid tidak diberi padding
+            kanan — ukuran tile dihitung dari lebar layar (TILE_SIZE
+            tetap) dan tidak ada tombol di ujung kanan tile; strip
+            menumpang di tepi kanan seperti indeks kontak. */}
+        {showAlbumsSlider && (
+          <AlphabetSlider
+            index={albumsIndex}
+            onSelectLetter={handleAlbumsLetter}
+          />
         )}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Disc3 size={48} color={colors.text.disabled} strokeWidth={1} />
-            <Text style={[styles.emptyText, { color: colors.text.disabled }]}>
-              No albums found
-            </Text>
-            <Text
-              style={[styles.emptySubText, { color: colors.text.disabled }]}
-            >
-              {tracks.length} tracks loaded
-            </Text>
-          </View>
-        }
-      />
+      </View>
     );
   }
 

@@ -1,4 +1,4 @@
-import React, { memo, useState, useMemo, useCallback } from "react";
+import React, { memo, useState, useMemo, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -26,6 +26,15 @@ import type { MediaTrack } from "../store/libraryStore";
 import { formatTime } from "@/shared/utils/time";
 import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
 import QualityBadge from "@/shared/components/ui/QualityBadge";
+import {
+  AlphabetSlider,
+  createScrollToIndexFailedHandler,
+} from "@/features/library/components/AlphabetSlider";
+import {
+  ALPHABET_MIN_ITEMS,
+  buildAlphabetIndex,
+  resolveLetterTarget,
+} from "@/features/library/utils/alphabetIndex";
 
 // ── Artist Row ───────────────────────────────────────────────────
 // I2-revisi: TIDAK ada fetch online di sini lagi — foto artis hanya dari
@@ -258,6 +267,37 @@ export const ArtistList = memo(function ArtistList({
       .sort(unknownLast);
   }, [artists, tracks]);
 
+  // ── AlphabetSlider (2026-11-30) ──────────────────────────────────────
+  // Artis diurutkan nama ASC (unknownLast — "Unknown Artist" terakhir),
+  // jadi slider alfabetis valid. Tanpa loadMore: artis dihitung dari
+  // halaman termuat; huruf yang belum ada di situ langsung clamp ke
+  // huruf terdekat (tidak pernah lompat ke artis yang salah).
+  const artistsListRef = useRef<FlatList>(null);
+  const artistsIndex = useMemo(
+    () => buildAlphabetIndex(enrichedArtists, (a) => a.name ?? ""),
+    [enrichedArtists],
+  );
+  const showArtistsSlider = enrichedArtists.length > ALPHABET_MIN_ITEMS;
+
+  const handleArtistsLetter = useCallback(
+    (letter: string) => {
+      const target = resolveLetterTarget(artistsIndex, letter);
+      if (target !== null) {
+        artistsListRef.current?.scrollToIndex({
+          index: target,
+          animated: true,
+          viewPosition: 0,
+        });
+      }
+    },
+    [artistsIndex],
+  );
+
+  const handleArtistsScrollToIndexFailed = useMemo(
+    () => createScrollToIndexFailedHandler(() => artistsListRef.current),
+    [],
+  );
+
   // Detail view: lagu artis terpilih — dulu dihitung INLINE di dalam
   // cabang `if (selectedArtist)` di bawah (filter + sort seluruh
   // `tracks` tiap render, termasuk saat ganti lagu). Sekarang useMemo
@@ -382,9 +422,14 @@ export const ArtistList = memo(function ArtistList({
   return (
     <View style={{ flex: 1 }}>
       <FlatList
+        ref={artistsListRef}
         data={enrichedArtists}
         keyExtractor={(item) => item.name}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={
+          showArtistsSlider
+            ? [styles.listContent, { paddingRight: 44 }]
+            : styles.listContent
+        }
         renderItem={({ item }) => (
           <ArtistRow
             item={item}
@@ -392,6 +437,9 @@ export const ArtistList = memo(function ArtistList({
             colors={colors}
           />
         )}
+        // AlphabetSlider (2026-11-30): lompat jauh ke indeks yang belum
+        // terukur gagal diam-diam tanpa handler ini.
+        onScrollToIndexFailed={handleArtistsScrollToIndexFailed}
         ItemSeparatorComponent={() => (
           <View
             style={[
@@ -401,6 +449,15 @@ export const ArtistList = memo(function ArtistList({
           />
         )}
       />
+      {/* AlphabetSlider (2026-11-30): paddingRight 44 di atas (= 16
+          bawaan + 28 ruang strip) supaya strip tidak menutupi ikon
+          chevron di ujung kanan baris. */}
+      {showArtistsSlider && (
+        <AlphabetSlider
+          index={artistsIndex}
+          onSelectLetter={handleArtistsLetter}
+        />
+      )}
     </View>
   );
 });

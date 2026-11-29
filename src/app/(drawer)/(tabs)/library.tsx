@@ -15,7 +15,7 @@ import {
   Keyboard,
   RefreshControl,
 } from "react-native";
-import { FlashList } from "@shopify/flash-list";
+import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
@@ -87,6 +87,13 @@ import { ArtistList } from "@/features/library/components/ArtistList";
 import { GenreList } from "@/features/library/components/GenreList";
 import { FolderList } from "@/features/library/components/FolderList";
 import { FileTypeList } from "@/features/library/components/FileTypeList";
+import { AlphabetSlider } from "@/features/library/components/AlphabetSlider";
+import {
+  ALPHABET_MIN_ITEMS,
+  buildAlphabetIndex,
+  exactLetterTarget,
+  resolveLetterTarget,
+} from "@/features/library/utils/alphabetIndex";
 import { PlaylistList, PlaylistItem } from "@/features/library/components/PlaylistList";
 import { usePlaylists } from "@/features/playlist/hooks/usePlaylists";
 import { useImportM3U } from "@/features/playlist/hooks/useImportM3U";
@@ -509,7 +516,8 @@ export default function LibraryScreen() {
   // hook itu ("favorites"/"format-flac"/"sample-rate-hi-res"/...).
   // Panggil useLibrary + useFavorites langsung supaya tidak ada komputasi
   // filter/sort yang hasilnya dibuang.
-  const { loading, error: libraryError, reload, loadMore } = useLibrary();
+  const { loading, error: libraryError, reload, loadMore, hasMore } =
+    useLibrary();
   const { isFavorite, toggleFavorite, favoriteIds, favoriteSongs } =
     useFavorites();
 
@@ -1043,6 +1051,87 @@ export default function LibraryScreen() {
     return refreshLibrary(true);
   }, [refreshLibrary]);
 
+  // ── AlphabetSlider — tab Songs (2026-11-30) ──────────────────────────
+  // Daftar Songs selalu urut judul ASC (useLibrary default sortBy =
+  // "title-asc"; layar ini tidak punya pengalih sort), jadi slider
+  // alfabetis selalu valid di tab ini — tidak perlu gerbang sort.
+  // Indeks dihitung dari filteredSource (daftar TAMPIL: ikut filter
+  // Lossless/Hi-Res + hasil pencarian SQL, keduanya tetap urut judul).
+  const songsListRef = useRef<FlashListRef<MediaTrack> | null>(null);
+  const songsIndex = useMemo(
+    () => buildAlphabetIndex(filteredSource, (t) => t.title ?? ""),
+    [filteredSource],
+  );
+  const showSongsSlider =
+    activeTab === "song" && filteredSource.length > ALPHABET_MIN_ITEMS;
+  const [pendingLetter, setPendingLetter] = useState<string | null>(null);
+
+  const scrollSongsToIndex = useCallback((targetIndex: number) => {
+    const list = songsListRef.current;
+    if (!list) return;
+    // FlashList v2 TIDAK punya onScrollToIndexFailed — scrollToIndex
+    // mengembalikan promise: gagal (indeks belum terukur) → lompat ke
+    // offset perkiraan (baris lagu ±72 dp: artwork 48 + padding 20 +
+    // margin 4) lalu coba sekali lagi.
+    list
+      .scrollToIndex({ index: targetIndex, animated: true, viewPosition: 0 })
+      .catch(() => {
+        list.scrollToOffset({ offset: targetIndex * 72, animated: false });
+        setTimeout(() => {
+          list
+            .scrollToIndex({
+              index: targetIndex,
+              animated: false,
+              viewPosition: 0,
+            })
+            .catch(() => {});
+        }, 100);
+      });
+  }, []);
+
+  const handleSongsLetter = useCallback(
+    (letter: string) => {
+      // Ketuk baru membatalkan huruf tertunda sebelumnya (jangan sampai
+      // retry ekor menarik daftar sesudah user memilih huruf lain).
+      setPendingLetter(null);
+      const exact = exactLetterTarget(songsIndex, letter);
+      if (exact !== null) {
+        scrollSongsToIndex(exact);
+        return;
+      }
+      // Huruf belum ada di halaman termuat — mungkin di ekor (daftar
+      // termuat 1000 dulu). Muat halaman berikut, lalu coba lagi.
+      if (hasMore) {
+        setPendingLetter(letter);
+        void loadMore();
+        return;
+      }
+      // Sudah termuat semua dan huruf memang tidak ada → clamp ke huruf
+      // terdekat (tidak pernah lompat ke lagu yang salah).
+      const nearest = resolveLetterTarget(songsIndex, letter);
+      if (nearest !== null) scrollSongsToIndex(nearest);
+    },
+    [songsIndex, hasMore, loadMore, scrollSongsToIndex],
+  );
+
+  // Retry huruf tertunda sesudah loadMore menambah daftar.
+  useEffect(() => {
+    if (!pendingLetter) return;
+    const exact = exactLetterTarget(songsIndex, pendingLetter);
+    if (exact !== null) {
+      setPendingLetter(null);
+      scrollSongsToIndex(exact);
+      return;
+    }
+    if (hasMore) {
+      void loadMore();
+      return;
+    }
+    const nearest = resolveLetterTarget(songsIndex, pendingLetter);
+    setPendingLetter(null);
+    if (nearest !== null) scrollSongsToIndex(nearest);
+  }, [songsIndex, pendingLetter, hasMore, loadMore, scrollSongsToIndex]);
+
   // ── Render Helpers ─────────────────────────────────────────────────────────
   // Header DULU fungsi polos di sini (renderHeader) — pindah ke
   // LibraryHeader (memo, di atas) yang melanggan potongannya sendiri.
@@ -1221,9 +1310,10 @@ export default function LibraryScreen() {
       case "song":
         return (
           <FlashList
+            ref={songsListRef}
             data={filteredSource}
             keyExtractor={songKeyExtractor}
-            contentContainerStyle={listContentStyle}
+            contentContainerStyle={songsListContentStyle}
             renderItem={renderSongItem}
             extraData={currentSongId}
             // Fling-blank fix: buffer render tiap sisi viewport
@@ -1381,6 +1471,18 @@ export default function LibraryScreen() {
   const listContentStyle = useMemo(
     () => ({ paddingBottom: FLOATING_BOTTOM, paddingHorizontal: 12 }),
     [FLOATING_BOTTOM],
+  );
+
+  // AlphabetSlider (2026-11-30): strip 24 dp di tepi kanan menutupi
+  // tombol hati/durasi baris lagu — beri ruang 28 dp di kanan hanya saat
+  // slider tampil. Daftar detail playlist tetap pakai listContentStyle
+  // (tanpa slider, tanpa ruang ekstra).
+  const songsListContentStyle = useMemo(
+    () => ({
+      ...listContentStyle,
+      paddingRight: showSongsSlider ? 40 : 12,
+    }),
+    [listContentStyle, showSongsSlider],
   );
 
   const renderSongItem = useCallback(
@@ -1568,7 +1670,17 @@ export default function LibraryScreen() {
       )}
 
       {/* Main Content */}
-      <View style={s.content}>{renderContent()}</View>
+      <View style={s.content}>
+        {renderContent()}
+        {/* AlphabetSlider — tab Songs (2026-11-30): strip absolute di
+            tepi kanan area list; hanya saat tab Songs + daftar panjang. */}
+        {showSongsSlider && (
+          <AlphabetSlider
+            index={songsIndex}
+            onSelectLetter={handleSongsLetter}
+          />
+        )}
+      </View>
 
       {/* Enrich Metadata Modal — U-P1-30: hanya wiring (tombol → modal
           buka/tutup). Isi/klaim modal adalah U-P1-10, sengaja tidak diubah. */}

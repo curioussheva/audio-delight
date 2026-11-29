@@ -1,4 +1,4 @@
-import React, { memo, useState, useMemo, useCallback } from "react";
+import React, { memo, useState, useMemo, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -25,6 +25,15 @@ import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import { formatTime } from "@/shared/utils/time";
 import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
 import QualityBadge from "@/shared/components/ui/QualityBadge";
+import {
+  AlphabetSlider,
+  createScrollToIndexFailedHandler,
+} from "@/features/library/components/AlphabetSlider";
+import {
+  ALPHABET_MIN_ITEMS,
+  buildAlphabetIndex,
+  resolveLetterTarget,
+} from "@/features/library/utils/alphabetIndex";
 
 // ── Path Formatter ──────────────────────────────────────────────────────────
 const getReadablePath = (path: string) => {
@@ -219,24 +228,75 @@ export const FolderList = memo(function FolderList({
     [onSongPress, filteredSongs],
   );
 
+  // ── AlphabetSlider (2026-11-30) ──────────────────────────────────────
+  // Folder diurutkan nama ASC (selectFolders — localeCompare), jadi
+  // slider alfabetis valid. Tanpa loadMore: folder dihitung dari halaman
+  // termuat; huruf yang belum ada di situ langsung clamp ke huruf
+  // terdekat (tidak pernah lompat ke folder yang salah).
+  const foldersListRef = useRef<FlatList>(null);
+  const foldersIndex = useMemo(
+    () =>
+      buildAlphabetIndex<{ name: string }>(folders ?? [], (f) => f.name ?? ""),
+    [folders],
+  );
+  const showFoldersSlider =
+    (folders?.length ?? 0) > ALPHABET_MIN_ITEMS;
+
+  const handleFoldersLetter = useCallback(
+    (letter: string) => {
+      const target = resolveLetterTarget(foldersIndex, letter);
+      if (target !== null) {
+        foldersListRef.current?.scrollToIndex({
+          index: target,
+          animated: true,
+          viewPosition: 0,
+        });
+      }
+    },
+    [foldersIndex],
+  );
+
+  const handleFoldersScrollToIndexFailed = useMemo(
+    () => createScrollToIndexFailedHandler(() => foldersListRef.current),
+    [],
+  );
+
   if (!selectedFolder) {
     return (
-      <FlatList
-        data={folders}
-        keyExtractor={(item) => item.path}
-        renderItem={({ item }) => (
-          <FolderRow item={item} onPress={setSelectedFolder} colors={colors} />
-        )}
-        contentContainerStyle={{ paddingBottom: 120, paddingTop: 10 }}
-        ItemSeparatorComponent={() => (
-          <View
-            style={[
-              styles.separator,
-              { backgroundColor: colors.background.tertiary },
-            ]}
+      <View style={{ flex: 1 }}>
+        <FlatList
+          ref={foldersListRef}
+          data={folders}
+          keyExtractor={(item) => item.path}
+          renderItem={({ item }) => (
+            <FolderRow item={item} onPress={setSelectedFolder} colors={colors} />
+          )}
+          contentContainerStyle={{
+            paddingBottom: 120,
+            paddingTop: 10,
+            paddingRight: showFoldersSlider ? 28 : 0,
+          }}
+          // AlphabetSlider (2026-11-30): lompat jauh ke indeks yang
+          // belum terukur gagal diam-diam tanpa handler ini.
+          onScrollToIndexFailed={handleFoldersScrollToIndexFailed}
+          ItemSeparatorComponent={() => (
+            <View
+              style={[
+                styles.separator,
+                { backgroundColor: colors.background.tertiary },
+              ]}
+            />
+          )}
+        />
+        {/* AlphabetSlider (2026-11-30): paddingRight 28 supaya strip
+            tidak menutupi ujung kanan baris. */}
+        {showFoldersSlider && (
+          <AlphabetSlider
+            index={foldersIndex}
+            onSelectLetter={handleFoldersLetter}
           />
         )}
-      />
+      </View>
     );
   }
 
