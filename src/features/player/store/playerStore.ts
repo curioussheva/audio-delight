@@ -90,12 +90,14 @@ const KEYS = {
 let _positionSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let _latestPos = 0;
 
-// 🔥 FIX Bug #1: dedupe concurrent playSong (crash saat tap cepat)
-const _playInFlightSongIds = new Set<string>();
-// C4.2 (Batch 18): handle timer backstop per lagu, supaya timer panggilan
-// lama bisa dibatalkan saat playSong selesai (lihat finally di playSong).
-const _playInFlightTimers = new Map<string, ReturnType<typeof setTimeout>>();
-let _lastPlayRequest: { songId: string; ts: number } | null = null;
+// PS-1: satu token request playSong (latest-wins) menggantikan 3 lapis
+// dedupe lama (Set in-flight + timer backstop 20 dtk + re-tap <1 dtk).
+// Tiap panggilan mengambil token baru; panggilan lama yang kembali dari
+// await memeriksa tokennya dan berhenti tanpa menyentuh state — jadi
+// tap cepat / tap lagu lain di tengah setQueue tidak lagi menimpa state
+// panggilan terbaru. Panggilan yang disalip mengembalikan `true`
+// (seperti dedupe lama) supaya pemanggil tetap menavigasi ke Player.
+let _playRequestToken = 0;
 
 // J1-3 fix 2 (Batch JS-1): coalesce sync pergantian trek. Satu navigasi
 // bisa memicu handleTrackChanged dua kali berurutan — auto-advance native
@@ -757,300 +759,296 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return false;
     }
 
-    // 🔥 FIX Bug #1: dedupe concurrent playSong (cegah crash saat tap cepat)
-    // Layer 1: cek in-flight (Set) — kalau ada play yang sedang jalan, skip
-    if (_playInFlightSongIds.has(song.id)) {
-      console.log(`[Player] 🚫 dedupe playSong (in-flight): ${song.id}`);
+    // PS-1: ambil token request — panggilan terbaru menang (latest-wins).
+    // Tidak ada lagi skip diam-diam untuk tap ganda: tap kedua untuk lagu
+    // yang sama mengambil alih (token lebih baru); panggilan pertama
+    // berhenti di cek token sesudah await. Tap ulang sesudah gagal pun
+    // langsung jalan — tidak ada catatan 1 dtk yang harus dibersihkan.
+    const myToken = ++_playRequestToken;
+    const isStale = () => myToken !== _playRequestToken;
+
+    // PS-1: tidak ada lagi finally pelepas dedupe — token yang
+    // kedaluwarsa cukup membuat panggilan lama berhenti sendiri di cek
+    // token; tidak ada state modul yang harus dibersihkan.
+    const state = get();
+    if (state.currentSong?.id === song.id && state.isPlaying) {
+      console.log("[PERF] playSong: already playing same track, skip");
       return true;
     }
-    // Layer 2: cek rapid re-tap — kalau < 1s, skip juga
-    {
-      const _now = Date.now();
-      if (
-        _lastPlayRequest?.songId === song.id &&
-        _now - _lastPlayRequest.ts < 1000
-      ) {
-        console.log(`[Player] 🚫 dedupe playSong (rapid re-tap): ${song.id}`);
-        return true;
-      }
-      _lastPlayRequest = { songId: song.id, ts: _now };
-      _playInFlightSongIds.add(song.id);
-      // Safety cleanup: auto-release setelah 20s (max durasi setQueue terlihat 15s)
-      // Batalkan dulu timer lama untuk id ini (bila ada) supaya timer basi
-      // tidak menghapus entri in-flight panggilan baru untuk lagu yang sama.
-      clearTimeout(_playInFlightTimers.get(song.id));
-      _playInFlightTimers.set(
-        song.id,
-        setTimeout(() => {
-          _playInFlightSongIds.delete(song.id);
-          _playInFlightTimers.delete(song.id);
-        }, 20_000),
+
+    let playableSong: Song = song.uri ? { ...song } : await recoverUri(song);
+
+    // PS-1: panggilan lama yang disalip tap baru berhenti di sini —
+    // jangan lanjut setQueue/play untuk lagu yang sudah ditinggal.
+    if (isStale()) {
+      console.log(
+        `[Player] playSong superseded (after recoverUri): ${song.id}`,
       );
+      return true;
     }
 
-    // B17-P-a: semua jalur setelah add() — termasuk early return di
-    // bawah dan throw dari recoverUri — harus melewati finally supaya
-    // id dilepas. Kalau tidak, tap lagu yang sedang pause dalam 20 detik
-    // diabaikan diam-diam oleh gate Layer 1. Timeout 20 detik di atas
-    // tetap dipertahankan sebagai backstop kedua.
-    // N12: _lastPlayRequest dicatat SEBELUM try — bila play gagal, tap
-    // ulang <1 dtk mengembalikan `true` palsu dan pemanggil menavigasi
-    // ke Player seolah sukses. Tandai keberhasilan per panggilan;
-    // finally di bawah menghapus catatan itu bila play gagal, supaya
-    // tap ulang bisa retry. Sukses tetap tercatat (dedupe tap ganda
-    // pada lagu yang sudah jalan dipertahankan).
-    let playSucceeded = false;
+    console.log(`▶️ [Player] playSong: "${playableSong.title}"`);
+
+    // B17-P-b (2026-11-15): rotasi DIHAPUS — antrean dikirim ASLI (urutan
+    // file/library) + tapIndex sebagai startIndex ke native. Dulu queue
+    // di-rotate supaya lagu yang di-tap selalu index 0 karena native
+    // selalu reset ke 0; sekarang TrackQueue::setTracks(startIndex)
+    // yang menaruh lagu yang di-tap di posisi aktif. LAST_QUEUE_IDS
+    // di bawah otomatis tersimpan dalam urutan ASLI, dan restore
+    // (initStore) + resume path mengandalkan itu.
+    const targetQueue = newQueue ?? state.queue;
+    if (targetQueue.length === 0) {
+      set({ playError: "Queue is empty" });
+      return false;
+    }
+
     try {
-      const state = get();
-      if (state.currentSong?.id === song.id && state.isPlaying) {
-        console.log("[PERF] playSong: already playing same track, skip");
-        playSucceeded = true;
+      // ── 1. Filter URIs ─────────────────────────────────
+      const tFilter0 = Date.now();
+      const targetQueueSafe = targetQueue.filter((s) => !!s.uri);
+      const uris = targetQueueSafe.map((s) => s.uri);
+      // Laju file dipasangkan dengan uris yang SAMA (setelah filter), supaya
+      // track tanpa laju tidak menggeser laju track lain.
+      const queueRates = targetQueueSafe.map((s) => s.sampleRate ?? 0);
+      // B17-headless: metadata dipasangkan dengan uris yang SAMA (setelah
+      // filter) — native menyimpannya di TrackInfo supaya notifikasi /
+      // lock screen benar saat Next headless (JS mati). Durasi Song
+      // dalam detik → ms untuk native (TrackInfo.durationMs).
+      const queueTitles = targetQueueSafe.map((s) => s.title ?? "");
+      const queueArtists = targetQueueSafe.map((s) => s.artist ?? "");
+      const queueAlbums = targetQueueSafe.map((s) => s.album ?? "");
+      const queueArtworks = targetQueueSafe.map((s) => s.artwork ?? "");
+      const queueDurationsMs = targetQueueSafe.map(
+        (s) => Math.round((s.duration ?? 0) * 1000),
+      );
+      if (uris.length === 0) {
+        set({ playError: "No valid URIs" });
+        return false;
+      }
+      const tFilter = Date.now() - tFilter0;
+      console.log(
+        `[PERF] filter URIs: ${tFilter}ms (${uris.length}/${targetQueue.length} valid)`,
+      );
+      console.log(
+        "🔍 [DEBUG] URIs dikirim ke native:",
+        JSON.stringify(uris.slice(0, 3)),
+      );
+
+      // ── 2. setQueue (dengan await!) ────────────────────
+      // B17-P-b: tapIndex dihitung dari antrean YANG SUDAH DIFILTER
+      // (sama dengan uris/rates yang dikirim), supaya lagu tanpa URI
+      // yang terbuang filter tidak menggeser indeks.
+      const tapIndex = Math.max(
+        0,
+        targetQueueSafe.findIndex((s) => s.id === playableSong.id),
+      );
+      await timedCall("setQueue", () =>
+        NativePlaybackService.setQueue(
+          uris,
+          queueRates,
+          tapIndex,
+          queueTitles,
+          queueArtists,
+          queueAlbums,
+          queueArtworks,
+          queueDurationsMs,
+        ),
+      );
+
+      // PS-1: disalip selama setQueue — antrean native sudah dikirim,
+      // tapi jangan lanjut play()/state; panggilan baru akan setQueue
+      // ulang dengan antreannya sendiri.
+      if (isStale()) {
+        console.log(
+          `[Player] playSong superseded (after setQueue): ${song.id}`,
+        );
         return true;
       }
 
-      let playableSong: Song = song.uri ? { ...song } : await recoverUri(song);
-
-      console.log(`▶️ [Player] playSong: "${playableSong.title}"`);
-
-      // B17-P-b (2026-11-15): rotasi DIHAPUS — antrean dikirim ASLI (urutan
-      // file/library) + tapIndex sebagai startIndex ke native. Dulu queue
-      // di-rotate supaya lagu yang di-tap selalu index 0 karena native
-      // selalu reset ke 0; sekarang TrackQueue::setTracks(startIndex)
-      // yang menaruh lagu yang di-tap di posisi aktif. LAST_QUEUE_IDS
-      // di bawah otomatis tersimpan dalam urutan ASLI, dan restore
-      // (initStore) + resume path mengandalkan itu.
-      const targetQueue = newQueue ?? state.queue;
-      if (targetQueue.length === 0) {
-        set({ playError: "Queue is empty" });
-        return false;
-      }
-
+      // Native me-reject kalau dekoder gagal membuka track (mis. content://
+      // yang belum di-resolve). Kalau hasilnya diabaikan, UI menampilkan lagu
+      // "sedang diputar" tanpa suara - ini pernah terjadi pada logcat
+      // 2026-10-04 12:22, tiga kali berturut-turut.
       try {
-        // ── 1. Filter URIs ─────────────────────────────────
-        const tFilter0 = Date.now();
-        const targetQueueSafe = targetQueue.filter((s) => !!s.uri);
-        const uris = targetQueueSafe.map((s) => s.uri);
-        // Laju file dipasangkan dengan uris yang SAMA (setelah filter), supaya
-        // track tanpa laju tidak menggeser laju track lain.
-        const queueRates = targetQueueSafe.map((s) => s.sampleRate ?? 0);
-        // B17-headless: metadata dipasangkan dengan uris yang SAMA (setelah
-        // filter) — native menyimpannya di TrackInfo supaya notifikasi /
-        // lock screen benar saat Next headless (JS mati). Durasi Song
-        // dalam detik → ms untuk native (TrackInfo.durationMs).
-        const queueTitles = targetQueueSafe.map((s) => s.title ?? "");
-        const queueArtists = targetQueueSafe.map((s) => s.artist ?? "");
-        const queueAlbums = targetQueueSafe.map((s) => s.album ?? "");
-        const queueArtworks = targetQueueSafe.map((s) => s.artwork ?? "");
-        const queueDurationsMs = targetQueueSafe.map(
-          (s) => Math.round((s.duration ?? 0) * 1000),
+        await timedCall("play", () => NativePlaybackService.play());
+      } catch (playErr) {
+        console.error(
+          `[Player] playSong: native play() GAGAL untuk "${playableSong.title}"`,
+          playErr,
         );
-        if (uris.length === 0) {
-          set({ playError: "No valid URIs" });
-          return false;
-        }
-        const tFilter = Date.now() - tFilter0;
-        console.log(
-          `[PERF] filter URIs: ${tFilter}ms (${uris.length}/${targetQueue.length} valid)`,
-        );
-        console.log(
-          "🔍 [DEBUG] URIs dikirim ke native:",
-          JSON.stringify(uris.slice(0, 3)),
-        );
-
-        // ── 2. setQueue (dengan await!) ────────────────────
-        // B17-P-b: tapIndex dihitung dari antrean YANG SUDAH DIFILTER
-        // (sama dengan uris/rates yang dikirim), supaya lagu tanpa URI
-        // yang terbuang filter tidak menggeser indeks.
-        const tapIndex = Math.max(
-          0,
-          targetQueueSafe.findIndex((s) => s.id === playableSong.id),
-        );
-        await timedCall("setQueue", () =>
-          NativePlaybackService.setQueue(
-            uris,
-            queueRates,
-            tapIndex,
-            queueTitles,
-            queueArtists,
-            queueAlbums,
-            queueArtworks,
-            queueDurationsMs,
-          ),
-        );
-
-        // Native me-reject kalau dekoder gagal membuka track (mis. content://
-        // yang belum di-resolve). Kalau hasilnya diabaikan, UI menampilkan lagu
-        // "sedang diputar" tanpa suara - ini pernah terjadi pada logcat
-        // 2026-10-04 12:22, tiga kali berturut-turut.
-        try {
-          await timedCall("play", () => NativePlaybackService.play());
-        } catch (playErr) {
-          console.error(
-            `[Player] playSong: native play() GAGAL untuk "${playableSong.title}"`,
-            playErr,
+        // PS-1: error play() panggilan lama tidak boleh menimpa state
+        // milik panggilan baru dengan lagu yang sudah ditinggal.
+        if (isStale()) {
+          console.log(
+            `[Player] playSong superseded (play failed): ${song.id}`,
           );
-          set({
-            currentSong: playableSong,
-            queue: targetQueue,
-            isPlaying: false,
-            position: 0,
-            playError: "Gagal memutar lagu ini. Coba lagu lain.",
-          });
-          return false;
+          return true;
         }
-
-        // Visualizer arm (2026-11-20): persenjatai visualizer dari jalur
-        // audio — session di-arm begitu native play() sukses, supaya
-        // visualizer siap jalan bareng audio tanpa menunggu Player screen
-        // mount + efek start (dugaan "missing start" csheva). Fire-and-
-        // forget via safeFireAndForget: jangan blokir playback.
-        // start() tanpa subscriber hanya mengantre session (pendingSessionId
-        // di service); polling jalan begitu subscriber pertama mendaftar.
-        // Sumber session id = store dulu (nilai yang sama dipakai komponen
-        // UI untuk start — service dedupe session yang sama), fallback ke
-        // engine untuk race init (store belum ditulis). Guard id invalid
-        // di sini; dedupe sudah diurus service, jangan tambah guard ganda.
-        safeFireAndForget(() => {
-          const sessionId =
-            get().audioSessionId ?? audioEngine.getSessionId();
-          if (sessionId && sessionId > 0) {
-            return visualizerService.start(sessionId);
-          }
-          return undefined;
-        }, "armVisualizer");
-
-        // ── 4. State update ────────────────────────────────
-        // 🔥 RESTORE POSITION: kalau resume after restart
-        const isResumeAfterRestart =
-          state.currentSong?.id === playableSong.id && state.position > 0;
-
-        const resumePosition = isResumeAfterRestart ? state.position : 0;
-
-        // Statistik (item 10): tutup sesi dengar lagu lama sebelum
-        // ganti — detiknya ditulis ke daily_listening, bukan hilang.
-        // Lagu yang sama (resume after restart) tidak di-flush: itu
-        // satu sesi yang sama, posisinya sudah tercatat.
-        if (
-          state.currentSong &&
-          state.currentSong.id !== playableSong.id
-        ) {
-          flushListenedSeconds();
-        }
-
         set({
           currentSong: playableSong,
           queue: targetQueue,
-          isPlaying: true,
-          position: resumePosition,
-          playError: null,
-          // L1: lirik dari DB bila ada (synced diutamakan, lalu polos);
-          // kosong → FullLyricsView menampilkan "Instrumental or No
-          // Lyrics Found" sampai lazy-load di bawah menemukan .lrc.
-          lyrics: songLyricsToLines(playableSong),
+          isPlaying: false,
+          position: 0,
+          playError: "Gagal memutar lagu ini. Coba lagu lain.",
         });
-
-        // L1: bila DB belum punya lirik, coba .lrc berdampingan (lazy
-        // backfill untuk library lama) — jangan blokir playback; hanya
-        // terapkan bila lagu ini masih yang sedang diputar.
-        safeFireAndForget(async () => {
-          const loaded = await loadLyricsForSong(playableSong);
-          if (loaded && get().currentSong?.id === playableSong.id) {
-            get().setLyrics(loaded.lines);
-          }
-        }, "loadLyrics");
-
-        // ReplayGain (2026-11-20): selesaikan tag lagu (DB -> cache ->
-        // baca file, sekali per lagu). Dorongan gain efektif ke native
-        // diurus langganan RG di equalizerStore (yang bereaksi pada
-        // perubahan tag aktif) — playerStore tidak mendorong gain
-        // sendiri. Fire-and-forget seperti lirik di atas — jangan blokir
-        // playback. Bila RG mati, applyForSong tidak melakukan I/O apa pun.
-        safeFireAndForget(async () => {
-          await applyReplayGainForSong(playableSong);
-        }, "replayGain");
-
-        // 🔥 Seek ke restored position (setelah decoder siap)
-        if (resumePosition > 0) {
-          console.log(`[Player] 🔄 Resume from position: ${resumePosition}s`);
-          setTimeout(async () => {
-            try {
-              await NativePlaybackService.seek(resumePosition * 1000);
-              console.log(`[Player] ✅ Seek to ${resumePosition}s done`);
-            } catch (e) {
-              console.warn("[Player] Restore seek failed:", e);
-            }
-          }, 500); // delay 500ms biar decoder siap
-        }
-
-        // 🔥 FIX: safe fire-and-forget (support sync & async native method)
-        safeFireAndForget(
-          () =>
-            NativePlaybackService.updateMetadata(
-              playableSong.title ?? "Unknown Title",
-              playableSong.artist ?? "Unknown Artist",
-              playableSong.album ?? "",
-              (playableSong.duration ?? 0) * 1000,
-              playableSong.artwork ?? null,
-            ),
-          "updateMetadata",
-        );
-
-        safeFireAndForget(
-          () => NativePlaybackService.updatePlaybackState(true, 0),
-          "updatePlaybackState",
-        );
-
-        // 🔥 MediaSession shuffle/repeat sync: kirim state awal supaya lock
-        // screen langsung benar, tidak menunggu user toggle pertama.
-        safeFireAndForget(
-          () => NativePlaybackService.updateShuffleMode(get().shuffle),
-          "updateShuffleMode(init)",
-        );
-        safeFireAndForget(
-          () =>
-            NativePlaybackService.updateRepeatMode(
-              get().repeat === "off" ? 0 : get().repeat === "all" ? 2 : 1,
-            ),
-          "updateRepeatMode(init)",
-        );
-
-        AsyncStorage.setItem(KEYS.LAST_SONG_ID, playableSong.id).catch(
-          () => {},
-        );
-        AsyncStorage.setItem(
-          KEYS.LAST_QUEUE_IDS,
-          JSON.stringify(targetQueue.map((s) => s.id)),
-        ).catch(() => {});
-        AsyncStorage.setItem(KEYS.LAST_POSITION, "0").catch(() => {});
-
-        // STAT-2: playCount + recent_plays TIDAK dicatat di sini lagi —
-        // pencatatan pindah ke statsService (ambang dengar lewat watcher).
-
-        const totalMs = Date.now() - t0;
-        console.log(`[PERF] playSong TOTAL: ${totalMs}ms`);
-
-        playSucceeded = true;
-        return true;
-      } catch (error: any) {
-        const totalMs = Date.now() - t0;
-        console.error(`❌ [Player] playSong failed (${totalMs}ms):`, error);
-        set({ playError: error?.message ?? "Playback failed" });
         return false;
       }
-    } finally {
-      // N12: play gagal → hapus catatan dedupe untuk lagu ini, supaya
-      // tap ulang <1 dtk tidak mengembalikan `true` palsu. Hanya hapus
-      // bila catatannya masih milik panggilan ini (panggilan baru untuk
-      // lagu yang sama sudah menimpanya — jangan hapus milik orang lain).
-      if (!playSucceeded && _lastPlayRequest?.songId === song.id) {
-        _lastPlayRequest = null;
+
+      // PS-1: disalip selama play() — play() native sudah jalan untuk
+      // lagu ini, tapi state/UI milik panggilan baru; berhenti di sini.
+      if (isStale()) {
+        console.log(
+          `[Player] playSong superseded (after play): ${song.id}`,
+        );
+        return true;
       }
-      // C4.2 (Batch 18): batalkan timer backstop 20 dtk panggilan ini,
-      // supaya timer lama tidak menghapus id in-flight panggilan baru
-      // (tap ulang lagu sama < 20 dtk). clearTimeout(undefined) aman.
-      clearTimeout(_playInFlightTimers.get(song.id));
-      _playInFlightTimers.delete(song.id);
-      _playInFlightSongIds.delete(song.id);
+
+      // Visualizer arm (2026-11-20): persenjatai visualizer dari jalur
+      // audio — session di-arm begitu native play() sukses, supaya
+      // visualizer siap jalan bareng audio tanpa menunggu Player screen
+      // mount + efek start (dugaan "missing start" csheva). Fire-and-
+      // forget via safeFireAndForget: jangan blokir playback.
+      // start() tanpa subscriber hanya mengantre session (pendingSessionId
+      // di service); polling jalan begitu subscriber pertama mendaftar.
+      // Sumber session id = store dulu (nilai yang sama dipakai komponen
+      // UI untuk start — service dedupe session yang sama), fallback ke
+      // engine untuk race init (store belum ditulis). Guard id invalid
+      // di sini; dedupe sudah diurus service, jangan tambah guard ganda.
+      safeFireAndForget(() => {
+        const sessionId =
+          get().audioSessionId ?? audioEngine.getSessionId();
+        if (sessionId && sessionId > 0) {
+          return visualizerService.start(sessionId);
+        }
+        return undefined;
+      }, "armVisualizer");
+
+      // ── 4. State update ────────────────────────────────
+      // 🔥 RESTORE POSITION: kalau resume after restart
+      const isResumeAfterRestart =
+        state.currentSong?.id === playableSong.id && state.position > 0;
+
+      const resumePosition = isResumeAfterRestart ? state.position : 0;
+
+      // Statistik (item 10): tutup sesi dengar lagu lama sebelum
+      // ganti — detiknya ditulis ke daily_listening, bukan hilang.
+      // Lagu yang sama (resume after restart) tidak di-flush: itu
+      // satu sesi yang sama, posisinya sudah tercatat.
+      if (
+        state.currentSong &&
+        state.currentSong.id !== playableSong.id
+      ) {
+        flushListenedSeconds();
+      }
+
+      set({
+        currentSong: playableSong,
+        queue: targetQueue,
+        isPlaying: true,
+        position: resumePosition,
+        playError: null,
+        // L1: lirik dari DB bila ada (synced diutamakan, lalu polos);
+        // kosong → FullLyricsView menampilkan "Instrumental or No
+        // Lyrics Found" sampai lazy-load di bawah menemukan .lrc.
+        lyrics: songLyricsToLines(playableSong),
+      });
+
+      // L1: bila DB belum punya lirik, coba .lrc berdampingan (lazy
+      // backfill untuk library lama) — jangan blokir playback; hanya
+      // terapkan bila lagu ini masih yang sedang diputar.
+      safeFireAndForget(async () => {
+        const loaded = await loadLyricsForSong(playableSong);
+        if (loaded && get().currentSong?.id === playableSong.id) {
+          get().setLyrics(loaded.lines);
+        }
+      }, "loadLyrics");
+
+      // ReplayGain (2026-11-20): selesaikan tag lagu (DB -> cache ->
+      // baca file, sekali per lagu). Dorongan gain efektif ke native
+      // diurus langganan RG di equalizerStore (yang bereaksi pada
+      // perubahan tag aktif) — playerStore tidak mendorong gain
+      // sendiri. Fire-and-forget seperti lirik di atas — jangan blokir
+      // playback. Bila RG mati, applyForSong tidak melakukan I/O apa pun.
+      safeFireAndForget(async () => {
+        await applyReplayGainForSong(playableSong);
+      }, "replayGain");
+
+      // 🔥 Seek ke restored position (setelah decoder siap)
+      if (resumePosition > 0) {
+        console.log(`[Player] 🔄 Resume from position: ${resumePosition}s`);
+        setTimeout(async () => {
+          // PS-1: seek restore milik panggilan lama — lagu sudah ganti,
+          // jangan seek posisi lagu lama ke lagu baru. (PS-2 menambah
+          // cek currentSong.id di sini.)
+          if (isStale()) return;
+          try {
+            await NativePlaybackService.seek(resumePosition * 1000);
+            console.log(`[Player] ✅ Seek to ${resumePosition}s done`);
+          } catch (e) {
+            console.warn("[Player] Restore seek failed:", e);
+          }
+        }, 500); // delay 500ms biar decoder siap
+      }
+
+      // 🔥 FIX: safe fire-and-forget (support sync & async native method)
+      safeFireAndForget(
+        () =>
+          NativePlaybackService.updateMetadata(
+            playableSong.title ?? "Unknown Title",
+            playableSong.artist ?? "Unknown Artist",
+            playableSong.album ?? "",
+            (playableSong.duration ?? 0) * 1000,
+            playableSong.artwork ?? null,
+          ),
+        "updateMetadata",
+      );
+
+      safeFireAndForget(
+        () => NativePlaybackService.updatePlaybackState(true, 0),
+        "updatePlaybackState",
+      );
+
+      // 🔥 MediaSession shuffle/repeat sync: kirim state awal supaya lock
+      // screen langsung benar, tidak menunggu user toggle pertama.
+      safeFireAndForget(
+        () => NativePlaybackService.updateShuffleMode(get().shuffle),
+        "updateShuffleMode(init)",
+      );
+      safeFireAndForget(
+        () =>
+          NativePlaybackService.updateRepeatMode(
+            get().repeat === "off" ? 0 : get().repeat === "all" ? 2 : 1,
+          ),
+        "updateRepeatMode(init)",
+      );
+
+      AsyncStorage.setItem(KEYS.LAST_SONG_ID, playableSong.id).catch(
+        () => {},
+      );
+      AsyncStorage.setItem(
+        KEYS.LAST_QUEUE_IDS,
+        JSON.stringify(targetQueue.map((s) => s.id)),
+      ).catch(() => {});
+      AsyncStorage.setItem(KEYS.LAST_POSITION, "0").catch(() => {});
+
+      // STAT-2: playCount + recent_plays TIDAK dicatat di sini lagi —
+      // pencatatan pindah ke statsService (ambang dengar lewat watcher).
+
+      const totalMs = Date.now() - t0;
+      console.log(`[PERF] playSong TOTAL: ${totalMs}ms`);
+
+      return true;
+    } catch (error: any) {
+      const totalMs = Date.now() - t0;
+      console.error(`❌ [Player] playSong failed (${totalMs}ms):`, error);
+      // PS-1: error panggilan lama tidak boleh menimpa playError/state
+      // panggilan baru.
+      if (isStale()) {
+        console.log(`[Player] playSong superseded (error path): ${song.id}`);
+        return true;
+      }
+      set({ playError: error?.message ?? "Playback failed" });
+      return false;
     }
   },
  
