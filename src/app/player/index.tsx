@@ -914,7 +914,9 @@ export default function PlayerScreen() {
       </ScrollView>
 
       {/* P2-7: kontrol utama + bar utilitas FIXED di bawah (bukan bagian
-          ScrollView) — kontrol, chip, bar utilitas. LAYOUT-V3: panel info
+          ScrollView) — kontrol, chip, bar utilitas. 2026-11-30: kontrol +
+          utilitas DIGABUNG jadi satu panel (go csheva) — isi: tombol,
+          seek, chip, divider, utilitas. LAYOUT-V3: panel info
           audio sudah tidak di sini (isinya menyatu ke blok judul).
           Urutan/jarak sama seperti sebelumnya. paddingBottom =
           playerBottomPadding (safe-area + 12) — TANPA reservasi +110
@@ -927,17 +929,23 @@ export default function PlayerScreen() {
           { paddingBottom: playerBottomPadding },
         ]}
       >
-        {/* Controls + Progress (LAYOUT-V2 (3): panel progres terpisah
-            DIHAPUS — slider + waktu pindah ke DALAM panel kontrol, di
-            bawah tombol-tombol. Satu panel, menghemat ~44dp vertikal.
-            Perilaku seek tidak berubah (lihat U-P2-11 di bawah).
-            A3: panel solid (lihat HEADER). */}
+        {/* PANEL GABUNGAN kontrol + utilitas (2026-11-30, go csheva):
+            dulu dua panel terpisah (controlsSection translusen +
+            bottomUtilities solid) dengan baris chip di antaranya — jarak
+            kontrol → utilitas 37dp. Kini SATU panel: baris 5 tombol,
+            seek + waktu, baris chip (tetap direservasi, LAYOUT-V4 #8),
+            divider, baris 4 tombol utilitas. Satu latar, satu
+            borderRadius, satu set padding — hemat 15dp (chrome 538 →
+            523, sampul 161 → 176 di 360×800). LAYOUT-V2 (3): panel
+            progres terpisah DIHAPUS — slider + waktu di DALAM panel,
+            di bawah tombol-tombol. Perilaku seek tidak berubah
+            (lihat U-P2-11 di bawah). Latar: backgroundSecondary solid
+            (bukan panelTranslucent) — label utilitas 10px textSecondary
+            dikunci 4.5:1 di atas secondary oleh playerContrast.test.ts,
+            dan pasangan kontrol di atas secondary terukur lolos
+            (teks 4.57–16.21, ikon 3.85–7.46, disc 1.21–1.31). */}
         <View
-          style={[
-            styles.controlsSection,
-            styles.panel,
-            { backgroundColor: panelTranslucent },
-          ]}
+          style={[styles.panel, { backgroundColor: backgroundSecondary }]}
         >
           {/* LAYOUT-V2 (3): baris tombol — slider ada di bawah baris ini,
               di dalam panel yang sama. */}
@@ -1062,123 +1070,122 @@ export default function PlayerScreen() {
             borderColor={borderColor}
             textTertiary={textTertiary}
           />
-        </View>
-
-        {/* LAYOUT-V3: panel info audio DIHAPUS — isinya pindah menyatu ke
-            blok judul (fileInfoText di atas). Jangan duplikat. */}
 
         {/* P2: chip status speed/tuning — LAYOUT-V4 (#8): SELALU dirender
             (kosong saat default) supaya sampul tidak lompat; lihat
             playbackChips minHeight. */}
-        <View style={styles.playbackChips}>
-          {speedChip && (
-            <View
-              style={[
-                styles.playbackChip,
-                { backgroundColor: colors.background.tertiary },
-              ]}
-            >
-              <Text
+          <View style={styles.playbackChips}>
+            {speedChip && (
+              <View
                 style={[
-                  styles.playbackChipText,
-                  { color: colors.text.secondary },
+                  styles.playbackChip,
+                  { backgroundColor: colors.background.tertiary },
                 ]}
               >
-                {speedChip}
-              </Text>
-            </View>
-          )}
-          {tuningChip && (
-            <View
-              style={[
-                styles.playbackChip,
-                { backgroundColor: colors.background.tertiary },
-              ]}
-            >
-              <Text
+                <Text
+                  style={[
+                    styles.playbackChipText,
+                    { color: colors.text.secondary },
+                  ]}
+                >
+                  {speedChip}
+                </Text>
+              </View>
+            )}
+            {tuningChip && (
+              <View
                 style={[
-                  styles.playbackChipText,
-                  { color: colors.text.secondary },
+                  styles.playbackChip,
+                  { backgroundColor: colors.background.tertiary },
                 ]}
               >
-                {tuningChip}
-              </Text>
-            </View>
-          )}
-        </View>
+                <Text
+                  style={[
+                    styles.playbackChipText,
+                    { color: colors.text.secondary },
+                  ]}
+                >
+                  {tuningChip}
+                </Text>
+              </View>
+            )}
+          </View>
 
-        {/* BOTTOM UTILITY BAR — A3: latar selalu background.secondary
-            (solid). Dulu mode terang memakai rgba(0,0,0,0.03) sehingga
-            ikon duduk di atas gradien; mode gelap sudah solid. */}
-        <View
-          style={[
-            styles.bottomUtilities,
-            { backgroundColor: backgroundSecondary },
-          ]}
-        >
-          <SleepTimerButton
-            onPress={handleOpenTimer}
-            primaryColor={primaryColor}
-            iconColorDefault={iconColorDefault}
-            textSecondary={textSecondary}
-            playIconColor={playIconColor}
+          {/* Divider pemisah kontrol vs utilitas di dalam panel gabungan —
+              warna border token yang sudah ada (borderColor), tanpa warna
+              baru. */}
+          <View
+            style={[styles.mergedDivider, { backgroundColor: borderColor }]}
           />
 
-          <TouchableOpacity
-            onPress={() => setShowLyrics(!showLyrics)}
-            style={styles.utilityBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Lirik"
-            accessibilityState={{ selected: showLyrics }}
-          >
-            <Mic2
-              size={20}
-              color={showLyrics ? primaryColor : iconColorDefault}
+          {/* Baris 4 tombol utilitas — dulu panel sendiri (bottomUtilities,
+              latar secondary solid); kini baris di dalam panel gabungan.
+              Tombol, hit area, dan label tidak berubah. */}
+          <View style={styles.utilityRow}>
+            <SleepTimerButton
+              onPress={handleOpenTimer}
+              primaryColor={primaryColor}
+              iconColorDefault={iconColorDefault}
+              textSecondary={textSecondary}
+              playIconColor={playIconColor}
             />
-            {/* LAYOUT-V2 (2): label teks "Lirik". */}
-            <Text
-              style={[
-                styles.utilityLabel,
-                { color: showLyrics ? primaryColor : textSecondary },
-              ]}
-              numberOfLines={1}
-            >
-              Lirik
-            </Text>
-          </TouchableOpacity>
 
-          {/* A5: antrean — lihat + ketuk untuk lompat (tanpa reorder/hapus). */}
-          <TouchableOpacity
-            onPress={() => setIsQueueVisible(true)}
-            style={styles.utilityBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Antrean"
-          >
-            <ListMusic size={20} color={iconColorDefault} />
-            {/* LAYOUT-V2 (2): label teks "Antrean". */}
-            <Text
-              style={[styles.utilityLabel, { color: textSecondary }]}
-              numberOfLines={1}
+            <TouchableOpacity
+              onPress={() => setShowLyrics(!showLyrics)}
+              style={styles.utilityBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Lirik"
+              accessibilityState={{ selected: showLyrics }}
             >
-              Antrean
-            </Text>
-          </TouchableOpacity>
+              <Mic2
+                size={20}
+                color={showLyrics ? primaryColor : iconColorDefault}
+              />
+              {/* LAYOUT-V2 (2): label teks "Lirik". */}
+              <Text
+                style={[
+                  styles.utilityLabel,
+                  { color: showLyrics ? primaryColor : textSecondary },
+                ]}
+                numberOfLines={1}
+              >
+                Lirik
+              </Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => router.push("/(drawer)/analyzer")}
-            style={styles.utilityBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Buka analyzer"
-          >
-            <AudioWaveform size={20} color={iconColorDefault} />
-            {/* LAYOUT-V2 (2): label teks "Analyzer". */}
-            <Text
-              style={[styles.utilityLabel, { color: textSecondary }]}
-              numberOfLines={1}
+            {/* A5: antrean — lihat + ketuk untuk lompat (tanpa reorder/hapus). */}
+            <TouchableOpacity
+              onPress={() => setIsQueueVisible(true)}
+              style={styles.utilityBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Antrean"
             >
-              Analyzer
-            </Text>
-          </TouchableOpacity>
+              <ListMusic size={20} color={iconColorDefault} />
+              {/* LAYOUT-V2 (2): label teks "Antrean". */}
+              <Text
+                style={[styles.utilityLabel, { color: textSecondary }]}
+                numberOfLines={1}
+              >
+                Antrean
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => router.push("/(drawer)/analyzer")}
+              style={styles.utilityBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Buka analyzer"
+            >
+              <AudioWaveform size={20} color={iconColorDefault} />
+              {/* LAYOUT-V2 (2): label teks "Analyzer". */}
+              <Text
+                style={[styles.utilityLabel, { color: textSecondary }]}
+                numberOfLines={1}
+              >
+                Analyzer
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
@@ -1449,18 +1456,6 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     fontVariant: ["tabular-nums"],
   },
-  controlsSection: {
-    // LAYOUT-V2 (3): panel kini kolom — baris tombol (controlsRow) di
-    // atas, slider + waktu di bawah. Dulu baris (flexDirection row).
-    // 2026-11-20 (rapatkan): marginBottom 30 → 16 (spacing.md) —
-    // jeda seksi sebelum bar utilitas (16 + marginTop 8 = 24) tetap
-    // lebih lega dari jarak antar-seksi 8, tapi tidak lagi 38.
-    // 2026-11-30 (layout padat, koreksi csheva "kontrol diturunkan"):
-    // marginBottom 16 → 4 — panel kontrol turun mendekati bar utilitas;
-    // jarak kontrol → utilitas 65 → 37dp (mb 4 + chip 29 + mt 4).
-    marginBottom: 4,
-    paddingHorizontal: 10,
-  },
   // LAYOUT-V2 (3): baris 5 tombol kontrol di dalam panel kontrol.
   controlsRow: {
     flexDirection: "row",
@@ -1557,21 +1552,24 @@ const styles = StyleSheet.create({
   likeBtn: {
     padding: 10,
   },
-  // LAYOUT-V3: marginTop 10 → 8, paddingVertical 15 → 12 — bar utilitas
-  // tetap elemen TERAKHIR di paling bawah; jarak ke panel kontrol
-  // (marginBottom 16 kontrol + marginTop 8 = 24dp). Total blok 86.
-  // 2026-11-30 (layout padat, koreksi csheva "kontrol diturunkan"):
-  // marginTop 8 → 4, paddingVertical 12 → 8 — jarak kontrol →
-  // utilitas 65 → 37dp; total blok 86 → 74. Tombol utilitas tidak
-  // berubah (ikon 20 + padding 10 = sentuh 54) — hanya panelnya yang
-  // merapat.
-  bottomUtilities: {
+  // 2026-11-30 (panel gabungan, go csheva): bottomUtilities (panel
+  // sendiri, latar secondary solid) DIGABUNG ke panel kontrol — kini
+  // baris di dalam panel gabungan (latar secondary solid). Baris ini
+  // tanpa margin/padding/borderRadius sendiri; panel yang memberi
+  // padding 12 + radius 16. Tombol utilitas tidak berubah (ikon 20 +
+  // padding 10 = sentuh 54).
+  utilityRow: {
     flexDirection: "row",
     justifyContent: "space-around",
     alignItems: "center",
-    marginTop: 4,
-    paddingVertical: 8,
-    borderRadius: 20,
+  },
+  // Divider pemisah kontrol vs utilitas di dalam panel gabungan —
+  // tinggi 1 + marginBottom 8 (jarak atasnya sudah dari marginBottom 8
+  // baris chip). Warna diisi inline (borderColor — token yang sudah
+  // ada), tanpa warna baru.
+  mergedDivider: {
+    height: 1,
+    marginBottom: 8,
   },
   // Target sentuh >= 44dp (U-P1-38): ikon 20px + padding 10 di tiap sisi
   // + label = 54 — tetap di atas 44.

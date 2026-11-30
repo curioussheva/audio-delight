@@ -3,8 +3,9 @@
  *
  * Isi layar Player duduk di atas gradien full-screen, sementara warna token
  * dirancang untuk background.primary (solid). Sejak A3, semua teks/ikon
- * (header, info lagu, progres, kontrol, audio info) berada di atas panel
- * solid background.primary, dan bar utilitas di atas background.secondary.
+ * (header, info lagu, audio info) berada di atas panel solid
+ * background.primary; kontrol, progres, dan bar utilitas di atas
+ * background.secondary (panel gabungan, 2026-11-30).
  *
  * Tes ini mengunci pasangan warna panel dengan token tema ASLI (bukan
  * angka salinan): bila ada tema yang mengubah token sampai pasangan panel
@@ -158,19 +159,20 @@ describe("Player A3 — kontras panel solid", () => {
   );
 
   // ON/OFF Shuffle/Repeat — disc ON = tint primary 15% di atas panel
-  // (komposit rgba di atas background.primary; rumus yang sama dengan
+  // (komposit rgba di atas background.secondary sejak panel gabungan
+  // 2026-11-30 — dulu background.primary; rumus yang sama dengan
   // hexToRGBA(primary, 0.15) di komponen). Tiga kunci, semua diukur
   // dari token tema ASLI:
   // (a) ikon ON (primary[500]) di atas disc lolos 3:1 (bar ikon);
   // (b) ikon OFF (iconColorDefault) di atas panel lolos 3:1;
   // (c) disc terlihat beda dari panel (komposit vs panel ≥ 1.15 —
-  // terukur 1.20–1.29; disc memang tint LEMBUT, bukan solid — yang
+  // terukur 1.21–1.31; disc memang tint LEMBUT, bukan solid — yang
   // membuat ON tidak tertukar adalah disc + warna ikon + stroke 2.5
   // bersama-sama, bukan disc sendirian).
   it.each(BRAND_THEMES)(
     "$name: ikon ON primary[500] di atas disc tint 15% lolos 3:1",
     (theme) => {
-      const panel = theme.colors.background.primary;
+      const panel = theme.colors.background.secondary;
       const disc = tintOver(theme.colors.primary[500], panel, 0.15);
       expect(
         contrastRatio(theme.colors.primary[500], disc),
@@ -181,7 +183,7 @@ describe("Player A3 — kontras panel solid", () => {
   it.each(BRAND_THEMES)(
     "$name: ikon OFF di atas panel lolos 3:1",
     (theme) => {
-      const panel = theme.colors.background.primary;
+      const panel = theme.colors.background.secondary;
       // iconColorDefault: gelap = textTertiary, terang = textSecondary.
       const icon = theme.isDark
         ? theme.colors.text.tertiary
@@ -193,9 +195,38 @@ describe("Player A3 — kontras panel solid", () => {
   it.each(BRAND_THEMES)(
     "$name: disc ON terlihat beda dari panel (komposit vs panel ≥ 1.15)",
     (theme) => {
-      const panel = theme.colors.background.primary;
+      const panel = theme.colors.background.secondary;
       const disc = tintOver(theme.colors.primary[500], panel, 0.15);
       expect(contrastRatio(disc, panel)).toBeGreaterThanOrEqual(1.15);
+    },
+  );
+
+  // 2026-11-30 (panel gabungan): tombol kontrol + progres kini duduk di
+  // atas background.secondary (dulu panelTranslucent 0.92 di atas
+  // primary). Terukur dari token tema ASLI, 3 tema merek:
+  // teks 4.57–16.21, primary[500] 4.67–7.46. Ikon OFF
+  // (iconColorDefault) di atas secondary sudah dikunci tes "ikon bar
+  // utilitas" di atas (warna + latar yang sama).
+  it.each(BRAND_THEMES)(
+    "$name: teks kontrol di atas background.secondary lolos 4.5:1",
+    (theme) => {
+      const bg2 = theme.colors.background.secondary;
+      const text = theme.colors.text;
+      expect(contrastRatio(text.primary, bg2)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(text.secondary, bg2)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(text.tertiary, bg2)).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
+  it.each(BRAND_THEMES)(
+    "$name: ikon kontrol primary[500] di atas background.secondary lolos 3:1",
+    (theme) => {
+      expect(
+        contrastRatio(
+          theme.colors.primary[500],
+          theme.colors.background.secondary,
+        ),
+      ).toBeGreaterThanOrEqual(3);
     },
   );
 });

@@ -29,13 +29,21 @@ export const VISUALIZER_CANVAS_HEIGHT = 96;
  * + blok judul 110 (mt 4 + panel 102: pad 16 + judul 17px 2 baris 48
  *     + mb 4 + artis 14px 17 + info file mt 4 + 11px 13, + mb 4)
  * + visualizer 124 (panel 120: pad 24 + kanvas 96, + mb 4)
- * + kontrol 138 (panel 134: pad 24 + baris tombol 48 + slider 44 +
- *     baris waktu 18, + mb 4)
- * + utilitas 74 (mt 4 + paddingVertical 16 + isi 54: padding tombol
- *     20 + ikon 20 + label mt 2 + 12)
+ * + panel gabungan 197 (panel 194: pad 24 + baris tombol 48 + slider 44
+ *     + baris waktu 18 + divider 9 + isi utilitas 54 — TANPA baris chip
+ *     29, yang tetap direservasi terpisah di PLAYER_CHIPS_DP)
  * + gap bawah 8 (playerBottomPadding = insets.bottom + 8)
  * + marginBottom sampul 4
- * = 538.
+ * = 523.
+ *
+ * 2026-11-30 (panel gabungan — go csheva "kontrol + utilitas
+ * disatukan"): chrome 538 → 523 (−15). Panel kontrol + bar utilitas
+ * jadi SATU panel (latar secondary solid): isi panel 226 = pad 24 +
+ * tombol 48 + slider 44 + waktu 18 + chip 29 + divider 9 + utilitas
+ * 54; baris chip tetap direservasi terpisah (PLAYER_CHIPS_DP 29),
+ * jadi chrome dihitung tanpa chip: 226 − 29 = 197 (dulu kontrol 138
+ * + utilitas 74 = 212). Sampul POCO M6 161 → 176 (dengan chip);
+ * tanpa chip 190 → 205. Total kasus terburuk tetap pas 800.
  *
  * 2026-11-30 (layout padat — koreksi csheva "kontrol diturunkan"):
  * chrome 600 → 538 (−62). Panel kontrol POSISINYA diturunkan
@@ -69,13 +77,16 @@ export const VISUALIZER_CANVAS_HEIGHT = 96;
  * memakai gesture nav (insets.bottom ~16–20), selisihnya jadi ruang
  * ekstra untuk sampul (artworkSize membesar sendiri).
  */
-export const PLAYER_CHROME_DP = 538;
+export const PLAYER_CHROME_DP = 523;
 
 /** Tinggi bar chip speed/tuning (isi 21 + marginBottom 8). LAYOUT-V4:
 // ruang ini SELALU direservasi (baris chip selalu dirender, kosong saat
 // tak ada chip) supaya sampul tidak lompat saat chip muncul/hilang —
 // layar memanggil artworkSize(..., true) tanpa syarat.
-// 2026-11-30 (layout padat): marginBottom 20 → 8, jadi 41 → 29. */
+// 2026-11-30 (layout padat): marginBottom 20 → 8, jadi 41 → 29.
+// 2026-11-30 (panel gabungan): baris chip pindah KE DALAM panel gabungan,
+// tapi reservasi 29 tetap terpisah di anggaran (chrome dihitung tanpa
+// chip) supaya sampul tidak lompat. */
 export const PLAYER_CHIPS_DP = 29;
 
 /** Lantai ukuran sampul — layar kecil/landscape tetap punya sampul. */
@@ -102,6 +113,8 @@ export const PLAYER_ARTWORK_MIN_DP = 96;
  * 2026-11-30 (layout padat): chrome 600 → 538, chip 41 → 29 —
  * 360×800 (24/48): 161; 393×873 (24/48): 234. Tanpa chip: 190 / 263.
  * Lantai 96 tidak lagi kena di 360×800 (kasus terburuk pun pas 800).
+ * 2026-11-30 (panel gabungan): chrome 538 → 523 (chip tetap 29) —
+ * 360×800 (24/48): 176; 393×873 (24/48): 249. Tanpa chip: 205 / 278.
  */
 export function artworkSize(
   windowWidth: number,
