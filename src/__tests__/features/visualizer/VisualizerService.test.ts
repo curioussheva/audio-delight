@@ -15,11 +15,17 @@
  */
 
 jest.mock("react-native", () => ({
-  AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+  AppState: { addEventListener: mockAppStateAddEventListener },
   Platform: { OS: "android" },
 }));
 
 const FFT_DATA = Array.from({ length: 128 }, () => 0.5);
+
+const mockAppStateAddEventListener = jest.fn(
+  (_event: string, _handler: (state: string) => void) => ({
+    remove: jest.fn(),
+  }),
+);
 
 const mockStartVisualizer = jest.fn(async () => true);
 const mockStopVisualizer = jest.fn(() => {});
@@ -38,6 +44,12 @@ jest.mock("../../../specs/NativeVisualizerBridge", () => ({
 
 import { visualizerService } from "../../../features/visualizer/services/VisualizerService";
 import { setDragActive } from "../../../features/equalizer/api/dragState";
+
+// VS-1: handler AppState yang didaftarkan konstruktor service (sekali,
+// saat import) — dipakai tes "foreground saat suspended". Diambil DI
+// SINI, bukan lazily: clearAllMocks di beforeEach menghapus riwayat
+// calls, tapi referensi handler-nya tetap valid.
+const appStateHandler = mockAppStateAddEventListener.mock.calls[0][1];
 
 describe("VisualizerService (multi-subscriber)", () => {
   beforeEach(() => {
@@ -285,5 +297,154 @@ describe("VisualizerService (multi-subscriber)", () => {
     await frames(100);
 
     expect(errors).toHaveLength(0);
+  });
+
+  // VS-1 (2026-11-30): suspend()/resume() — engine masuk/keluar
+  // bit-perfect lewat SERVICE, bukan bridge (V-3: stopVisualizer()
+  // bridge di belakang service membuat start(sesiSama) no-op dan
+  // polling 20 Hz terus menembak native yang sudah berhenti).
+  describe("suspend()/resume() (VS-1)", () => {
+    test("suspend() menghentikan polling + native, status isSuspended", async () => {
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      await frames(50);
+      expect(mockGetFFTData.mock.calls.length).toBeGreaterThan(0);
+
+      visualizerService.suspend();
+
+      expect(visualizerService.getStatus().isSuspended).toBe(true);
+      expect(visualizerService.getStatus().isStarted).toBe(false);
+      expect(mockStopVisualizer).toHaveBeenCalledTimes(1);
+      const callsAfterSuspend = mockGetFFTData.mock.calls.length;
+      await frames(100);
+      expect(mockGetFFTData.mock.calls.length).toBe(callsAfterSuspend);
+    });
+
+    test("suspend() idempotent: stop native sekali saja", async () => {
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      visualizerService.suspend();
+      visualizerService.suspend();
+      expect(mockStopVisualizer).toHaveBeenCalledTimes(1);
+    });
+
+    test("start() saat suspended tidak me-restart native, tapi mencatat sesi terbaru", async () => {
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      visualizerService.suspend();
+      jest.clearAllMocks();
+
+      const ok = await visualizerService.start(456);
+
+      expect(ok).toBe(false);
+      expect(mockStartVisualizer).not.toHaveBeenCalled();
+      expect(visualizerService.getStatus().sessionId).toBe(456);
+    });
+
+    test("resume() menghidupkan lagi sesi yang sama + polling jalan lagi", async () => {
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      await frames(50);
+      visualizerService.suspend();
+      const callsAfterSuspend = mockGetFFTData.mock.calls.length;
+
+      const ok = await visualizerService.resume();
+
+      expect(ok).toBe(true);
+      expect(visualizerService.getStatus().isSuspended).toBe(false);
+      expect(visualizerService.getStatus().isStarted).toBe(true);
+      expect(mockStartVisualizer).toHaveBeenLastCalledWith(123);
+      await frames(50);
+      expect(mockGetFFTData.mock.calls.length).toBeGreaterThan(
+        callsAfterSuspend,
+      );
+    });
+
+    test("resume() menghidupkan sesi TERBARU bila ganti lagu saat suspended", async () => {
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      visualizerService.suspend();
+      await visualizerService.start(456); // arm lagu baru saat suspended
+
+      await visualizerService.resume();
+
+      expect(mockStartVisualizer).toHaveBeenLastCalledWith(456);
+    });
+
+    test("resume() tanpa suspend: no-op (kembalikan isStarted)", async () => {
+      expect(await visualizerService.resume()).toBe(false); // belum start
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      const startsBefore = mockStartVisualizer.mock.calls.length;
+      expect(await visualizerService.resume()).toBe(true);
+      expect(mockStartVisualizer.mock.calls.length).toBe(startsBefore);
+    });
+
+    test("foreground AppState saat suspended tidak me-restart (tahanan engine)", async () => {
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      visualizerService.pause(); // pause AppState dulu (isPaused=true)
+      visualizerService.suspend();
+      jest.clearAllMocks();
+
+      appStateHandler("active"); // kembali foreground, masih bit-perfect
+
+      expect(mockStartVisualizer).not.toHaveBeenCalled();
+      expect(visualizerService.getStatus().isSuspended).toBe(true);
+      expect(visualizerService.getStatus().isStarted).toBe(false);
+
+      // resume() engine (keluar bit-perfect) menghidupkan lagi.
+      expect(await visualizerService.resume()).toBe(true);
+      expect(mockStartVisualizer).toHaveBeenCalledWith(123);
+    });
+
+    test("setOnSuspendChange diberitahu tiap perubahan + unsubscribe", async () => {
+      const seen: boolean[] = [];
+      const seen2: boolean[] = [];
+      visualizerService.setOnSuspendChange((s) => seen.push(s));
+      const unsub2 = visualizerService.setOnSuspendChange((s) =>
+        seen2.push(s),
+      );
+      unsub2();
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+
+      visualizerService.suspend();
+      expect(seen).toEqual([true]);
+      expect(seen2).toEqual([]);
+
+      await visualizerService.resume();
+      expect(seen).toEqual([true, false]);
+    });
+
+    test("stop() mencabut tahanan suspend", async () => {
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      visualizerService.suspend();
+      expect(visualizerService.getStatus().isSuspended).toBe(true);
+
+      visualizerService.stop();
+
+      expect(visualizerService.getStatus().isSuspended).toBe(false);
+      expect(visualizerService.getStatus().sessionId).toBe(0);
+    });
   });
 });

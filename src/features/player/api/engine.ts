@@ -1,5 +1,5 @@
 import NativeDSPModule from "@/features/equalizer/api/nativeInterface";
-import { stopVisualizer } from "@/features/visualizer/native/VisualizerBridge";
+import { visualizerService } from "@/features/visualizer/services/VisualizerService";
 import NativePlaybackService from "@/specs/NativePlaybackService";
 import { ProcessingModeValue as NativeDSPModuleValue } from "@/specs/NativeDSPModule";
 import { setDspSessionId } from "@/features/equalizer/api/dspSession";
@@ -34,7 +34,6 @@ export class AudioEngine {
   private isInitialized = false;
   private sessionId: number | null = null;
   private config: Required<AudioEngineConfig>;
-  private isVisualizerRunning = false;
 
   constructor(config: AudioEngineConfig = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -140,21 +139,20 @@ export class AudioEngine {
     }
 
     if (enabled) {
-      await this.releaseAllFX();
+      // VS-1/EQ-9: visualizer tidak bisa membaca data saat exclusive —
+      // hentikan LEWAT SERVICE (suspend), bukan lewat bridge dari
+      // engine. Dulu: releaseAllFX() + stopVisualizer() bridge di
+      // belakang service — service tetap mengira native jalan
+      // (isStarted=true, polling 20 Hz terus), dan start(sesiSama)
+      // sesudahnya no-op sehingga visualizer mati sampai ganti sesi
+      // (V-3). Keluar bit-perfect = resume otomatis via service.
+      // releaseAllFX native (no-op) TIDAK lagi dipanggil dari JS;
+      // penghapusannya di Kotlin dicatat sebagai siklus native
+      // terpisah (bukan batch ini).
+      visualizerService.suspend();
+    } else {
+      await visualizerService.resume();
     }
-  }
-
-  async releaseAllFX(): Promise<void> {
-    if (NativeDSPModule?.releaseAllFX) {
-      try {
-        await NativeDSPModule.releaseAllFX();
-        console.log("🔌 [AudioEngine] All FX Released (Bypass)");
-      } catch (e) {
-        console.warn("Failed to release FX", e);
-      }
-    }
-    stopVisualizer();
-    this.isVisualizerRunning = false;
   }
 
   private async refreshSessionId(): Promise<number | null> {

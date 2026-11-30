@@ -75,6 +75,11 @@ class VisualizerService {
   // Status
   private isStarted: boolean = false;
   private isPaused: boolean = false;
+  // VS-1: ditahan engine (masuk bit-perfect / exclusive) — native tidak
+  // boleh jalan selama flag ini hidup, dari arah mana pun (engine,
+  // AppState, start() susulan). Dicabut hanya oleh resume() engine
+  // (keluar bit-perfect).
+  private isSuspended: boolean = false;
   private lastSessionId: number = 0;
   private pendingSessionId: number = 0; // dipakai saat start() dipanggil sebelum target diset
   private retryCount: number = 0;
@@ -104,6 +109,32 @@ class VisualizerService {
    * (consecutiveFailures === 1), bukan tiap frame polling.
    */
   private errorHandlers = new Set<(error: unknown) => void>();
+
+  /**
+   * Handler perubahan suspend (VS-1) — ADITIF, sama seperti errorHandlers.
+   * Dipanggil dengan nilai flag terbaru tiap suspend()/resume()/stop()
+   * yang mengubahnya; UI (Analyzer/Parametric) menampilkan "tidak
+   * tersedia di bit-perfect" dari kanal ini.
+   */
+  private suspendHandlers = new Set<(suspended: boolean) => void>();
+
+  /**
+   * Daftarkan handler perubahan suspend. Mengembalikan unsubscribe.
+   */
+  setOnSuspendChange(handler: (suspended: boolean) => void): () => void {
+    this.suspendHandlers.add(handler);
+    return () => {
+      this.suspendHandlers.delete(handler);
+    };
+  }
+
+  private notifySuspendChange(): void {
+    for (const handler of this.suspendHandlers) {
+      try {
+        handler(this.isSuspended);
+      } catch {}
+    }
+  }
 
   /**
    * Daftarkan handler kegagalan polling. Mengembalikan unsubscribe;
@@ -167,7 +198,16 @@ class VisualizerService {
         nextAppState,
       );
       this.pause();
-    } else if (isActive && this.isPaused && this.lastSessionId !== 0) {
+    } else if (
+      isActive &&
+      this.isPaused &&
+      // VS-1: tahanan engine (bit-perfect) tidak boleh dicabut event
+      // foreground — hanya resume() engine (keluar bit-perfect) yang
+      // mencabutnya. Tanpa gate ini, kembali foreground saat masih
+      // bit-perfect akan me-restart native yang sengaja dihentikan.
+      !this.isSuspended &&
+      this.lastSessionId !== 0
+    ) {
       console.log("[VisualizerService] Resuming due to active state");
       this.resume();
     }
@@ -253,7 +293,7 @@ class VisualizerService {
    * pending — sesi yang sudah berjalan dihidupkan lagi lewat start().)
    */
   private maybeStartForSubscribers(): void {
-    if (this.isStarted || this.isPaused) return;
+    if (this.isStarted || this.isPaused || this.isSuspended) return;
     if (this.pendingSessionId <= 0) return;
     const sid = this.pendingSessionId;
     this.pendingSessionId = 0;
@@ -289,6 +329,13 @@ class VisualizerService {
 
     if (sessionId <= 0) {
       console.warn("[VisualizerService] Invalid session ID:", sessionId);
+      return false;
+    }
+
+    // VS-1: ditahan engine (bit-perfect) — jangan start native; sesi
+    // dicatat supaya resume() engine menghidupkan sesi terbaru.
+    if (this.isSuspended) {
+      this.lastSessionId = sessionId;
       return false;
     }
 
@@ -363,11 +410,74 @@ class VisualizerService {
   }
 
   /**
-   * Resume dari pause
+   * Suspend visualizer (VS-1): masuk bit-perfect / exclusive.
+   *
+   * Stream exclusive tidak bisa dibaca Visualizer — native dihentikan
+   * LEWAT SERVICE (bukan lewat bridge dari engine), supaya state
+   * service jujur: start(sesiSama) sesudahnya tidak lagi no-op (V-3),
+   * polling 20 Hz berhenti (tidak lagi menembak native yang sudah
+   * berhenti), dan resume() engine menghidupkan lagi sesi yang sama.
+   * Idempotent; tidak mengubah langganan/subscriber maupun sesi.
+   */
+  suspend(): void {
+    if (this.isSuspended) return;
+    this.isSuspended = true;
+    if (this.isStarted) {
+      this.isStarted = false;
+      this.stopPolling();
+      this.stopNativeVisualizer();
+    }
+    console.log("[VisualizerService] Suspended (bit-perfect)");
+    this.notifySuspendChange();
+  }
+
+  /**
+   * Resume dari pause (AppState) ATAU suspend (VS-1, bit-perfect).
+   *
+   * Satu pintu, dua pemanggil — dengan aturan: handler AppState
+   * (foreground) hanya memanggil bila TIDAK suspended (di-gate di
+   * call-site), jadi pemanggilan resume() selalu berarti "tahanan
+   * engine sudah dicabut" atau "bukan tahanan engine". Engine
+   * (keluar bit-perfect) memanggil untuk mencabut tahanan + start
+   * ulang sesi yang diingat.
+   *
+   * Bila app masih background, start ditunda lewat flag pause —
+   * handler AppState akan memanggil resume() lagi saat foreground
+   * (flag suspend sudah bersih, jadi tidak terhalang).
    */
   async resume(): Promise<boolean> {
-    if (!this.isPaused || this.lastSessionId === 0) {
+    const wasSuspended = this.isSuspended;
+    this.isSuspended = false;
+    if (wasSuspended) {
+      this.notifySuspendChange();
+    }
+
+    if (!this.isPaused && !wasSuspended) {
       return this.isStarted;
+    }
+
+    if (this.lastSessionId === 0) {
+      return false;
+    }
+
+    // (currentState undefined di test = anggap active.)
+    if (
+      AppState.currentState === "background" ||
+      AppState.currentState === "inactive"
+    ) {
+      this.isPaused = true;
+      return false;
+    }
+
+    // Belum ada subscriber — antre sesi seperti start(); polling jalan
+    // saat subscriber pertama mendaftar (maybeStartForSubscribers).
+    if (
+      wasSuspended &&
+      this.dataCallbacks.size === 0 &&
+      this.sharedValues.size === 0
+    ) {
+      this.pendingSessionId = this.lastSessionId;
+      return false;
     }
 
     const success = await this.doStart(this.lastSessionId);
@@ -390,6 +500,10 @@ class VisualizerService {
 
     this.isStarted = false;
     this.isPaused = false;
+    // VS-1: kill-switch global juga mencabut tahanan suspend — stop()
+    // berarti "tidak ada sesi lagi", bukan "tahan sementara".
+    const wasSuspended = this.isSuspended;
+    this.isSuspended = false;
     this.lastSessionId = 0;
     this.pendingSessionId = 0;
     this.retryCount = 0;
@@ -416,6 +530,10 @@ class VisualizerService {
         cb([...zeros]);
       } catch {}
     }
+
+    if (wasSuspended) {
+      this.notifySuspendChange();
+    }
   }
 
   /**
@@ -427,6 +545,7 @@ class VisualizerService {
     this.dataCallbacks.clear();
     this.sharedValues.clear();
     this.errorHandlers.clear();
+    this.suspendHandlers.clear();
   }
 
   // ============================================================================
@@ -561,6 +680,7 @@ class VisualizerService {
   getStatus(): {
     isStarted: boolean;
     isPaused: boolean;
+    isSuspended: boolean;
     sessionId: number;
     isInitialized: boolean;
     subscriberCount: number;
@@ -568,6 +688,7 @@ class VisualizerService {
     return {
       isStarted: this.isStarted,
       isPaused: this.isPaused,
+      isSuspended: this.isSuspended,
       sessionId: this.lastSessionId,
       isInitialized:
         this.dataCallbacks.size > 0 || this.sharedValues.size > 0,
