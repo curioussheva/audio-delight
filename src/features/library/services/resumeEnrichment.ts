@@ -49,8 +49,13 @@ export async function handleResumeDiffResult(
     // finishAutoScan hanya milik jalur auto-scan yang memulainya
     // (initial scan: useScanManager finally; autoScan: pemanggilnya).
     if (diffResult.newSongs?.length > 0) {
+      // F0 (item 25): durasi antre diff — console.warn supaya lolos V-7.
+      const tQueue2 = Date.now();
       await MetadataEnricher.queueSongs(
         diffResult.newSongs.map((s) => ({ id: s.id, uri: s.uri })),
+      );
+      console.warn(
+        `[resumeEnrichment] queueSongs#2 (diff) ${diffResult.newSongs.length} lagu ${Date.now() - tQueue2} ms`,
       );
     }
   } else {

@@ -178,6 +178,28 @@ describe("runInitialScan — S1 + S2-enqueue fix", () => {
     expect(store.setFullDiffCompleted).toHaveBeenCalledWith("1.0.37");
   });
 
+  it("F1 (item 25): lagu yang sudah ada di diff TIDAK diantre lagi dari DB — satu antrean saja", async () => {
+    // Dulu: queueSongs dipanggil 2× untuk lagu yang sama (1000 dari DB
+    // + 1063 dari diff, log #27/#25). Kini: diff yang mengantre, DB
+    // hanya fallback untuk lagu yang tidak tercakup diff.
+    const newSongs = [
+      { id: "1", uri: "content://a" },
+      { id: "2", uri: "content://b" },
+    ] as unknown as QuickDiffResult["newSongs"];
+    const diffResult = diff({ newCount: 2, totalScanned: 2, newSongs });
+    quickDiff.mockResolvedValue(diffResult);
+    getLibrarySongs.mockResolvedValue([
+      { id: "1", uri: "content://a", isEnriched: false },
+      { id: "2", uri: "content://b", isEnriched: false },
+    ]);
+
+    await runInitialScan(store);
+
+    expect(queueSongs).not.toHaveBeenCalled();
+    expect(handleDiff).toHaveBeenCalledTimes(1);
+    expect(store.setInitialScanCompleted).toHaveBeenCalledTimes(1);
+  });
+
   it("N32: rantai pasca-diff gagal -> setInitialScanCompleted TIDAK dipanggil (scan perdana diulang lain kali)", async () => {
     const diffResult = diff({ newCount: 1, totalScanned: 1 });
     quickDiff.mockResolvedValue(diffResult);

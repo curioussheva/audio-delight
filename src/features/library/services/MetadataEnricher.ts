@@ -51,6 +51,31 @@ export class MetadataEnricher {
   // tidak ada di DB yang tetap memakai extract(uri) seperti dulu.
   private static nativeSongCache: Map<string, NativeSong> | null = null;
 
+  // F0 (item 25): hitungan sumber extract per run — cache-hit rate
+  // worker. Direset tiap run (worker/batch) dan dilaporkan satu baris
+  // di akhir run (logCacheHitRate). Bila miss sistematis (format URI
+  // antrean vs DB tidak sama), tiap item membayar query MediaStore
+  // penuh — itu temuan tersendiri yang hanya terlihat dari angka ini.
+  private static cacheWarmHits = 0;
+  private static cacheRefreshHits = 0;
+  private static cacheExtractFallbacks = 0;
+
+  private static resetCacheStats(): void {
+    this.cacheWarmHits = 0;
+    this.cacheRefreshHits = 0;
+    this.cacheExtractFallbacks = 0;
+  }
+
+  private static logCacheHitRate(): void {
+    const total =
+      this.cacheWarmHits + this.cacheRefreshHits + this.cacheExtractFallbacks;
+    if (total === 0) return;
+    console.warn(
+      `[MetadataEnricher] cache hit rate: ${this.cacheWarmHits + this.cacheRefreshHits}/${total} ` +
+        `(warm ${this.cacheWarmHits}, refresh ${this.cacheRefreshHits}, extract-uri ${this.cacheExtractFallbacks})`,
+    );
+  }
+
   /**
    * N5: satu kunci bersama worker (`startBackgroundWorker`) dan batch
    * manual (`enrichBatch`). Sebelumnya keduanya bisa jalan bersamaan dan
@@ -125,7 +150,8 @@ export class MetadataEnricher {
       }
       const map = buildNativeSongMap(songs);
       this.nativeSongCache = map;
-      console.log(
+      // F0 (item 25): warn (bukan log) supaya durasi terlihat di release.
+      console.warn(
         `[MetadataEnricher] NativeSong cache warmed: ${map.size} songs (${source}, ${Date.now() - startedAt} ms)`,
       );
     } catch (error) {
@@ -150,13 +176,23 @@ export class MetadataEnricher {
     string,
     NativeSong
   > | null {
+    // F0 (item 25): durasi refresh — warn hanya bila > 500 ms (refresh
+    // terjadi per cache-miss, jadi warn selalu = spam).
+    const startedAt = Date.now();
     try {
       const songs = LibraryScanner.getNativeSongsFromDb();
       const map = buildNativeSongMap(songs);
       this.nativeSongCache = map;
-      console.log(
-        `[MetadataEnricher] NativeSong cache refreshed from DB: ${map.size} songs`,
-      );
+      const dt = Date.now() - startedAt;
+      if (dt > 500) {
+        console.warn(
+          `[MetadataEnricher] NativeSong cache refreshed from DB: ${map.size} songs (${dt} ms)`,
+        );
+      } else {
+        console.log(
+          `[MetadataEnricher] NativeSong cache refreshed from DB: ${map.size} songs`,
+        );
+      }
       return map;
     } catch (error) {
       console.warn(
@@ -176,11 +212,21 @@ export class MetadataEnricher {
    */
   private static async extractWithCacheRefresh(
     uri: string,
-  ): Promise<Partial<Song> | null> {
+  ): Promise<{
+    metadata: Partial<Song> | null;
+    source: "refresh" | "extract";
+  }> {
     const refreshed = this.refreshNativeSongCacheFromDb();
     const refetched = refreshed?.get(uri);
-    if (refetched) return MetadataExtractor.extractFromNative(refetched);
-    return MetadataExtractor.extract(uri);
+    if (refetched) {
+      this.cacheRefreshHits++;
+      return {
+        metadata: MetadataExtractor.extractFromNative(refetched),
+        source: "refresh",
+      };
+    }
+    this.cacheExtractFallbacks++;
+    return { metadata: await MetadataExtractor.extract(uri), source: "extract" };
   }
 
   /**
@@ -243,6 +289,8 @@ export class MetadataEnricher {
       this.isRunning = true;
       this.abortController = new AbortController();
       this.processedCount = 0;
+      // F0 (item 25): hitungan sumber extract mulai dari nol per run.
+      this.resetCacheStats();
 
       // J2-1: satu query MediaStore untuk seluruh worker-run.
       await this.warmNativeSongCache();
@@ -251,9 +299,15 @@ export class MetadataEnricher {
 
       while (this.isRunning && !this.abortController?.signal.aborted) {
         // LIB-25: ambil chunk TANPA hapus — hapus sesudah commit.
+        // F0 (item 25): durasi peek — warn hanya bila > 500 ms.
+        const tPeek = Date.now();
         const chunk = await ScanQueue.peekChunk(
           ENRICHMENT_QUEUE_CHUNK_SIZE,
         );
+        const dtPeek = Date.now() - tPeek;
+        if (dtPeek > 500) {
+          console.warn(`[MetadataEnricher] SLOW peekChunk ${dtPeek} ms`);
+        }
         if (chunk.length === 0) break;
 
         // Jeda saat lagu diputar — jangan ganggu playback (sekali per
@@ -311,7 +365,15 @@ export class MetadataEnricher {
         // bukan hilang: tidak ada yang dihapus dari antrean.
         if (ok.length > 0) {
           try {
+            // F0 (item 25): durasi commit chunk — warn hanya bila > 500 ms.
+            const tCommit = Date.now();
             await this.commitChunk(ok);
+            const dtCommit = Date.now() - tCommit;
+            if (dtCommit > 500) {
+              console.warn(
+                `[MetadataEnricher] SLOW commitChunk ${dtCommit} ms (${ok.length} lagu)`,
+              );
+            }
             await ScanQueue.removeMany(done.map((d) => d.songId));
           } catch (error) {
             console.warn(
@@ -356,6 +418,8 @@ export class MetadataEnricher {
       }
       // Memberitahu store bahwa proses enrichment selesai
       store.finishEnrichment({ success: this.processedCount, failed: 0 });
+      // F0 (item 25): satu baris hitungan sumber extract per run.
+      this.logCacheHitRate();
       console.log("[MetadataEnricher] Background worker finished");
       // N5: selalu lepas kunci, termasuk bila worker di-stop selagi
       // menunggu giliran (loop langsung keluar, kunci tetap dilepas).
@@ -449,10 +513,27 @@ export class MetadataEnricher {
       // MISS merefresh cache dari SQLite dulu (lagu diantre sesudah
       // warm / warm sempat gagal) — extract(uri) = 1 query penuh hanya
       // kalau lagu memang tidak ada di DB.
+      // F0 (item 25): waktu tiap langkah — warn hanya bila > 500 ms
+      // (jangan spam per item). `cacheSource` ikut di warn extract.
+      const tExtract = Date.now();
       const cachedNative = this.nativeSongCache?.get(uri);
-      const metadata = cachedNative
-        ? MetadataExtractor.extractFromNative(cachedNative)
-        : await this.extractWithCacheRefresh(uri);
+      let metadata: Partial<Song> | null;
+      let cacheSource: "warm" | "refresh" | "extract";
+      if (cachedNative) {
+        this.cacheWarmHits++;
+        metadata = MetadataExtractor.extractFromNative(cachedNative);
+        cacheSource = "warm";
+      } else {
+        const res = await this.extractWithCacheRefresh(uri);
+        metadata = res.metadata;
+        cacheSource = res.source;
+      }
+      const dtExtract = Date.now() - tExtract;
+      if (dtExtract > 500) {
+        console.warn(
+          `[MetadataEnricher] SLOW extract ${dtExtract} ms song=${item.songId} cache=${cacheSource}`,
+        );
+      }
 
       if (metadata) {
         // === LEVEL 3: Deep Verification (Pristine Engine) ===
@@ -463,7 +544,14 @@ export class MetadataEnricher {
         const isHighResClaimed = isHiRes(metadata);
 
         if (isHighResClaimed) {
+          const tAnalysis = Date.now();
           const analysis = await analyzeBitDepth(metadata as Song);
+          const dtAnalysis = Date.now() - tAnalysis;
+          if (dtAnalysis > 500) {
+            console.warn(
+              `[MetadataEnricher] SLOW analyzeBitDepth ${dtAnalysis} ms song=${item.songId}`,
+            );
+          }
 
           // Set ulang flag Hi-Res berdasarkan data verifikasi asli
           metadata.isHiRes = !analysis.isFake && isHighResClaimed;
@@ -483,7 +571,14 @@ export class MetadataEnricher {
         // tanpa lirik, bukan error. Embedded USLT belum tersedia (lihat
         // lyricsSource.ts) — kolom `lyrics` tetap kosong dari jalur ini.
         if (!existingTrack?.lyricsSynced && !isLyricsManuallySet(existingTrack ?? {})) {
+          const tLrc = Date.now();
           const lrcText = await readSidecarLrc(uri);
+          const dtLrc = Date.now() - tLrc;
+          if (dtLrc > 500) {
+            console.warn(
+              `[MetadataEnricher] SLOW readSidecarLrc ${dtLrc} ms song=${item.songId}`,
+            );
+          }
           if (lrcText) metadata.lyricsSynced = lrcText;
         }
 
@@ -542,6 +637,8 @@ export class MetadataEnricher {
     console.log(
       `[MetadataEnricher] Enrichment lock acquired after ${Date.now() - lockWaitStartedAt} ms`,
     );
+    // F0 (item 25): hitungan sumber extract mulai dari nol per batch.
+    this.resetCacheStats();
 
     try {
       // J2-1: satu query MediaStore untuk seluruh batch.
@@ -639,6 +736,8 @@ export class MetadataEnricher {
       // Batal di tengah loop pun commit yang sudah terkumpul (bukan
       // dibuang): lagu yang sudah diproses tetap tersimpan.
       await commitPending();
+      // F0 (item 25): satu baris hitungan sumber extract per batch.
+      this.logCacheHitRate();
       store.finishEnrichment({ success, failed });
       return { success, failed, skipped };
     } finally {
