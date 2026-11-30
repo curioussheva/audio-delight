@@ -978,9 +978,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         console.log(`[Player] 🔄 Resume from position: ${resumePosition}s`);
         setTimeout(async () => {
           // PS-1: seek restore milik panggilan lama — lagu sudah ganti,
-          // jangan seek posisi lagu lama ke lagu baru. (PS-2 menambah
-          // cek currentSong.id di sini.)
+          // jangan seek posisi lagu lama ke lagu baru.
           if (isStale()) return;
+          // PS-2 langkah 1: posisi restore milik lagu ini — bila lagu
+          // sudah ganti lewat jalur TANPA playSong (mis. Next/prev via
+          // skipToIndex yang pindah indeks native langsung), token di
+          // atas tidak kedaluwarsa, jadi cek id lagu yang sedang
+          // diputar; beda id → jangan seek posisi lagu lama ke lagu baru.
+          if (get().currentSong?.id !== playableSong.id) return;
           try {
             await NativePlaybackService.seek(resumePosition * 1000);
             console.log(`[Player] ✅ Seek to ${resumePosition}s done`);
@@ -1318,6 +1323,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
                 if (s.position > 0) {
                   // posisi restore: biarkan decoder siap dulu, baru seek
                   setTimeout(async () => {
+                    // PS-2 langkah 1: posisi restore milik lagu yang
+                    // di-resume — bila lagu sudah ganti dalam 500 ms
+                    // (mis. Next/prev atau tap lagu lain), jangan seek
+                    // posisi lagu lama ke lagu baru.
+                    if (get().currentSong?.id !== song.id) return;
                     try {
                       await NativePlaybackService.seek(s.position * 1000);
                       console.log(

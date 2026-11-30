@@ -13,6 +13,18 @@
 //   4. tap ganda lagu yang sedang diputar → early return `true`, tidak
 //      ada setQueue ulang (perilaku dedupe lama yang dipertahankan).
 //
+// PS-2 langkah 1: cek `currentSong.id` sebelum seek restore 500 ms
+// (dua situs — playSong + setIsPlaying):
+//   5. playSong resume (posisi > 0) + lagu tetap → seek posisi restore
+//      jalan.
+//   6. playSong resume + lagu ganti lewat jalur TANPA playSong
+//      (setState langsung, mewakili Next/prev via skipToIndex) →
+//      seek posisi lama TIDAK jalan (token PS-1 tidak kedaluwarsa di
+//      jalur ini, jadi cek id-lah yang menahan).
+//   7. setIsPlaying(true) re-sync + lagu tetap → resume seek jalan.
+//   8. setIsPlaying(true) re-sync + lagu ganti dalam 500 ms →
+//      resume seek TIDAK jalan.
+//
 // Harness mengikuti visualizerArm.test.ts (resetModules per test supaya
 // token module-level selalu segar).
 
@@ -47,6 +59,7 @@ jest.mock("@/shared/lib/sqlite", () => ({ SongQueries: {}, db: {} }));
 const mockPlayback = {
   setQueue: jest.fn(async () => {}),
   play: jest.fn(async () => {}),
+  getQueueSize: jest.fn(() => 1),
   updateMetadata: jest.fn(),
   updatePlaybackState: jest.fn(),
   updateShuffleMode: jest.fn(),
@@ -123,6 +136,8 @@ describe("PS-1 token request playSong (latest-wins)", () => {
     mockAudioEngine.getSessionId.mockReturnValue(123);
     mockPlayback.play.mockResolvedValue(undefined);
     mockPlayback.setQueue.mockResolvedValue(undefined);
+    mockPlayback.getQueueSize.mockReturnValue(1);
+    mockPlayback.seek.mockResolvedValue(undefined);
     mockVisualizerService.start.mockResolvedValue(true);
   });
 
@@ -219,5 +234,92 @@ describe("PS-1 token request playSong (latest-wins)", () => {
     expect(mockPlayback.setQueue).toHaveBeenCalledTimes(1);
     expect(store.getState().currentSong?.id).toBe("a");
     expect(store.getState().isPlaying).toBe(true);
+  });
+});
+
+describe("PS-2 langkah 1: cek currentSong.id sebelum restore seek", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockAudioEngine.getSessionId.mockReturnValue(123);
+    mockPlayback.play.mockResolvedValue(undefined);
+    mockPlayback.setQueue.mockResolvedValue(undefined);
+    mockPlayback.getQueueSize.mockReturnValue(1);
+    mockPlayback.seek.mockResolvedValue(undefined);
+    mockVisualizerService.start.mockResolvedValue(true);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  // State "habis restart": lagu A ter-restore dengan posisi 120 dtk,
+  // belum diputar — playSong(A) harus resume dari 120.
+  const restoreStateA = (store: ReturnType<typeof loadStore>) => {
+    store.setState({
+      currentSong: song("a"),
+      queue: [song("a")],
+      position: 120,
+      isPlaying: false,
+    });
+  };
+
+  it("playSong resume + lagu tetap → seek posisi restore jalan", async () => {
+    const store = loadStore();
+    restoreStateA(store);
+    await expect(
+      store.getState().playSong(song("a"), [song("a")]),
+    ).resolves.toBe(true);
+    expect(store.getState().position).toBe(120);
+    await jest.advanceTimersByTimeAsync(500);
+    expect(mockPlayback.seek).toHaveBeenCalledTimes(1);
+    expect(mockPlayback.seek).toHaveBeenCalledWith(120_000);
+  });
+
+  it("playSong resume + lagu ganti tanpa playSong → seek posisi lama TIDAK jalan", async () => {
+    const store = loadStore();
+    restoreStateA(store);
+    await expect(
+      store.getState().playSong(song("a"), [song("a")]),
+    ).resolves.toBe(true);
+    // Ganti lagu lewat jalur tanpa playSong (mis. Next/prev via
+    // skipToIndex): token PS-1 tidak kedaluwarsa — cek id yang menahan.
+    store.setState({ currentSong: song("b") });
+    await jest.advanceTimersByTimeAsync(500);
+    expect(mockPlayback.seek).not.toHaveBeenCalled();
+  });
+
+  it("setIsPlaying re-sync + lagu tetap → resume seek jalan", async () => {
+    const store = loadStore();
+    const A = song("a");
+    store.setState({
+      currentSong: A,
+      queue: [A],
+      position: 90,
+      isPlaying: false,
+    });
+    mockPlayback.getQueueSize.mockReturnValue(0);
+    await store.getState().setIsPlaying(true);
+    expect(mockPlayback.setQueue).toHaveBeenCalledTimes(1);
+    expect(store.getState().isPlaying).toBe(true);
+    await jest.advanceTimersByTimeAsync(500);
+    expect(mockPlayback.seek).toHaveBeenCalledTimes(1);
+    expect(mockPlayback.seek).toHaveBeenCalledWith(90_000);
+  });
+
+  it("setIsPlaying re-sync + lagu ganti dalam 500 ms → resume seek TIDAK jalan", async () => {
+    const store = loadStore();
+    const A = song("a");
+    store.setState({
+      currentSong: A,
+      queue: [A],
+      position: 90,
+      isPlaying: false,
+    });
+    mockPlayback.getQueueSize.mockReturnValue(0);
+    await store.getState().setIsPlaying(true);
+    store.setState({ currentSong: song("b") });
+    await jest.advanceTimersByTimeAsync(500);
+    expect(mockPlayback.seek).not.toHaveBeenCalled();
   });
 });
