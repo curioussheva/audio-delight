@@ -9,6 +9,37 @@ import {
 } from "@/features/library/native/MediaStoreModule";
 import { useLibraryStore } from "../store/libraryStore";
 import { isHiRes } from "@/shared/utils/audioQuality";
+import { ScanQueue } from "./ScanQueue";
+
+/**
+ * LIB-20 (bagian dari LIB-25): lagu yang dihapus dari DB tidak boleh
+ * tertinggal di antrean enrichment — worker akan memproses URI mati.
+ * Best-effort: gagal bersihkan antrean tidak boleh menggagalkan diff
+ * (lagu sudah terhapus dari DB; antrean dibersihkan lagi di diff
+ * berikutnya bila masih ada).
+ */
+async function removeDeletedFromQueue(uris: string[]): Promise<void> {
+  if (uris.length === 0) return;
+  try {
+    const deletedIds = new Set<string>();
+    // URI MediaStore = content://media/.../audio/media/<id> — id lagu
+    // adalah segmen terakhir. URI non-MediaStore tidak bisa dipetakan
+    // ke songId: lewati (antrean untuknya dikuras worker seperti biasa
+    // — processItem tanpa URI keluar sendiri).
+    for (const uri of uris) {
+      const id = uri.split("/").pop();
+      if (id) deletedIds.add(id);
+    }
+    if (deletedIds.size > 0) {
+      await ScanQueue.removeMany([...deletedIds]);
+    }
+  } catch (error) {
+    console.warn(
+      "[ScanDiffEngine] Gagal membersihkan antrean enrichment:",
+      error,
+    );
+  }
+}
 
 /* =============================================
    TYPE DEFINITIONS
@@ -387,6 +418,8 @@ async function processQuickDiff(
       await LibraryScanner.deleteSongsByUris(finalDeleted);
       reportedDeletedCount = finalDeleted.length;
       reportedDeletedUris = finalDeleted;
+      // LIB-20: lagu terhapus keluar dari antrean enrichment juga.
+      await removeDeletedFromQueue(finalDeleted);
     } catch (deleteErr) {
       console.error(
         "[ScanDiffEngine] Quick diff: gagal menghapus lagu lama, ditahan untuk diff berikutnya:",
@@ -527,6 +560,8 @@ export const ScanDiffEngine = {
         try {
           await LibraryScanner.deleteSongsByUris(finalDeleted);
           reportedDeleted = finalDeleted;
+          // LIB-20: lagu terhapus keluar dari antrean enrichment juga.
+          await removeDeletedFromQueue(finalDeleted);
         } catch (deleteErr) {
           console.error(
             "[ScanDiffEngine] Full diff: gagal menghapus lagu lama, ditahan untuk diff berikutnya:",
@@ -582,6 +617,8 @@ export const ScanDiffEngine = {
     const toDelete = uris.filter((u) => stillInDb.has(u));
     if (toDelete.length === 0) return 0;
     await LibraryScanner.deleteSongsByUris(toDelete);
+    // LIB-20: lagu terhapus keluar dari antrean enrichment juga.
+    await removeDeletedFromQueue(toDelete);
     return toDelete.length;
   },
 };

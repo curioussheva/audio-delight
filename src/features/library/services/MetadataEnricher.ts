@@ -3,7 +3,7 @@
  * Pristine Audio - Background processor untuk metadata extraction & deep analysis
  */
 
-import { ScanQueue } from "./ScanQueue";
+import { ScanQueue, ENRICHMENT_QUEUE_CHUNK_SIZE } from "./ScanQueue";
 import MetadataExtractor from "../api/metadata";
 import {
   MediaStore,
@@ -16,7 +16,7 @@ import { readSidecarLrc } from "./lyricsSource";
 // L2: jangan hidupkan lagi lirik yang diatur manual user (penanda I3).
 import { isLyricsManuallySet } from "../utils/lyricsEdit";
 import {
-  ENRICHMENT_INTER_ITEM_DELAY_MS,
+  ENRICHMENT_INTER_ITEM_YIELD_MS,
   ENRICHMENT_PLAYBACK_POLL_MS,
   waitWhilePlaying,
 } from "./enrichmentPacing";
@@ -30,19 +30,10 @@ export class MetadataEnricher {
   private static abortController: AbortController | null = null;
   private static processedCount = 0;
 
-  // LIB-49/SCR-3: buffer commit store — processItem hanya menampung,
-  // flush per 5 item + di akhir/stop (satu set() per batch, bukan per
-  // lagu). SQLite sudah benar per item; yang di-batch hanya cerminan
-  // Zustand supaya layar Library tidak re-render penuh per lagu.
-  private static pendingEnrichments: Array<{
-    trackId: string;
-    metadata: Partial<MediaTrack>;
-  }> = [];
-  private static flushEnrichments(): void {
-    if (this.pendingEnrichments.length === 0) return;
-    useLibraryStore.getState().markTracksEnriched(this.pendingEnrichments);
-    this.pendingEnrichments = [];
-  }
+  // LIB-25: tidak ada lagi buffer commit per-lagu — worker mengumpul
+  // hasil satu chunk lalu commit SEKALI (updateMetadataBatch +
+  // markTracksEnriched, lihat commitChunk di bawah). Buffer lama
+  // (flush per 5) digantikan commit per chunk (±20 lagu).
 
   // N11: generasi worker-run. `stop()` menaikkan generasi — start yang
   // sedang menunggu kunci (N5) atau pemanasan cache saat stop datang
@@ -193,18 +184,26 @@ export class MetadataEnricher {
   }
 
   /**
-   * Menjalankan worker di background untuk memproses antrian secara perlahan.
+   * LIB-25 — pipeline enrichment v2 (chunked).
    *
-   * Less aggressive (keputusan csheva 2026-11-18 — log HP: 289 item ×
-   * 350ms, [JSLag] sampai 4200ms saat Auto Discovery OFF):
-   * - jeda antar item ENRICHMENT_INTER_ITEM_DELAY_MS (1000ms, dulu 350);
-   * - jeda saat lagu diputar: sebelum tiap item, worker menunggu sampai
-   *   playback berhenti (`options.isPlaying`, poll 2 dtk, abort-aware).
-   *   Tanpa predikat, worker jalan seperti dulu (tidak menunggu).
-   * Start OTOMATIS worker digerbang toggle Auto Enriching di pemanggil
-   * (lihat autoEnrichingGuard.ts) — fungsi ini sendiri tidak memeriksa
-   * toggle, supaya aksi eksplisit (Rescan, toggle ON) bisa memanggilnya
-   * langsung.
+   * Dulu per lagu: `shift()` (parse + stringify + tulis JSON SELURUH
+   * antrean AsyncStorage) + `tracks.find` O(n) + `updateMetadata`
+   * (satu autocommit) + `markAsEnriched` (array `tracks` baru O(n) +
+   * `persist` setItem) + `setEnrichmentQueueSize` + jeda 1 dtk →
+   * ±1,3 dtk/lagu, ±3,6 jam untuk 10 rb lagu (LIB-9/LIB-25).
+   *
+   * Sekarang per CHUNK (±20 lagu): `peekChunk` (SELECT … LIMIT 20,
+   * tanpa hapus — LIB-20) → proses berurutan → SATU
+   * `updateMetadataBatch` (satu transaksi) → SATU `markTracksEnriched`
+   * (satu set()) → `removeMany` SESUDAH commit → `retry` yang gagal →
+   * `setEnrichmentQueueSize` sekali. Jeda antar item tinggal yield
+   * 10 ms (biaya per-item yang dulu butuh 1 dtk jeda — JSON antrean,
+   * O(n) store, autocommit — sudah runtuh); jeda saat lagu diputar
+   * tetap berlaku (sekali per chunk).
+   *
+   * Gagal tulis chunk = TIDAK ada yang dihapus dari antrean (chunk
+   * dicoba lagi lain kali); gagal proses per lagu = `retry` (naik
+   * retryCount, pindah ke akhir) sampai MAX, lalu di-drop.
    */
   static async startBackgroundWorker(
     onProgress?: (
@@ -251,12 +250,15 @@ export class MetadataEnricher {
       console.log("[MetadataEnricher] Background worker started");
 
       while (this.isRunning && !this.abortController?.signal.aborted) {
-        const item = await ScanQueue.shift();
-        if (!item) break;
+        // LIB-25: ambil chunk TANPA hapus — hapus sesudah commit.
+        const chunk = await ScanQueue.peekChunk(
+          ENRICHMENT_QUEUE_CHUNK_SIZE,
+        );
+        if (chunk.length === 0) break;
 
-        // Jeda saat lagu diputar — jangan ganggu playback. Keluar dari
-        // wait bila worker di-stop (sinyal abort); cek lagi di bawah
-        // supaya item tidak diproses setelah stop.
+        // Jeda saat lagu diputar — jangan ganggu playback (sekali per
+        // chunk, bukan per lagu). Keluar dari wait bila worker di-stop;
+        // cek lagi di bawah supaya chunk tidak diproses setelah stop.
         await waitWhilePlaying(
           isPlaying,
           this.abortController?.signal ?? undefined,
@@ -264,39 +266,94 @@ export class MetadataEnricher {
         );
         if (!this.isRunning || this.abortController?.signal.aborted) break;
 
-        try {
-          await this.processItem(item);
-          this.processedCount++;
+        // LIB-25: indeks id→track SEKALI per chunk — dulu
+        // `store.tracks.find` O(n) per lagu di processItem.
+        const trackById = new Map(
+          useLibraryStore.getState().tracks.map((t) => [t.id, t]),
+        );
+        const ok: Array<{
+          trackId: string;
+          metadata: Partial<MediaTrack>;
+        }> = [];
+        const done: QueueItem[] = [];
+        const failed: QueueItem[] = [];
+        let lastSongId: string | undefined;
+        for (const item of chunk) {
+          if (!this.isRunning || this.abortController?.signal.aborted) {
+            // Batal di tengah chunk: sisa chunk tetap di antrean
+            // (belum dihapus), yang sudah diproses di-commit di bawah.
+            break;
+          }
+          lastSongId = item.songId;
+          try {
+            const res = await this.processItem(item, trackById);
+            // null = selesai tanpa tulisan (tanpa URI / extract kosong)
+            // — sama seperti dulu: dihitung processed + keluar antrean.
+            if (res) ok.push(res);
+            done.push(item);
+            this.processedCount++;
+          } catch (error) {
+            console.warn(
+              `[MetadataEnricher] Failed ${item.songId}:`,
+              error,
+            );
+            failed.push(item);
+          }
+          // Yield singkat antar item supaya thread JS sempat bernapas
+          // (pengganti jeda 1 dtk/item — lihat header metode).
+          await new Promise((r) =>
+            setTimeout(r, ENRICHMENT_INTER_ITEM_YIELD_MS),
+          );
+        }
 
-          // LIB-49/SCR-3: flush commit store tiap 5 item.
-          if (this.pendingEnrichments.length >= 5) this.flushEnrichments();
-
-          const remaining = await ScanQueue.getSize();
-          onProgress?.(this.processedCount, remaining, item.songId);
-
-          // Update size antrian di store untuk UI (ScanStatusBar)
-          store.setEnrichmentQueueSize(remaining);
-        } catch (error) {
-          console.warn(`[MetadataEnricher] Failed ${item.songId}:`, error);
+        // LIB-25: SATU commit untuk seluruh chunk — dulu tulis DB +
+        // set() store per lagu. Gagal commit = ok ikut gagal (retry),
+        // bukan hilang: tidak ada yang dihapus dari antrean.
+        if (ok.length > 0) {
+          try {
+            await this.commitChunk(ok);
+            await ScanQueue.removeMany(done.map((d) => d.songId));
+          } catch (error) {
+            console.warn(
+              "[MetadataEnricher] Chunk commit failed, will retry:",
+              error,
+            );
+            // ok ikut gagal (retry) — tulis batch all-or-nothing,
+            // jadi tidak ada yang tertulis. `done` yang bukan ok
+            // (null-result, tanpa tulisan) tetap keluar antrean.
+            const okIds = new Set(ok.map((o) => o.trackId));
+            failed.push(...chunk.filter((c) => okIds.has(c.songId)));
+            await ScanQueue.removeMany(
+              done.filter((d) => !okIds.has(d.songId)).map((d) => d.songId),
+            );
+          }
+        } else if (done.length > 0) {
+          await ScanQueue.removeMany(done.map((d) => d.songId));
+        }
+        for (const item of failed) {
           await ScanQueue.retry(item);
         }
 
-        // Jeda antar item (1000ms, dulu 350ms) agar I/O storage tidak
-        // bottleneck dan UI tetap smooth — satu detik jeda buat thread JS
-        // di antara dua round-trip bridge/DB.
-        await new Promise((r) =>
-          setTimeout(r, ENRICHMENT_INTER_ITEM_DELAY_MS),
-        );
+        // LIB-25: angka antrean UI + progres sekali per chunk, bukan
+        // per lagu.
+        const remaining = await ScanQueue.getSize();
+        onProgress?.(this.processedCount, remaining, lastSongId);
+        store.setEnrichmentQueueSize(remaining);
       }
     } finally {
       this.nativeSongCache = null;
       this.isRunning = false;
       this.abortController = null;
 
-      // LIB-49/SCR-3: jangan tinggalkan batch terakhir di buffer —
-      // flush SEBELUM finishEnrichment supaya UI sudah benar saat
-      // enrichment dinyatakan selesai.
-      this.flushEnrichments();
+      // LIB-22: sinkronkan hitungan belum-diperkaya dari DB (bukan
+      // cerminan store) — termasuk lagu yang diperkaya di luar store.
+      try {
+        useLibraryStore
+          .getState()
+          .setUnenrichedCount(LibraryScanner.getUnenrichedCount());
+      } catch {
+        // Hitungan gagal = angka lama tetap tampil, bukan gagal run.
+      }
       // Memberitahu store bahwa proses enrichment selesai
       store.finishEnrichment({ success: this.processedCount, failed: 0 });
       console.log("[MetadataEnricher] Background worker finished");
@@ -315,27 +372,75 @@ export class MetadataEnricher {
     this.runGeneration++;
     this.abortController?.abort();
     this.isRunning = false;
-    // LIB-49/SCR-3: jangan tinggalkan batch terakhir di buffer
-    // (finally loop juga flush — pemanggilan ganda aman, flush kedua
-    // no-op karena buffer sudah kosong).
-    this.flushEnrichments();
+  }
+
+  /**
+   * LIB-25: commit SATU chunk hasil enrichment — SATU transaksi DB
+   * (`updateMetadataBatch`) lalu SATU set() store
+   * (`markTracksEnriched`). Urutan ini penting: store hanya
+   * mencerminkan yang sudah commit di DB. Melempar bila tulis DB
+   * gagal — pemanggil memperlakukan seluruh chunk sebagai gagal
+   * (retry), bukan menghapusnya dari antrean.
+   */
+  private static async commitChunk(
+    results: Array<{ trackId: string; metadata: Partial<MediaTrack> }>,
+  ): Promise<void> {
+    if (results.length === 0) return;
+    const now = Date.now();
+    await LibraryScanner.updateMetadataBatch(
+      results.map(({ trackId, metadata }) => ({
+        songId: trackId,
+        metadata: {
+          ...metadata,
+          isEnriched: true,
+          lastEnrichedAt: now,
+        },
+      })),
+    );
+    useLibraryStore.getState().markTracksEnriched(
+      results.map(({ trackId, metadata }) => ({
+        trackId,
+        metadata: {
+          ...metadata,
+          isEnriched: true,
+          last_enriched_at: now,
+        },
+      })),
+    );
   }
 
   /**
    * INTI PROSES (lokal saja): Level 1 & 2 (Tags) -> Level 3 (verifikasi
-   * fake Hi-Res) -> DB. Tidak ada fetch online — online (MusicBrainz +
+   * fake Hi-Res) -> hasil. Tidak ada fetch online — online (MusicBrainz +
    * foto artis) hanya di [id].tsx, dipicu tap user.
+   *
+   * LIB-25: HANYA mengekstrak + menganalisis — TIDAK menulis DB/store.
+   * Pemanggil (worker/enrichBatch) mengumpul hasil satu chunk lalu
+   * commit SEKALI (lihat commitChunk). `null` = selesai tanpa tulisan
+   * (tanpa URI / extract kosong) — pemanggil tetap menghitungnya
+   * processed + mengeluarkan item dari antrean, seperti dulu.
+   * Melempar bila extract/analisis gagal — pemanggil me-retry item.
+   *
+   * `trackById`: indeks id→track yang dibangun pemanggil SEKALI per
+   * chunk/run — dulu `store.tracks.find` O(n) per lagu di sini.
    */
-  private static async processItem(item: QueueItem): Promise<void> {
-    const store = useLibraryStore.getState();
-
-    // Ambil data track awal dari store
-    const existingTrack = store.tracks?.find((t) => t.id === item.songId);
+  private static async processItem(
+    item: QueueItem,
+    trackById?: Map<string, MediaTrack>,
+  ): Promise<{
+    trackId: string;
+    metadata: Partial<MediaTrack>;
+  } | null> {
+    // Ambil data track awal — dari indeks chunk bila ada, kalau tidak
+    // jatuh ke find (pemanggil lama / test yang tidak mengoper indeks).
+    const existingTrack =
+      trackById?.get(item.songId) ??
+      useLibraryStore.getState().tracks?.find((t) => t.id === item.songId);
     const uri = existingTrack?.uri || item.uri;
 
     if (!uri) {
       console.warn(`[MetadataEnricher] No URI found for ${item.songId}`);
-      return;
+      return null;
     }
 
     try {
@@ -382,25 +487,11 @@ export class MetadataEnricher {
           if (lrcText) metadata.lyricsSynced = lrcText;
         }
 
-        // === PERSISTENCE ===
-        // 1. Simpan ke SQLite (Gunakan integer 1 untuk SQLite boolean compatibility)
-        await LibraryScanner.updateMetadata(item.songId, {
-          ...metadata,
-          isEnriched: true,
-          lastEnrichedAt: Date.now(),
-        });
-
-        // 2. Update Zustand Store (Gunakan boolean true untuk React UI)
-        // LIB-49/SCR-3: jangan commit per lagu — tampung, flush per 5
-        // + di akhir/stop (lihat flushEnrichments).
-        this.pendingEnrichments.push({
-          trackId: item.songId,
-          metadata: {
-            ...metadata,
-            isEnriched: true,
-            last_enriched_at: Date.now(),
-          },
-        });
+        // LIB-25: JANGAN tulis di sini — kembalikan hasil; pemanggil
+        // commit satu chunk (SATU transaksi DB + SATU set() store).
+        // Penanda isEnriched/lastEnrichedAt ditambahkan commitChunk
+        // (DB: lastEnrichedAt, store: last_enriched_at).
+        return { trackId: item.songId, metadata };
 
         // I2-revisi: TIDAK ada Level 4 online di sini lagi — enrichment
         // hanya lokal (tag + deteksi fake hi-res). Dulu blok ini memanggil
@@ -408,6 +499,7 @@ export class MetadataEnricher {
         // di log 2026-11-18) padahal toggle online OFF. Online hanya di
         // [id].tsx, dipicu tap user.
       }
+      return null;
     } catch (error) {
       console.error(
         `[MetadataEnricher] Critical error processing ${item.songId}:`,
@@ -459,6 +551,34 @@ export class MetadataEnricher {
         failed = 0,
         skipped = 0;
       const store = useLibraryStore.getState();
+      // LIB-25: indeks id→track SEKALI per batch — dulu
+      // `store.tracks.find` O(n) per lagu di loop + di processItem.
+      const trackById = new Map(
+        store.tracks.map((t) => [t.id, t]),
+      );
+      // LIB-25: kumpulkan hasil, commit per 5 + di akhir (dulu
+      // processItem menulis DB per lagu + flush store per 5).
+      let pending: Array<{
+        trackId: string;
+        metadata: Partial<MediaTrack>;
+      }> = [];
+      const commitPending = async (): Promise<void> => {
+        if (pending.length === 0) return;
+        const batch = pending;
+        pending = [];
+        try {
+          await this.commitChunk(batch);
+          success += batch.length;
+        } catch (error) {
+          // Gagal tulis batch = tidak ada yang tertulis (all-or-
+          // nothing) — seluruh batch dihitung gagal, bukan sukses.
+          console.warn(
+            "[MetadataEnricher] Batch commit failed:",
+            error,
+          );
+          failed += batch.length;
+        }
+      };
 
       for (let i = 0; i < songIds.length; i++) {
         // J2-3: batalkan batch — sisa lagu yang belum diproses dihitung
@@ -472,7 +592,7 @@ export class MetadataEnricher {
         }
 
         const songId = songIds[i];
-        const song = store.tracks?.find((t) => t.id === songId);
+        const song = trackById.get(songId);
 
         if (!song?.uri) {
           skipped++;
@@ -480,18 +600,25 @@ export class MetadataEnricher {
         }
 
         try {
-          await this.processItem({
-            songId,
-            uri: song.uri,
-            priority: 0,
-            level: 2 as EnrichmentLevel,
-            addedAt: Date.now(),
-            retryCount: 0,
-          });
+          const res = await this.processItem(
+            {
+              songId,
+              uri: song.uri,
+              priority: 0,
+              level: 2 as EnrichmentLevel,
+              addedAt: Date.now(),
+              retryCount: 0,
+            },
+            trackById,
+          );
 
-          success++;
-          // LIB-49/SCR-3: flush commit store tiap 5 item.
-          if (this.pendingEnrichments.length >= 5) this.flushEnrichments();
+          // null = selesai tanpa tulisan (extract kosong) — dihitung
+          // sukses seperti dulu (processItem lama tidak melempar),
+          // hanya tidak ada yang di-commit.
+          if (res) pending.push(res);
+          else success++;
+          // LIB-25: commit per 5 item (dulu flush store per 5).
+          if (pending.length >= 5) await commitPending();
           onProgress?.(i + 1, songIds.length, {
             title: song.title,
             artist: song.artist,
@@ -506,10 +633,12 @@ export class MetadataEnricher {
       }
 
       this.nativeSongCache = null;
-      // LIB-49/SCR-3: flush SEBELUM finishEnrichment — pemanggil
+      // LIB-25: commit sisa SEBELUM finishEnrichment — pemanggil
       // (UnifiedScanService) membaca store.getUnenrichedSongs() sesudah
       // ini, dan angka itu harus sudah mencerminkan batch terakhir.
-      this.flushEnrichments();
+      // Batal di tengah loop pun commit yang sudah terkumpul (bukan
+      // dibuang): lagu yang sudah diproses tetap tersimpan.
+      await commitPending();
       store.finishEnrichment({ success, failed });
       return { success, failed, skipped };
     } finally {
@@ -534,10 +663,11 @@ export class MetadataEnricher {
 
     const added = await ScanQueue.add(items);
 
-    // Sinkronisasikan angka antrian UI
+    // Sinkronisasikan angka antrian UI — baca ulang dari SQLite
+    // (bukan currentSize + added: worker bisa menguras antrean
+    // bersamaan, jadi angka store bisa basi).
     const store = useLibraryStore.getState();
-    const currentSize = store.enrichmentQueueSize || 0;
-    store.setEnrichmentQueueSize(currentSize + added);
+    store.setEnrichmentQueueSize(await ScanQueue.getSize());
 
     return added;
   }

@@ -12,6 +12,10 @@
 jest.mock("@/features/library/services/ScanQueue", () => ({
   ScanQueue: {
     shift: jest.fn(),
+    // LIB-25: worker kini chunk-based — peekChunk + removeMany (hapus
+    // SESUDAH commit), bukan shift per lagu.
+    peekChunk: jest.fn(),
+    removeMany: jest.fn(async () => 0),
     getSize: jest.fn(async () => 0),
     retry: jest.fn(),
   },
@@ -26,7 +30,10 @@ jest.mock("@/features/library/api/metadata", () => ({
 jest.mock("@/features/library/api/scanner", () => ({
   LibraryScanner: {
     updateMetadata: jest.fn(),
+    // LIB-25: commit per chunk via updateMetadataBatch (SATU transaksi).
+    updateMetadataBatch: jest.fn(),
     getNativeSongsFromDb: jest.fn(),
+    getUnenrichedCount: jest.fn(() => 0),
   },
 }));
 jest.mock("@/features/library/store/libraryStore", () => ({
@@ -66,11 +73,12 @@ const getInfoMock = FileSystem.getInfoAsync as jest.Mock;
 const readMock = FileSystem.readAsStringAsync as jest.Mock;
 const getAssetMock = MediaLibrary.getAssetInfoAsync as jest.Mock;
 
-const shiftMock = ScanQueue.shift as jest.Mock;
+const peekChunkMock = ScanQueue.peekChunk as jest.Mock;
+const updateMetadataBatchMock =
+  LibraryScanner.updateMetadataBatch as jest.Mock;
 const extractMock = (MetadataExtractor as any).extract as jest.Mock;
 const extractFromNativeMock = (MetadataExtractor as any)
   .extractFromNative as jest.Mock;
-const updateMetadataMock = LibraryScanner.updateMetadata as jest.Mock;
 const getNativeSongsFromDbMock =
   LibraryScanner.getNativeSongsFromDb as jest.Mock;
 const queryAudioFilesMock = MediaStore.queryAudioFiles as jest.Mock;
@@ -85,6 +93,7 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
       markAsEnriched: jest.fn(),
       markTracksEnriched: jest.fn(),
       setEnrichmentQueueSize: jest.fn(),
+      setUnenrichedCount: jest.fn(),
       finishEnrichment: jest.fn(),
     });
     extractMock.mockResolvedValue({
@@ -92,16 +101,18 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
       title: "Lagu",
       duration: 200,
     });
-    shiftMock
-      .mockResolvedValueOnce({
-        songId: "1",
-        uri: "content://media/external/audio/media/1",
-        priority: 0,
-        level: "basic",
-        addedAt: 0,
-        retryCount: 0,
-      })
-      .mockResolvedValue(null);
+    peekChunkMock
+      .mockResolvedValueOnce([
+        {
+          songId: "1",
+          uri: "content://media/external/audio/media/1",
+          priority: 0,
+          level: "basic",
+          addedAt: 0,
+          retryCount: 0,
+        },
+      ])
+      .mockResolvedValue([]);
     // J2-1: warm awal membaca DB (default: kosong di tes ini — lagu
     // hanya ketemu lewat extract / refresh per-test).
     getNativeSongsFromDbMock.mockReturnValue([]);
@@ -113,7 +124,7 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
   it("worker memproses lagu berartis nyata TANPA memanggil online", async () => {
     await MetadataEnricher.startBackgroundWorker();
 
-    expect(updateMetadataMock).toHaveBeenCalled();
+    expect(updateMetadataBatchMock).toHaveBeenCalled();
     expect(getArtistEnrichmentMock).not.toHaveBeenCalled();
   });
 
@@ -125,6 +136,7 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
       markAsEnriched,
       markTracksEnriched,
       setEnrichmentQueueSize: jest.fn(),
+      setUnenrichedCount: jest.fn(),
       finishEnrichment: jest.fn(),
     });
 
@@ -166,7 +178,7 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
 
     await MetadataEnricher.startBackgroundWorker();
 
-    expect(updateMetadataMock).toHaveBeenCalled();
+    expect(updateMetadataBatchMock).toHaveBeenCalled();
     expect(extractFromNativeMock).toHaveBeenCalledWith(
       expect.objectContaining({
         uri: "content://media/external/audio/media/1",
@@ -190,9 +202,16 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
 
     await MetadataEnricher.startBackgroundWorker();
 
-    expect(updateMetadataMock).toHaveBeenCalledWith(
-      "1",
-      expect.objectContaining({ lyricsSynced: "[00:01.00]la" }),
+    // LIB-25: tulis DB kini lewat updateMetadataBatch([{songId, metadata}]).
+    expect(updateMetadataBatchMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          songId: "1",
+          metadata: expect.objectContaining({
+            lyricsSynced: "[00:01.00]la",
+          }),
+        }),
+      ]),
     );
     expect(getArtistEnrichmentMock).not.toHaveBeenCalled();
   });
@@ -211,6 +230,7 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
       markAsEnriched: jest.fn(),
       markTracksEnriched: jest.fn(),
       setEnrichmentQueueSize: jest.fn(),
+      setUnenrichedCount: jest.fn(),
       finishEnrichment: jest.fn(),
     });
     getAssetMock.mockResolvedValueOnce({
@@ -223,9 +243,11 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
     await MetadataEnricher.startBackgroundWorker();
 
     expect(readMock).not.toHaveBeenCalled();
-    const calls = updateMetadataMock.mock.calls.filter(
-      ([, payload]: [string, any]) => "lyricsSynced" in (payload ?? {}),
-    );
+    const calls = updateMetadataBatchMock.mock.calls
+      .flatMap(
+        ([updates]: [Array<{ songId: string; metadata: any }>]) => updates,
+      )
+      .filter((u) => "lyricsSynced" in (u.metadata ?? {}));
     expect(calls).toEqual([]);
   });
 });

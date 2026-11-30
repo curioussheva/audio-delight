@@ -70,6 +70,123 @@ export interface ScanResult {
   errors: string[];
 }
 
+/**
+ * LIB-25/LIB-39: bangun SATU statement UPDATE metadata — murni, tanpa
+ * DB, supaya jalur per-lagu (`updateMetadata`) dan jalur batch
+ * (`updateMetadataBatch`) punya SATU sumber. `null` = tidak ada field
+ * yang boleh ditulis (payload kosong / semua field dilindungi).
+ *
+ * LIB-39(b): hormati `editedFields`. Jalur OTOMATIS (enrichment,
+ * lazy-load lirik — tanpa `markEdited`) TIDAK BOLEH menimpa field yang
+ * pernah diedit user: nilai tag asli dari `extract(uri)` saat cache
+ * miss bisa menimpa edit manual. Yang dilewat hanya field di
+ * `SCAN_OVERWRITABLE_USER_FIELDS` yang ditandai — field teknis
+ * (durasi/codec/rate/...) + penanda enrichment (`isEnriched`,
+ * `lastEnrichedAt`, bio/image) selalu ditulis. Jalur USER ([id].tsx,
+ * `markEdited: true`) menulis semuanya + menandai (perilaku lama).
+ * `editedFields` = penanda yang sudah tersimpan untuk lagu ini
+ * (dibaca pemanggil — satu SELECT per lagu di jalur tunggal, satu
+ * SELECT IN per chunk di jalur batch); bila tidak diberikan, dianggap
+ * tidak ada penanda.
+ */
+export function buildUpdateMetadataStatement(
+  songId: string,
+  metadata: Partial<Song>,
+  options?: { markEdited?: boolean; editedFields?: string[] },
+): { sql: string; params: any[] } | null {
+  const fields: string[] = [];
+  const params: any[] = [];
+
+  const allowedFields = [
+    "title",
+    "artist",
+    "album",
+    "genre",
+    "artwork",
+    "duration",
+    "sampleRate",
+    "bitDepth",
+    "bitrate",
+    "codec",
+    "fileSize",
+    "year",
+    "trackNumber",
+    "discNumber",
+    "composer",
+    "lyricist",
+    // L1: lirik lokal — `lyrics` (polos) + `lyrics_synced` (teks LRC).
+    // Kolom DB sudah ada; diisi enrichment (.lrc) / lazy-load saat
+    // diputar. Pola sama seperti G1 (dulu tidak ada di daftar ini).
+    "lyrics",
+    "lyricsSynced",
+    // I1 (G1): label & publisher ada di form edit [id].tsx dan dikirim
+    // handleSaveEdit/handleApplyMetadata, tapi dulu dibuang diam-diam
+    // karena tidak ada di daftar ini. Kolom DB-nya sudah ada
+    // (sqlite.ts + migrasi v1) dan dbRowToSong sudah memetakannya.
+    "label",
+    "publisher",
+    "isEnriched",
+    "artistImageUrl",
+    "artistBio",
+    "lastEnrichedAt", // <-- tambahkan
+  ];
+
+  // Nama kolom DB berbeda dari nama field Song untuk beberapa field
+  // (Song pakai camelCase, DB pakai snake_case). Tanpa pemetaan ini,
+  // UPDATE gagal dengan "no such column: lastEnrichedAt" — enrichment
+  // 0 sukses di ronde 3 emulator.
+  const columnByField: Record<string, string> = {
+    artistImageUrl: "artist_image_url",
+    artistBio: "artist_bio",
+    lastEnrichedAt: "last_enriched_at",
+    // L1: nama kolom DB berbeda (snake_case).
+    lyricsSynced: "lyrics_synced",
+  };
+
+  // LIB-39(b): field yang diedit user dilewat jalur otomatis.
+  const edited = new Set(options?.editedFields ?? []);
+  for (const field of allowedFields) {
+    if (metadata[field as keyof Song] === undefined) continue;
+    if (
+      !options?.markEdited &&
+      edited.has(field) &&
+      SCAN_OVERWRITABLE_USER_FIELDS.includes(field)
+    ) {
+      continue;
+    }
+    const column = columnByField[field] ?? field;
+    fields.push(`${column} = ?`);
+    params.push(metadata[field as keyof Song]);
+  }
+
+  // I3 (G2): tandai field yang diedit user supaya rescan tidak
+  // menimpanya (dibaca updateExistingSong). Gabung dengan penanda
+  // yang sudah ada — editan bersifat kumulatif.
+  if (options?.markEdited) {
+    const marked = new Set<string>(options?.editedFields ?? []);
+    for (const field of allowedFields) {
+      if (
+        metadata[field as keyof Song] !== undefined &&
+        SCAN_OVERWRITABLE_USER_FIELDS.includes(field)
+      ) {
+        marked.add(field);
+      }
+    }
+    if (marked.size > 0) {
+      fields.push("edited_fields = ?");
+      params.push(JSON.stringify([...marked].sort()));
+    }
+  }
+
+  if (fields.length === 0) return null;
+
+  params.push(songId);
+  return {
+    sql: `UPDATE songs SET ${fields.join(", ")} WHERE id = ?`,
+    params,
+  };
+}
+
 export class LibraryScanner {
   /**
    * FULL SCAN dari MediaStore Android
@@ -730,95 +847,106 @@ export class LibraryScanner {
     options?: { markEdited?: boolean },
   ): Promise<void> {
     try {
-      const fields: string[] = [];
-      const params: any[] = [];
-
-      const allowedFields = [
-        "title",
-        "artist",
-        "album",
-        "genre",
-        "artwork",
-        "duration",
-        "sampleRate",
-        "bitDepth",
-        "bitrate",
-        "codec",
-        "fileSize",
-        "year",
-        "trackNumber",
-        "discNumber",
-        "composer",
-        "lyricist",
-        // L1: lirik lokal — `lyrics` (polos) + `lyrics_synced` (teks LRC).
-        // Kolom DB sudah ada; diisi enrichment (.lrc) / lazy-load saat
-        // diputar. Pola sama seperti G1 (dulu tidak ada di daftar ini).
-        "lyrics",
-        "lyricsSynced",
-        // I1 (G1): label & publisher ada di form edit [id].tsx dan dikirim
-        // handleSaveEdit/handleApplyMetadata, tapi dulu dibuang diam-diam
-        // karena tidak ada di daftar ini. Kolom DB-nya sudah ada
-        // (sqlite.ts + migrasi v1) dan dbRowToSong sudah memetakannya.
-        "label",
-        "publisher",
-        "isEnriched",
-        "artistImageUrl",
-        "artistBio",
-        "lastEnrichedAt", // <-- tambahkan
-      ];
-
-      // Nama kolom DB berbeda dari nama field Song untuk beberapa field
-      // (Song pakai camelCase, DB pakai snake_case). Tanpa pemetaan ini,
-      // UPDATE gagal dengan "no such column: lastEnrichedAt" — enrichment
-      // 0 sukses di ronde 3 emulator.
-      const columnByField: Record<string, string> = {
-        artistImageUrl: "artist_image_url",
-        artistBio: "artist_bio",
-        lastEnrichedAt: "last_enriched_at",
-        // L1: nama kolom DB berbeda (snake_case).
-        lyricsSynced: "lyrics_synced",
-      };
-
-      for (const field of allowedFields) {
-        if (metadata[field as keyof Song] !== undefined) {
-          const column = columnByField[field] ?? field;
-          fields.push(`${column} = ?`);
-          params.push(metadata[field as keyof Song]);
-        }
-      }
-
-      // I3 (G2): tandai field yang diedit user supaya rescan tidak
-      // menimpanya (dibaca updateExistingSong). Gabung dengan penanda
-      // yang sudah ada — editan bersifat kumulatif.
-      if (options?.markEdited) {
-        const marked = new Set<string>(
-          this.getSongById(songId)?.editedFields ?? [],
-        );
-        for (const field of allowedFields) {
-          if (
-            metadata[field as keyof Song] !== undefined &&
-            SCAN_OVERWRITABLE_USER_FIELDS.includes(field)
-          ) {
-            marked.add(field);
-          }
-        }
-        if (marked.size > 0) {
-          fields.push("edited_fields = ?");
-          params.push(JSON.stringify([...marked].sort()));
-        }
-      }
-
-      if (fields.length === 0) return;
-
-      params.push(songId);
-      const sql = `UPDATE songs SET ${fields.join(", ")} WHERE id = ?`;
-      db.execute(sql, params);
+      // LIB-39(b): baca penanda edit lagu ini supaya jalur otomatis
+      // tidak menimpa field yang diedit user (lihat
+      // buildUpdateMetadataStatement). Satu SELECT — pemanggil batch
+      // memakai updateMetadataBatch (satu SELECT IN per chunk).
+      const stmt = buildUpdateMetadataStatement(songId, metadata, {
+        markEdited: options?.markEdited,
+        editedFields: this.getSongById(songId)?.editedFields,
+      });
+      if (!stmt) return;
+      db.execute(stmt.sql, stmt.params);
     } catch (error) {
       console.error(
         `[LibraryScanner] Failed to update metadata for ${songId}:`,
         error,
       );
       throw error;
+    }
+  }
+
+  /**
+   * LIB-25/LIB-39: tulis metadata BANYAK lagu dalam SATU panggilan
+   * `db.executeBatch` = SATU transaksi native (all-or-nothing — lihat
+   * `scanBatchWriter.ts` soal kenapa batch tidak di-chunk di dalam
+   * transaksi luar). Dipakai worker enrichment per chunk (±20 lagu):
+   * dulu satu `db.execute` autocommit per lagu = satu fsync/commit per
+   * item. `edited_fields` dibaca SATU query IN untuk seluruh chunk
+   * (bukan satu SELECT per lagu). Lagu yang statement-nya kosong
+   * (semua field dilindungi editedFields) dihitung `skipped`, bukan
+   * gagal. Gagal batch = tidak ada yang tertulis (native me-rollback)
+   * dan error diteruskan — pemanggil (worker) TIDAK menghapus chunk
+   * dari antrean, jadi chunk dicoba lagi.
+   */
+  static async updateMetadataBatch(
+    updates: Array<{ songId: string; metadata: Partial<Song> }>,
+  ): Promise<{ updated: number; skipped: number }> {
+    if (updates.length === 0) return { updated: 0, skipped: 0 };
+    try {
+      // 1. edited_fields untuk semua id — SATU query IN (chunk 500
+      // supaya tidak menabrak batas variabel SQLite). Gagal query di
+      // sini DILEMPAR: melanjutkan tanpa editedFields akan menimpa
+      // field yang diedit user (pola yang sama dengan saveSongsBatched).
+      const ids = [
+        ...new Set(updates.map((u) => u.songId).filter(Boolean)),
+      ];
+      const editedById = new Map<string, string[]>();
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = ids.slice(i, i + 500);
+        const placeholders = chunk.map(() => "?").join(", ");
+        const result = db.execute(
+          `SELECT id, edited_fields AS editedFields FROM songs WHERE id IN (${placeholders})`,
+          chunk,
+        );
+        for (const row of result.rows?._array ?? []) {
+          const parsed = parseEditedFields(row.editedFields);
+          if (parsed) editedById.set(row.id, parsed);
+        }
+      }
+
+      // 2. Bangun statement per lagu (murni — satu sumber dengan jalur
+      // tunggal, termasuk guard editedFields).
+      const commands: Array<[string, any[]]> = [];
+      let skipped = 0;
+      for (const { songId, metadata } of updates) {
+        const stmt = buildUpdateMetadataStatement(songId, metadata, {
+          editedFields: editedById.get(songId),
+        });
+        if (!stmt) {
+          skipped++;
+          continue;
+        }
+        commands.push([stmt.sql, stmt.params]);
+      }
+      if (commands.length === 0) return { updated: 0, skipped };
+
+      // 3. SATU batch = SATU transaksi native. Jangan panggil
+      // executeBatch dengan commands kosong — native mengembalikan
+      // error (sudah dijaga di atas).
+      db.executeBatch(commands);
+      return { updated: commands.length, skipped };
+    } catch (error) {
+      console.error("[LibraryScanner] Failed to update metadata batch:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * LIB-22 (bagian dari LIB-25): hitung lagu belum diperkaya LANGSUNG
+   * dari DB — bukan dari cerminan store. Dipakai worker enrichment
+   * saat selesai (sinkronisasi angka UI dengan keadaan DB yang
+   * sebenarnya, termasuk lagu yang diperkaya di luar store).
+   */
+  static getUnenrichedCount(): number {
+    try {
+      const result = db.execute(
+        "SELECT COUNT(*) AS n FROM songs WHERE isEnriched = 0",
+      );
+      return Number(result.rows?._array?.[0]?.n) || 0;
+    } catch (error) {
+      console.error("[LibraryScanner] Get unenriched count failed:", error);
+      return 0;
     }
   }
 

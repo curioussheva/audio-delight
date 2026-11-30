@@ -7,14 +7,18 @@
  * berubah diam-diam.
  */
 import {
-  ENRICHMENT_INTER_ITEM_DELAY_MS,
+  ENRICHMENT_INTER_ITEM_YIELD_MS,
   ENRICHMENT_PLAYBACK_POLL_MS,
   waitWhilePlaying,
 } from "../../../features/library/services/enrichmentPacing";
 
 describe("angka throttle (dikunci)", () => {
-  it("jeda antar item 1000ms — 3x lebih longgar dari 350ms lama", () => {
-    expect(ENRICHMENT_INTER_ITEM_DELAY_MS).toBe(1000);
+  // LIB-25: jeda 1 dtk/item DIHAPUS — test lama mengunci perilaku
+  // pra-fix (1000 ms × N lagu = ±3,6 jam/10 rb lagu). Pipeline v2
+  // (antrean SQLite + commit per chunk) meruntuhkan biaya per-item
+  // yang dulu butuh jeda itu; yang tersisa yield 10 ms antar item.
+  it("yield antar item 10ms (LIB-25: jeda 1000ms pra-fix dihapus)", () => {
+    expect(ENRICHMENT_INTER_ITEM_YIELD_MS).toBe(10);
   });
 
   it("poll playback 2000ms", () => {

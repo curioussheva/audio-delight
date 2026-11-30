@@ -19,6 +19,11 @@ jest.mock("@/features/library/api/scanner", () => ({
   },
 }));
 jest.mock("@/features/library/api/metadata", () => ({}));
+// LIB-25/LIB-20: ScanDiffEngine.removeDeletedFromQueue memakai ScanQueue
+// (SQLite nyata) — mock supaya suite tidak menyeret quick-sqlite.
+jest.mock("@/features/library/services/ScanQueue", () => ({
+  ScanQueue: { removeMany: jest.fn(async () => 0) },
+}));
 jest.mock("@/features/library/store/libraryStore", () => ({
   useLibraryStore: { getState: jest.fn() },
 }));

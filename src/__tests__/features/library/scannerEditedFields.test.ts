@@ -75,15 +75,23 @@ describe("I3 — updateMetadata menandai field yang diedit", () => {
     expect(params).toContain(JSON.stringify(["artist", "genre", "title"]));
   });
 
-  it("TANPA markEdited: edited_fields tidak disentuh (jalur enrichment)", async () => {
+  it("TANPA markEdited: field yang diedit user TIDAK ditulis enrichment (LIB-39)", async () => {
+    // LIB-39: perilaku pra-fix di sini adalah enrichment menimpa judul
+    // yang diedit user (test lama mengunci "title = ?"). Sekarang jalur
+    // otomatis melewati field bertanda edited_fields — hanya field yang
+    // tidak diedit yang ditulis, dan penanda edited_fields tidak disentuh.
     existingRow = rowFor({ edited_fields: '["title"]' });
 
-    await LibraryScanner.updateMetadata("1", { title: "Baru" });
+    await LibraryScanner.updateMetadata("1", {
+      title: "Baru",
+      artist: "Artis Baru",
+    });
 
     const update = lastUpdate();
     expect(update).toBeDefined();
     const [sql] = update as [string, any[]];
-    expect(sql).toContain("title = ?");
+    expect(sql).not.toContain("title = ?");
+    expect(sql).toContain("artist = ?");
     expect(sql).not.toContain("edited_fields");
   });
 

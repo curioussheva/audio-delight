@@ -168,7 +168,27 @@ const SQLiteService = {
         );
       `);
 
-      // ── Tabel `daily_listening` (2026-11-20, item 10 deep-insight:
+      // ── Tabel `enrichment_queue` (LIB-25/LIB-11: pipeline enrichment
+      // v2) — antrean enrichment di SQLite, bukan satu kunci JSON
+      // AsyncStorage. Dulu tiap shift()/add()/getSize() mem-parse +
+      // stringify + tulis SELURUH antrean (±0,8–1 MB JSON untuk 10 rb
+      // lagu, puluhan ms blokir JS per lagu) dan batas ~2 MB
+      // CursorWindow AsyncStorage bisa menghapus antrean diam-diam di
+      // ±25 rb lagu. Sekarang: shift = SELECT … LIMIT 1 + DELETE,
+      // O(log n) lewat indeks (priority DESC, addedAt ASC); `add`
+      // dedupe lewat PRIMARY KEY (INSERT OR IGNORE). Hapus dari
+      // antrean SESUDAH sukses (LIB-20): worker mengambil chunk lewat
+      // peekChunk (tanpa hapus), baru removeMany sesudah commit tulis.
+      db.execute(`
+        CREATE TABLE IF NOT EXISTS enrichment_queue (
+          songId     TEXT PRIMARY KEY,
+          uri        TEXT NOT NULL,
+          priority   INTEGER DEFAULT 0,
+          level      INTEGER DEFAULT 2,
+          addedAt    INTEGER NOT NULL,
+          retryCount INTEGER DEFAULT 0
+        );
+      `);
       // statistik mendengarkan) — akumulasi DETIK YANG BENAR-BENAR
       // DIDENGARKAN per hari kalender lokal ('YYYY-MM-DD').
       //
@@ -208,6 +228,9 @@ const SQLiteService = {
         `CREATE INDEX IF NOT EXISTS idx_songs_dateAdded    ON songs(dateAdded);`,
         `CREATE INDEX IF NOT EXISTS idx_songs_playCount    ON songs(playCount);`,
         `CREATE INDEX IF NOT EXISTS idx_recent_plays_date  ON recent_plays(played_at);`,
+        // LIB-25/LIB-11: antrean enrichment — ambil chunk teratas
+        // (priority DESC, addedAt ASC) tanpa scan penuh.
+        `CREATE INDEX IF NOT EXISTS idx_enrichment_queue_order ON enrichment_queue(priority DESC, addedAt ASC);`,
         `CREATE INDEX IF NOT EXISTS idx_artist_cache_name  ON artist_cache(artist_name);`,
         `CREATE INDEX IF NOT EXISTS idx_artist_cache_mbid  ON artist_cache(mb_artist_id);`,
         `CREATE INDEX IF NOT EXISTS idx_playlist_songs_playlist_id ON playlist_songs(playlist_id);`,

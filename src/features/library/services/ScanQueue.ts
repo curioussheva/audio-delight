@@ -1,49 +1,136 @@
 /**
- * ScanQueue
- * Persistent queue management menggunakan AsyncStorage
- * Menyimpan daftar lagu yang perlu di-enrich
+ * ScanQueue — antrean enrichment persisten di SQLite (LIB-25/LIB-11).
+ *
+ * Dulu SATU kunci AsyncStorage (`@pristine/scan_queue_v1`) berisi JSON
+ * penuh: tiap `shift()` / `add()` / `retry()` / `remove()` / `getSize()`
+ * = `getItem` + `JSON.parse` seluruh antrean + ubah + `JSON.stringify`
+ * seluruh antrean + `setItem` (±0,8–1 MB JSON untuk 10 rb lagu, puluhan
+ * ms blokir JS per lagu → belasan GB JSON selama satu putaran
+ * enrichment), dan batas baris AsyncStorage Android (~2 MB
+ * CursorWindow) tercapai di ±25 rb lagu → baca gagal → `getQueue`
+ * mengembalikan `[]` dan antrean hilang diam-diam.
+ *
+ * Sekarang tabel `enrichment_queue(songId PK, uri, priority, level,
+ * addedAt, retryCount)` + indeks `(priority DESC, addedAt)` (lihat
+ * `sqlite.ts`): `shift` = SELECT … LIMIT 1 + DELETE, O(log n); `add`
+ * dedupe lewat PRIMARY KEY (`INSERT OR IGNORE`); baca ukuran =
+ * `SELECT COUNT(*)`. `db.execute` quick-sqlite SINKRON — tiap operasi
+ * satu panggilan atomik di thread JS, jadi kunci rantai-promise N5
+ * (baca–ubah–tulis AsyncStorage) tidak lagi dibutuhkan dan dihapus.
+ *
+ * Kontrak yang dipertahankan dari versi AsyncStorage:
+ * - `add` mengabaikan duplikat (lagu yang sudah antre tidak masuk dua
+ *   kali) dan mengembalikan jumlah yang benar-benar baru;
+ * - urutan = priority DESC, lalu addedAt ASC;
+ * - `retry` memindah item ke akhir (dalam priority-nya) dan menaikkan
+ *   retryCount; di MAX_RETRIES item di-drop (dihapus);
+ * - `shift` mengambil + menghapus item teratas; antrean kosong → null.
+ *
+ * Yang BERUBAH (LIB-20, bagian dari LIB-25): worker TIDAK lagi
+ * `shift` per lagu (hapus-sebelum-sukses). Jalur baru: `peekChunk(n)`
+ * (ambil tanpa hapus) → proses → tulis DB → `removeMany` SESUDAH
+ * commit. Gagal proses = item TETAP di antrean (naik retryCount lewat
+ * `retry`, bukan hilang). `shift()` dipertahankan untuk kompatibilitas
+ * (dipakai test + pemanggil lama) sebagai peek-1 + hapus.
+ *
+ * Migrasi satu kali: antrean AsyncStorage lama (bila masih ada dari
+ * instalasi sebelum ini) dipindah ke SQLite saat pertama dipakai, lalu
+ * kuncinya dihapus — supaya lagu yang sudah antre tidak hilang diam-
+ * diam saat update. Gagal migrasi = antrean lama tetap di AsyncStorage
+ * (dicoba lagi pemakaian berikut), bukan crash.
  */
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { db } from "@/shared/lib/sqlite";
 import { QueueItem } from "../types/scan";
 
 const QUEUE_KEY = "@pristine/scan_queue_v1";
 const MAX_RETRIES = 3;
 
-export class ScanQueue {
-  /**
-   * N5: kunci rantai-promise untuk operasi baca–ubah–tulis (add/shift/
-   * retry/remove/clear). Tanpa ini, worker (shift) dan penambah antrean
-   * (add) yang jalan bersamaan bisa membaca snapshot yang sama lalu
-   * saling menimpa hasil tulisnya di AsyncStorage — item hilang atau
-   * duplikat. Baca murni (getQueue/getSize/peek/contains) tidak dikunci:
-   * AsyncStorage getItem atomik per key, jadi baca hanya melihat nilai
-   * lama atau baru, tidak pernah setengah tulis.
-   */
-  private static queueLock: Promise<void> = Promise.resolve();
+/** Ukuran chunk worker enrichment (LIB-25): ambil–proses–tulis–hapus. */
+export const ENRICHMENT_QUEUE_CHUNK_SIZE = 20;
 
-  private static async withQueueLock<T>(fn: () => Promise<T>): Promise<T> {
-    let release!: () => void;
-    const willLock = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const previous = this.queueLock;
-    this.queueLock = previous.then(() => willLock);
-    await previous;
+const INSERT_SQL = `INSERT OR IGNORE INTO enrichment_queue
+  (songId, uri, priority, level, addedAt, retryCount)
+  VALUES (?, ?, ?, ?, ?, ?)`;
+
+const ORDER_SQL = `ORDER BY priority DESC, addedAt ASC`;
+
+function rowToItem(row: any): QueueItem {
+  return {
+    songId: String(row.songId),
+    uri: String(row.uri ?? ""),
+    priority: Number(row.priority) || 0,
+    level: (Number(row.level) || 2) as QueueItem["level"],
+    addedAt: Number(row.addedAt) || 0,
+    retryCount: Number(row.retryCount) || 0,
+  };
+}
+
+function countRows(): number {
+  try {
+    const result = db.execute("SELECT COUNT(*) AS n FROM enrichment_queue");
+    return Number(result.rows?._array?.[0]?.n) || 0;
+  } catch (error) {
+    console.error("[ScanQueue] Failed to count queue:", error);
+    return 0;
+  }
+}
+
+export class ScanQueue {
+  private static migratedLegacy = false;
+
+  /**
+   * Pindah antrean AsyncStorage lama ke SQLite, sekali per proses.
+   * Dijalankan malas (lazy) di awal tiap operasi publik — sesudah
+   * migrasi pertama, penjaga ini hanya satu cek boolean.
+   */
+  private static async migrateLegacyQueue(): Promise<void> {
+    if (this.migratedLegacy) return;
+    this.migratedLegacy = true;
     try {
-      return await fn();
-    } finally {
-      release();
+      const data = await AsyncStorage.getItem(QUEUE_KEY);
+      if (!data) return;
+      const items = JSON.parse(data) as QueueItem[];
+      if (!Array.isArray(items) || items.length === 0) {
+        await AsyncStorage.removeItem(QUEUE_KEY);
+        return;
+      }
+      const rows = items
+        .filter((i) => i && typeof i.songId === "string")
+        .map((i) => [
+          i.songId,
+          i.uri ?? "",
+          i.priority || 0,
+          i.level || 2,
+          i.addedAt || Date.now(),
+          i.retryCount || 0,
+        ]);
+      if (rows.length > 0) {
+        db.executeBatch([[INSERT_SQL, rows]]);
+      }
+      await AsyncStorage.removeItem(QUEUE_KEY);
+      console.log(`[ScanQueue] Migrated ${rows.length} legacy queue items to SQLite`);
+    } catch (error) {
+      // Gagal migrasi bukan fatal: antrean lama tetap di AsyncStorage
+      // dan dicoba lagi di pemakaian berikut (flag sudah true supaya
+      // tidak mengulang dalam proses yang sama — antrean baru tetap
+      // jalan di SQLite sementara itu).
+      console.warn("[ScanQueue] Legacy queue migration failed:", error);
     }
   }
 
   /**
-   * Get current queue dari AsyncStorage
+   * Get current queue dari SQLite, urut priority DESC + addedAt ASC.
    */
   static async getQueue(): Promise<QueueItem[]> {
+    await this.migrateLegacyQueue();
     try {
-      const data = await AsyncStorage.getItem(QUEUE_KEY);
-      return data ? JSON.parse(data) : [];
+      const result = db.execute(
+        `SELECT songId, uri, priority, level, addedAt, retryCount
+         FROM enrichment_queue ${ORDER_SQL}`,
+      );
+      return (result.rows?._array ?? []).map(rowToItem);
     } catch (error) {
       console.error("[ScanQueue] Failed to get queue:", error);
       return [];
@@ -51,160 +138,191 @@ export class ScanQueue {
   }
 
   /**
-   * Add items ke queue
-   * - Hindari duplikat
-   * - Sort by priority (desc), then by addedAt (asc)
+   * Add items ke queue — hindari duplikat (PRIMARY KEY songId +
+   * INSERT OR IGNORE), urutan ditentukan indeks saat dibaca.
+   * Mengembalikan jumlah yang benar-benar baru.
    */
   static async add(
     items: Omit<QueueItem, "addedAt" | "retryCount">[],
   ): Promise<number> {
     if (items.length === 0) return 0;
-
-    // N5: baca–ubah–tulis di dalam kunci antrean.
-    return this.withQueueLock(async () => {
-      try {
-        const existing = await this.getQueue();
-        const existingIds = new Set(existing.map((i) => i.songId));
-
-        // Filter duplikat dan buat items baru
-        const newItems: QueueItem[] = items
-          .filter((item) => !existingIds.has(item.songId))
-          .map((item) => ({
-            ...item,
-            addedAt: Date.now(),
-            retryCount: 0,
-          }));
-
-        if (newItems.length === 0) {
-          console.log("[ScanQueue] All items already in queue");
-          return 0;
-        }
-
-        // Merge, sort by priority (desc), then by addedAt (asc)
-        const merged = [...existing, ...newItems];
-        merged.sort((a, b) => {
-          if (b.priority !== a.priority) return b.priority - a.priority;
-          return a.addedAt - b.addedAt;
-        });
-
-        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(merged));
-        console.log(
-          `[ScanQueue] Added ${newItems.length} items (${merged.length} total)`,
-        );
-
-        return newItems.length;
-      } catch (error) {
-        console.error("[ScanQueue] Failed to add items:", error);
-        return 0;
+    await this.migrateLegacyQueue();
+    try {
+      const before = countRows();
+      const now = Date.now();
+      const rows = items.map((item) => [
+        item.songId,
+        item.uri ?? "",
+        item.priority || 0,
+        item.level || 2,
+        now,
+        0,
+      ]);
+      // Satu batch = satu transaksi native (executeBatch membuka
+      // transaksinya sendiri — lihat scanBatchWriter.ts).
+      db.executeBatch([[INSERT_SQL, rows]]);
+      const added = countRows() - before;
+      if (added === 0) {
+        console.log("[ScanQueue] All items already in queue");
+      } else {
+        console.log(`[ScanQueue] Added ${added} items`);
       }
-    });
+      return added;
+    } catch (error) {
+      console.error("[ScanQueue] Failed to add items:", error);
+      return 0;
+    }
   }
 
   /**
-   * Ambil dan hapus item pertama dari queue (FIFO dengan priority)
+   * Ambil chunk teratas TANPA menghapus (LIB-20: hapus sesudah sukses).
+   * Pemanggil memproses chunk, lalu `removeMany` yang sukses dan
+   * `retry` yang gagal.
+   */
+  static async peekChunk(limit: number): Promise<QueueItem[]> {
+    if (limit <= 0) return [];
+    await this.migrateLegacyQueue();
+    try {
+      const result = db.execute(
+        `SELECT songId, uri, priority, level, addedAt, retryCount
+         FROM enrichment_queue ${ORDER_SQL} LIMIT ?`,
+        [limit],
+      );
+      return (result.rows?._array ?? []).map(rowToItem);
+    } catch (error) {
+      console.error("[ScanQueue] Failed to peek chunk:", error);
+      return [];
+    }
+  }
+
+  /**
+   * Ambil dan hapus item pertama dari queue (FIFO dengan priority).
+   * Dipertahankan untuk kompatibilitas — worker baru memakai
+   * peekChunk + removeMany (hapus sesudah sukses).
    */
   static async shift(): Promise<QueueItem | null> {
-    // N5: baca–ubah–tulis di dalam kunci antrean.
-    return this.withQueueLock(async () => {
-      try {
-        const queue = await this.getQueue();
-        if (queue.length === 0) return null;
-
-        const item = queue.shift()!;
-        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-        return item;
-      } catch (error) {
-        console.error("[ScanQueue] Failed to shift:", error);
-        return null;
-      }
-    });
+    await this.migrateLegacyQueue();
+    try {
+      const chunk = await this.peekChunk(1);
+      if (chunk.length === 0) return null;
+      const item = chunk[0];
+      db.execute("DELETE FROM enrichment_queue WHERE songId = ?", [
+        item.songId,
+      ]);
+      return item;
+    } catch (error) {
+      console.error("[ScanQueue] Failed to shift:", error);
+      return null;
+    }
   }
 
   /**
-   * Retry failed item - pindah ke akhir queue dengan increment retry count
-   * Returns false jika max retries reached (item di-drop)
+   * Retry failed item — pindah ke akhir antrean (addedAt = sekarang,
+   * dalam priority yang sama) dengan increment retry count.
+   * Returns false jika max retries reached (item di-drop = dihapus).
    */
   static async retry(item: QueueItem): Promise<boolean> {
     if (item.retryCount >= MAX_RETRIES) {
       console.warn(
         `[ScanQueue] Max retries reached for ${item.songId}, dropping`,
       );
+      await this.remove(item.songId);
       return false;
     }
-
-    // N5: baca–ubah–tulis di dalam kunci antrean.
-    return this.withQueueLock(async () => {
-      try {
-        const queue = await this.getQueue();
-        queue.push({
-          ...item,
-          retryCount: item.retryCount + 1,
-        });
-        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-        console.log(
-          `[ScanQueue] Retrying ${item.songId} (attempt ${item.retryCount + 1})`,
-        );
-        return true;
-      } catch (error) {
-        console.error("[ScanQueue] Failed to retry:", error);
-        return false;
-      }
-    });
+    await this.migrateLegacyQueue();
+    try {
+      db.execute(
+        `UPDATE enrichment_queue
+         SET retryCount = retryCount + 1, addedAt = ?
+         WHERE songId = ?`,
+        [Date.now(), item.songId],
+      );
+      console.log(
+        `[ScanQueue] Retrying ${item.songId} (attempt ${item.retryCount + 1})`,
+      );
+      return true;
+    } catch (error) {
+      console.error("[ScanQueue] Failed to retry:", error);
+      return false;
+    }
   }
 
   /**
    * Remove specific item dari queue
    */
   static async remove(songId: string): Promise<void> {
-    // N5: baca–ubah–tulis di dalam kunci antrean.
-    await this.withQueueLock(async () => {
-      try {
-        const queue = await this.getQueue();
-        const filtered = queue.filter((item) => item.songId !== songId);
-        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(filtered));
-      } catch (error) {
-        console.error("[ScanQueue] Failed to remove:", error);
+    await this.migrateLegacyQueue();
+    try {
+      db.execute("DELETE FROM enrichment_queue WHERE songId = ?", [songId]);
+    } catch (error) {
+      console.error("[ScanQueue] Failed to remove:", error);
+    }
+  }
+
+  /**
+   * Hapus banyak item sekaligus (sukses satu chunk — LIB-20).
+   * Dipanggil SESUDAH tulis DB commit, supaya gagal tulis tidak
+   * menghilangkan antrean.
+   */
+  static async removeMany(songIds: string[]): Promise<void> {
+    if (songIds.length === 0) return;
+    await this.migrateLegacyQueue();
+    try {
+      for (let i = 0; i < songIds.length; i += 500) {
+        const chunk = songIds.slice(i, i + 500);
+        const placeholders = chunk.map(() => "?").join(", ");
+        db.execute(
+          `DELETE FROM enrichment_queue WHERE songId IN (${placeholders})`,
+          chunk,
+        );
       }
-    });
+    } catch (error) {
+      console.error("[ScanQueue] Failed to remove many:", error);
+    }
   }
 
   /**
    * Clear entire queue
    */
   static async clear(): Promise<void> {
-    // N5: tulis di dalam kunci antrean (supaya tidak menimpa add/shift
-    // yang sedang berjalan).
-    await this.withQueueLock(async () => {
-      try {
-        await AsyncStorage.removeItem(QUEUE_KEY);
-        console.log("[ScanQueue] Queue cleared");
-      } catch (error) {
-        console.error("[ScanQueue] Failed to clear:", error);
-      }
-    });
+    await this.migrateLegacyQueue();
+    try {
+      db.execute("DELETE FROM enrichment_queue");
+      console.log("[ScanQueue] Queue cleared");
+    } catch (error) {
+      console.error("[ScanQueue] Failed to clear:", error);
+    }
   }
 
   /**
-   * Get queue size
+   * Get queue size — SELECT COUNT(*), tanpa mem-parse antrean.
    */
   static async getSize(): Promise<number> {
-    const queue = await this.getQueue();
-    return queue.length;
+    await this.migrateLegacyQueue();
+    return countRows();
   }
 
   /**
    * Peek at queue tanpa menghapus
    */
   static async peek(limit: number = 10): Promise<QueueItem[]> {
-    const queue = await this.getQueue();
-    return queue.slice(0, limit);
+    return this.peekChunk(limit);
   }
 
   /**
    * Check if queue contains specific songId
    */
   static async contains(songId: string): Promise<boolean> {
-    const queue = await this.getQueue();
-    return queue.some((item) => item.songId === songId);
+    await this.migrateLegacyQueue();
+    try {
+      const result = db.execute(
+        "SELECT 1 AS x FROM enrichment_queue WHERE songId = ? LIMIT 1",
+        [songId],
+      );
+      return (result.rows?._array?.length ?? 0) > 0;
+    } catch (error) {
+      console.error("[ScanQueue] Failed to check queue:", error);
+      return false;
+    }
   }
 }
