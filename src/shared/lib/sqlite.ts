@@ -33,11 +33,11 @@ const SQLiteService = {
           artist              TEXT,
           album               TEXT,
           -- SEL-2: identitas album dari MediaStore. albumId = kunci
-          // pengelompokan kompilasi (satu album, banyak artis, satu
-          // ALBUM_ID); albumArtist = "Various Artists" dkk. (API 30+,
-          // null bila ROM tidak menyediakannya). NULL = lagu lama yang
-          // belum di-backfill (lihat migrasi v8 + backfill di
-          // ScanDiffEngine); 0 = MediaStore sendiri tidak tahu albumnya.
+          -- pengelompokan kompilasi (satu album, banyak artis, satu
+          -- ALBUM_ID); albumArtist = "Various Artists" dkk. (API 30+,
+          -- null bila ROM tidak menyediakannya). NULL = lagu lama yang
+          -- belum di-backfill (lihat migrasi v8 + backfill di
+          -- ScanDiffEngine); 0 = MediaStore sendiri tidak tahu albumnya.
           albumId             INTEGER,
           albumArtist         TEXT,
           genre               TEXT,
