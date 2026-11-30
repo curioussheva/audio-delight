@@ -10,6 +10,10 @@ import {
 import { useLibraryStore } from "../store/libraryStore";
 import { isHiRes } from "@/shared/utils/audioQuality";
 import { ScanQueue } from "./ScanQueue";
+import {
+  getAppVersion,
+  isFullDiffDue,
+} from "./fullDiffSchedule";
 
 /**
  * LIB-20 (bagian dari LIB-25): lagu yang dihapus dari DB tidak boleh
@@ -463,9 +467,42 @@ export const ScanDiffEngine = {
   ): Promise<QuickDiffResult> {
     // Gerbang Auto Discovery: resume quickDiff, autoScan, dan pemanggil
     // tanpa bypass hanya jalan bila Auto Discovery ON (default OFF).
-    const { isAutoScanEnabled } = useLibraryStore.getState();
+    const {
+      isAutoScanEnabled,
+      lastFullDiffAt,
+      lastFullDiffAppVersion,
+    } = useLibraryStore.getState();
     if (!isAutoScanEnabled && !options?.bypassAutoScanGate)
       return _emptyQuickResult();
+
+    // LIB-47: full diff berkala. Jalur resume (BUKAN initial-scan
+    // bypass) naik tingkat jadi full diff bila jadwal jatuh tempo —
+    // belum pernah / > 7 hari / versi app berubah. Tanpa ini library
+    // bisa basi diam-diam: quick diff hanya membandingkan URI +
+    // ukuran file yang tercatat, dan `getGeneration` native yang
+    // bisa mendeteksi perubahan MediaStore belum ada. Penanda jadwal
+    // ditulis di dalam runMediaStoreDiff sesudah sukses.
+    if (
+      !options?.bypassAutoScanGate &&
+      isFullDiffDue(lastFullDiffAt, lastFullDiffAppVersion, getAppVersion())
+    ) {
+      const full = await ScanDiffEngine.runMediaStoreDiff(
+        undefined,
+        signal,
+      );
+      // DiffResult = QuickDiffResult + totalAfter — petakan eksplisit
+      // supaya pemanggil resume (handleResumeDiffResult) menerima
+      // bentuk yang sama seperti jalur quick.
+      return {
+        newCount: full.newCount,
+        deletedCount: full.deletedCount,
+        updatedCount: full.updatedCount,
+        totalScanned: full.totalScanned,
+        newSongs: full.newSongs,
+        updatedSongs: full.updatedSongs,
+        deletedUris: full.deletedUris,
+      };
+    }
 
     try {
       const nativeSongs = await getNativeSongs();
@@ -569,6 +606,12 @@ export const ScanDiffEngine = {
           );
         }
       }
+
+      // LIB-47: full diff SUKSES → stempel jadwal (satu choke point
+      // untuk jalur manual + jalur naik-tingkat dari quickDiff).
+      // Gagal / abort TIDAK menandai — jadwal tetap jatuh tempo dan
+      // full diff dicoba lagi di resume berikutnya.
+      useLibraryStore.getState().setFullDiffCompleted(getAppVersion());
 
       return {
         newCount: newSongs.length,

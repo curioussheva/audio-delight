@@ -19,6 +19,7 @@ import { ScanDiffEngine } from "./ScanDiffEngine";
 import { LibraryScanner } from "../api/scanner";
 import { MetadataEnricher } from "./MetadataEnricher";
 import { handleResumeDiffResult } from "./resumeEnrichment";
+import { getAppVersion } from "./fullDiffSchedule";
 
 /**
  * Potongan store yang dipakai initial scan. Metode (bukan properti
@@ -28,6 +29,9 @@ import { handleResumeDiffResult } from "./resumeEnrichment";
 export interface InitialScanStore {
   startAutoScan(): void;
   setInitialScanCompleted(): void;
+  // LIB-47: initial scan merekonsiliasi seluruh library — sama
+  // seperti full diff sukses, jadi stempel jadwal ikut ditulis.
+  setFullDiffCompleted(appVersion: string): void;
   setTracks(tracks: unknown[]): void;
 }
 
@@ -78,4 +82,8 @@ export async function runInitialScan(store: InitialScanStore): Promise<void> {
   // keduanya, flag sudah persist true, scan perdana tidak pernah diulang,
   // dan lagu di DB tidak pernah masuk ScanQueue.
   store.setInitialScanCompleted();
+  // LIB-47: scan perdana = rekonsiliasi penuh — stempel jadwal full
+  // diff supaya resume pertama tidak langsung naik tingkat ke full
+  // diff yang redundan.
+  store.setFullDiffCompleted(getAppVersion());
 }

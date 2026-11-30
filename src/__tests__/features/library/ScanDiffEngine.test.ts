@@ -19,8 +19,13 @@ jest.mock("@/features/library/api/scanner", () => ({
   },
 }));
 jest.mock("@/features/library/api/metadata", () => ({}));
-// LIB-25/LIB-20: ScanDiffEngine.removeDeletedFromQueue memakai ScanQueue
-// (SQLite nyata) — mock supaya suite tidak menyeret quick-sqlite.
+// LIB-47: jadwal full diff — mock supaya jalur quick vs full
+// deterministik (default: belum jatuh tempo).
+jest.mock("@/features/library/services/fullDiffSchedule", () => ({
+  FULL_DIFF_INTERVAL_MS: 7 * 24 * 60 * 60 * 1000,
+  isFullDiffDue: jest.fn(() => false),
+  getAppVersion: jest.fn(() => "1.0.37"),
+}));
 jest.mock("@/features/library/services/ScanQueue", () => ({
   ScanQueue: { removeMany: jest.fn(async () => 0) },
 }));
@@ -38,6 +43,10 @@ import {
   SAFE_DELETE_RATIO,
   SAFE_DELETE_MIN_COUNT,
 } from "../../../features/library/services/ScanDiffEngine";
+import {
+  getAppVersion,
+  isFullDiffDue,
+} from "@/features/library/services/fullDiffSchedule";
 import type { NativeSong } from "@/features/library/native/MediaStoreModule";
 import { MediaStore } from "@/features/library/native/MediaStoreModule";
 import { LibraryScanner } from "@/features/library/api/scanner";
@@ -269,9 +278,65 @@ describe("quickDiff — J3-1: tidak bisa menggantikan refresh library", () => {
     expect(getFileSizeByUri).toHaveBeenCalledTimes(1);
     expect(getSongByUri).not.toHaveBeenCalled();
   });
+
+  it("LIB-47: resume jatuh tempo -> naik tingkat jadi full diff (hasil dipetakan ke QuickDiffResult, tanpa totalAfter)", async () => {
+    const setFullDiffCompleted = jest.fn();
+    getState.mockReturnValue({
+      isAutoScanEnabled: true,
+      lastFullDiffAt: null,
+      lastFullDiffAppVersion: null,
+      setFullDiffCompleted,
+    });
+    (isFullDiffDue as jest.Mock).mockReturnValue(true);
+    queryAudioFiles.mockResolvedValue([song("baru"), song("lama")]);
+    getExistingUris.mockReturnValue(new Set(["lama", "hapus"]));
+    // Test N16 di atas meninggalkan mockRejectedValue di
+    // deleteSongsByUris (clearAllMocks tidak menghapus implementasi)
+    // — set sukses eksplisit supaya jalur hapus full diff jalan.
+    const deleteSongsByUris = LibraryScanner.deleteSongsByUris as jest.Mock;
+    deleteSongsByUris.mockResolvedValue(undefined);
+    saveSongsBatched.mockResolvedValue({
+      inserted: 1,
+      updated: 0,
+      skipped: 0,
+    });
+
+    const result = await ScanDiffEngine.quickDiff();
+
+    expect(isFullDiffDue).toHaveBeenCalledWith(
+      null,
+      null,
+      "1.0.37",
+    );
+    expect(getAppVersion).toHaveBeenCalled();
+    expect(result.newCount).toBe(1);
+    expect(result.newSongs.map((s) => s.uri)).toEqual(["baru"]);
+    expect(result.deletedCount).toBe(1);
+    expect(result).not.toHaveProperty("totalAfter");
+    // Penanda jadwal ditulis runMediaStoreDiff sesudah sukses.
+    expect(setFullDiffCompleted).toHaveBeenCalledWith("1.0.37");
+  });
+
+  it("LIB-47: initial-scan bypass TIDAK naik tingkat walau jatuh tempo", async () => {
+    getState.mockReturnValue({ isAutoScanEnabled: false });
+    (isFullDiffDue as jest.Mock).mockReturnValue(true);
+    queryAudioFiles.mockResolvedValue([song("a")]);
+    getExistingUris.mockReturnValue(new Set<string>());
+
+    const result = await ScanDiffEngine.quickDiff(undefined, {
+      bypassAutoScanGate: true,
+    });
+
+    // Gerbang bypass di-short-circuit SEBELUM cek jadwal.
+    expect(isFullDiffDue).not.toHaveBeenCalled();
+    expect(result.newCount).toBe(1);
+    expect(result).not.toHaveProperty("totalAfter");
+  });
 });
 
 describe("runMediaStoreDiff — N6: hapus sesudah tulis commit", () => {
+  const getState = useLibraryStore.getState as jest.Mock;
+  const setFullDiffCompleted = jest.fn();
   const queryAudioFiles = MediaStore.queryAudioFiles as jest.Mock;
   const getExistingUris = LibraryScanner.getExistingUris as jest.Mock;
   const getFileSizeByUri = LibraryScanner.getFileSizeByUri as jest.Mock;
@@ -280,6 +345,8 @@ describe("runMediaStoreDiff — N6: hapus sesudah tulis commit", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // LIB-47: runMediaStoreDiff menandai jadwal sesudah sukses.
+    getState.mockReturnValue({ setFullDiffCompleted });
     // J2-2: ukuran file dibaca satu query; default: tidak ada ukuran
     // tercatat (lagu yang sudah ada tidak ditandai berubah).
     getFileSizeByUri.mockReturnValue(new Map());
@@ -289,6 +356,25 @@ describe("runMediaStoreDiff — N6: hapus sesudah tulis commit", () => {
       updated: 0,
       skipped: 0,
     });
+  });
+
+  it("LIB-47: full diff sukses menandai jadwal (setFullDiffCompleted)", async () => {
+    queryAudioFiles.mockResolvedValue([song("baru"), song("lama")]);
+    getExistingUris.mockReturnValue(new Set(["lama"]));
+
+    await ScanDiffEngine.runMediaStoreDiff();
+
+    expect(setFullDiffCompleted).toHaveBeenCalledTimes(1);
+    expect(setFullDiffCompleted).toHaveBeenCalledWith("1.0.37");
+  });
+
+  it("LIB-47: full diff GAGAL tidak menandai jadwal (dicoba lagi di resume berikutnya)", async () => {
+    queryAudioFiles.mockRejectedValue(new Error("provider error"));
+
+    await expect(ScanDiffEngine.runMediaStoreDiff()).rejects.toThrow(
+      "provider error",
+    );
+    expect(setFullDiffCompleted).not.toHaveBeenCalled();
   });
 
   it("REGRESI: deleteSongsByUris jalan SESUDAH tulis batch commit", async () => {

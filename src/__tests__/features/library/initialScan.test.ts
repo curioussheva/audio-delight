@@ -21,6 +21,10 @@ jest.mock("../../../features/library/services/resumeEnrichment", () => ({
 jest.mock("../../../features/library/services/MetadataEnricher", () => ({
   MetadataEnricher: { queueSongs: jest.fn() },
 }));
+// LIB-47: initialScan menandai jadwal full diff — versi app di-mock.
+jest.mock("../../../features/library/services/fullDiffSchedule", () => ({
+  getAppVersion: jest.fn(() => "1.0.37"),
+}));
 
 import { runInitialScan } from "../../../features/library/services/initialScan";
 import type { InitialScanStore } from "../../../features/library/services/initialScan";
@@ -49,11 +53,13 @@ const diff = (over: Partial<QuickDiffResult>): QuickDiffResult => ({
 function fakeStore(): InitialScanStore & {
   startAutoScan: jest.Mock;
   setInitialScanCompleted: jest.Mock;
+  setFullDiffCompleted: jest.Mock;
   setTracks: jest.Mock;
 } {
   return {
     startAutoScan: jest.fn(),
     setInitialScanCompleted: jest.fn(),
+    setFullDiffCompleted: jest.fn(),
     setTracks: jest.fn(),
   };
 }
@@ -166,6 +172,10 @@ describe("runInitialScan — S1 + S2-enqueue fix", () => {
       { id: "1", uri: "content://a" },
     ]);
     expect(store.setInitialScanCompleted).toHaveBeenCalledTimes(1);
+    // LIB-47: scan perdana = rekonsiliasi penuh — stempel jadwal full
+    // diff ikut ditulis supaya resume pertama tidak redundan.
+    expect(store.setFullDiffCompleted).toHaveBeenCalledTimes(1);
+    expect(store.setFullDiffCompleted).toHaveBeenCalledWith("1.0.37");
   });
 
   it("N32: rantai pasca-diff gagal -> setInitialScanCompleted TIDAK dipanggil (scan perdana diulang lain kali)", async () => {

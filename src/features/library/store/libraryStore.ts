@@ -85,6 +85,17 @@ type LibraryState = ScanStoreState &
     isAutoScanEnabled: boolean;
     hasCompletedInitialScan: boolean; // 👈 NEW: Flag untuk scan perdana
 
+    // LIB-47: stempel full diff berkala (persist). `lastFullDiffAt`
+    // = kapan terakhir library direkonsiliasi penuh
+    // (`runMediaStoreDiff` sukses / initial scan selesai);
+    // `lastFullDiffAppVersion` = versi app saat stempel itu dibuat.
+    // quickDiff naik tingkat jadi full diff bila jadwal jatuh tempo
+    // (belum pernah / > 7 hari / versi app berubah) — jaring pengaman
+    // sampai `getGeneration` native ada. Keduanya null di instalasi
+    // lama / fresh install → full diff pertama jatuh tempo sekali.
+    lastFullDiffAt: number | null;
+    lastFullDiffAppVersion: string | null;
+
     // `isAutoEnrichingEnabled` = gerbang Auto Enriching (start OTOMATIS
     // worker enrichment pasca scan — initial/resume/background task).
     // Default OFF (keputusan csheva 2026-11-20): enrichment TIDAK
@@ -103,6 +114,9 @@ type LibraryState = ScanStoreState &
     toggleAutoScanEnabled: () => void;
     toggleAutoEnrichingEnabled: () => void;
     setInitialScanCompleted: () => void; // 👈 NEW: Action untuk menandai scan perdana selesai
+    // LIB-47: tandai full diff sukses (dipanggil runMediaStoreDiff
+    // sesudah sukses + initial scan sesudah selesai).
+    setFullDiffCompleted: (appVersion: string) => void;
 
     updateTrack: (trackId: string, updatedData: Partial<MediaTrack>) => void;
     toggleFavorite: (trackId: string) => void;
@@ -174,6 +188,9 @@ export const useLibraryStore = create<LibraryState>()(
       // default saat fresh install — spek butir 1).
       isAutoScanEnabled: false, // 👈 FIX: Default OFF
       hasCompletedInitialScan: false, // 👈 FIX: Default belum pernah scan
+      // LIB-47: belum pernah full diff (null → jatuh tempo sekali).
+      lastFullDiffAt: null,
+      lastFullDiffAppVersion: null,
       // Auto Enriching default OFF (keputusan csheva 2026-11-20) —
       // enrichment hanya jalan bila user menyalakannya lewat Settings.
       isAutoEnrichingEnabled: false,
@@ -224,6 +241,12 @@ export const useLibraryStore = create<LibraryState>()(
         })),
 
       setInitialScanCompleted: () => set({ hasCompletedInitialScan: true }), // 👈 NEW: Implementasi
+      // LIB-47: stempel full diff sukses — satu set() untuk keduanya.
+      setFullDiffCompleted: (appVersion: string) =>
+        set({
+          lastFullDiffAt: Date.now(),
+          lastFullDiffAppVersion: appVersion,
+        }),
 
       updateTrack: (trackId, updatedData) =>
         set((state) => {
@@ -488,6 +511,10 @@ export const useLibraryStore = create<LibraryState>()(
         // tidak berbahaya; hilang sendiri saat persist berikutnya
         // ditulis tanpa kunci itu.
         hasCompletedInitialScan: state.hasCompletedInitialScan, // 👈 NEW: Wajib ada agar disimpan di memori HP
+        // LIB-47: stempel full diff berkala — tanpa ini jadwal reset
+        // tiap restart dan full diff jalan di tiap resume pertama.
+        lastFullDiffAt: state.lastFullDiffAt,
+        lastFullDiffAppVersion: state.lastFullDiffAppVersion,
       }),
     },
   ),
