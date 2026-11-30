@@ -176,16 +176,6 @@ export const selectFileTypes = (tracks: MediaTrack[]) => {
 export const selectFavorites = (tracks: MediaTrack[]) =>
   tracks.filter((t) => t.isFavorite);
 
-export const selectRecentlyAdded = (tracks: MediaTrack[], limit = 20) =>
-  [...tracks]
-    .sort((a, b) => (b.dateAdded || 0) - (a.dateAdded || 0))
-    .slice(0, limit);
-
-export const selectMostPlayed = (tracks: MediaTrack[], limit = 20) =>
-  [...tracks]
-    .sort((a, b) => (b.playCount || 0) - (a.playCount || 0))
-    .slice(0, limit);
-
 // ─── STATS SELECTOR (OPTIMIZED ONE-PASS) ───────────────────────────────────
 
 export const selectLibraryStats = (tracks: MediaTrack[]) => {

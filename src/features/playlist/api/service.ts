@@ -194,56 +194,10 @@ class PlaylistService {
 
   // ===== METHOD UNTUK SONG (Mendukung Struktur Flat & Fallback) =====
 
-  async getSongByUri(uri: string): Promise<Song | null> {
-    const result = db.execute("SELECT * FROM songs WHERE uri = ?", [uri]);
-    const row = result.rows?._array[0];
-    return row ? this.mapRowToSong(row) : null;
-  }
-
-  // Fallback matching untuk import M3U/M3U8 dari sumber eksternal
-  // (AIMP, SnapTube, dll). Path di file M3U eksternal biasanya berupa
-  // path filesystem absolut (/storage/emulated/0/...), sementara
-  // `songs.uri` hasil scan library Pristine (berbasis MediaStore di
-  // Android scoped storage) berbentuk content:// URI — dua skema ini
-  // TIDAK PERNAH match lewat exact string equality walau menunjuk ke
-  // file fisik yang sama. Fallback ke nama file (kolom `filename`,
-  // atau LIKE terhadap `uri`) supaya matching tetap berhasil lintas
-  // skema URI.
-  async getSongByPathOrFilename(path: string): Promise<Song | null> {
-    // 1. Coba exact match ke `uri` dulu (berhasil kalau kebetulan
-    // sama-sama pakai skema URI yang sama, atau untuk M3U yang
-    // di-export dari Pristine sendiri).
-    const exact = await this.getSongByUri(path);
-    if (exact) return exact;
-
-    // 2. Coba exact match ke `originalUri` — kalau library scanner
-    // menyimpan path filesystem asli di kolom ini (terpisah dari
-    // `uri` yang dipakai untuk akses runtime lewat content://),
-    // ini exact match yang jauh lebih andal daripada tebak nama
-    // file di langkah 3. Aman dijalankan meski kolom ini kosong
-    // untuk semua baris — query sekadar tidak match, tidak error.
-    const origResult = db.execute(
-      "SELECT * FROM songs WHERE originalUri = ? LIMIT 1",
-      [path],
-    );
-    const origRow = origResult.rows?._array[0];
-    if (origRow) return this.mapRowToSong(origRow);
-
-    // 3. Fallback terakhir: cocokkan lewat nama file saja.
-    const filename = path.split(/[\\/]/).pop();
-    if (!filename) return null;
-
-    const result = db.execute(
-      "SELECT * FROM songs WHERE filename = ? OR uri LIKE ? LIMIT 1",
-      [filename, `%${filename}`],
-    );
-    const row = result.rows?._array[0];
-    return row ? this.mapRowToSong(row) : null;
-  }
-
   // LIB-56: resolver batch untuk impor M3U — SATU SELECT atas seluruh
   // tabel songs, lalu pencocokan di memori. getSongByPathOrFilename
-  // menjalankan s.d. 3 SELECT* sinkron per baris (uri, originalUri,
+  // (dihapus 2026-12-01 — 0 pemanggil sesudah LIB-56) menjalankan
+  // s.d. 3 SELECT* sinkron per baris (uri, originalUri,
   // filename/LIKE) — playlist 5.000 baris = 15.000 query. Metode ini
   // mempertahankan urutan pencocokan yang sama (uri → originalUri →
   // filename → uri berisi nama file), first-wins per kunci. Satu
@@ -251,7 +205,6 @@ class PlaylistService {
   // filename persis, satu lewat LIKE — yang filename persis menang,
   // padahal SQL `LIMIT 1` tanpa ORDER BY akan mengambil yang rowid-nya
   // lebih dulu. Itu lebih tepat (cocok persis > cocok substring).
-  // getSongByPathOrFilename sendiri TIDAK diubah (API publik tetap).
   async resolveSongIds(paths: string[]): Promise<string[]> {
     const rows =
       db.execute("SELECT id, uri, originalUri, filename FROM songs").rows
