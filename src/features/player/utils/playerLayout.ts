@@ -16,25 +16,45 @@
  * kasus terburuk (judul 2 baris + chip direservasi) kelebihan 9dp —
  * ScrollView jadi pengaman scroll. Dipakai kanvas ParametricSpectrumView
  * + kolom skala dBFS (keduanya harus sama tinggi).
+ * 2026-11-30 (rapatkan gap): 96 → 108 — didanai perapatan gap
+ * (header→judul −8, visualizer→kontrol −8 = −16; kanvas +12, net
+ * chrome −4). Sensitivity player 1.5 → 1.8 (ambang pinning −33 →
+ * −41 dBFS — sebagian dataran rata kembali, dinilai di device).
  */
-export const VISUALIZER_CANVAS_HEIGHT = 96;
+export const VISUALIZER_CANVAS_HEIGHT = 108;
 
 /**
  * LAYOUT-V3 — chrome vertikal tetap layar Player (dp, TANPA insets dan
  * TANPA sampul), dijumlah dari style `src/app/player/index.tsx`. Bila
  * style berubah, ubah konstanta ini juga — kalau tidak, anggaran
  * artworkSize meleset dan layar kembali butuh scroll:
- *   header 80 (kotak 76: panel pad 24 + paddingTop 8 + isi 44,
+ *   header 76 (kotak 72: panel pad 24 + paddingTop 4 + isi 44,
  *     + marginBottom 4)
- * + blok judul 110 (mt 4 + panel 102: pad 16 + judul 17px 2 baris 48
+ * + blok judul 106 (mt 0 + panel 102: pad 16 + judul 17px 2 baris 48
  *     + mb 4 + artis 14px 17 + info file mt 4 + 11px 13, + mb 4)
- * + visualizer 124 (panel 120: pad 24 + kanvas 96, + mb 4)
- * + panel gabungan 197 (panel 194: pad 24 + baris tombol 48 + slider 44
- *     + baris waktu 18 + divider 9 + isi utilitas 54 — TANPA baris chip
- *     29, yang tetap direservasi terpisah di PLAYER_CHIPS_DP)
+ * + visualizer 132 (panel 132: pad 24 + kanvas 108, + mb 0)
+ * + panel gabungan 193 (panel 190: pad 20 [atas 8 + bawah 12] + baris
+ *     tombol 48 + slider 44 + baris waktu 18 + divider 9 + isi utilitas
+ *     54 — TANPA baris chip 29, yang tetap direservasi terpisah di
+ *     PLAYER_CHIPS_DP)
  * + gap bawah 8 (playerBottomPadding = insets.bottom + 8)
  * + marginBottom sampul 4
- * = 523.
+ * = 519.
+ *
+ * 2026-11-30 (rapatkan gap — go csheva): chrome 523 → 519 (net −4).
+ * Perapatan margin −16: header→judul −8 (header paddingTop 8 → 4,
+ * judul mt 4 → 0), visualizer→kontrol −8 (visualizer mb 4 → 0, panel
+ * gabungan paddingTop 12 → 8). Kanvas 96 → 108 (+12) didanai dari
+ * perapatan itu; sisa −4 ke sampul (kasus terburuk 176 → 180).
+ * KOREKSI ATAS ASUMSI AWAL: gap visualizer→kontrol yang PALING BESAR
+ * di screenshot (11:30, judul 1 baris) BUKAN margin — margin di sana
+ * cuma 4dp. Sumbernya slack 24dp anggaran judul 2 baris yang mengendap
+ * di bawah ScrollView saat judul cuma 1 baris. Slack itu kini diserap
+ * sampul lewat param titleLines artworkSize (diukur onTextLayout di
+ * layar): judul 1 baris → sampul 180 → 204 di 360×800; gap hilang.
+ * Judul ganti per lagu, jadi sampul berubah antar lagu (stabil selama
+ * satu lagu diputar — reservasi chip tetap berlaku, tidak ada lompatan
+ * saat chip muncul/hilang).
  *
  * 2026-11-30 (panel gabungan — go csheva "kontrol + utilitas
  * disatukan"): chrome 538 → 523 (−15). Panel kontrol + bar utilitas
@@ -77,7 +97,7 @@ export const VISUALIZER_CANVAS_HEIGHT = 96;
  * memakai gesture nav (insets.bottom ~16–20), selisihnya jadi ruang
  * ekstra untuk sampul (artworkSize membesar sendiri).
  */
-export const PLAYER_CHROME_DP = 523;
+export const PLAYER_CHROME_DP = 519;
 
 /** Tinggi bar chip speed/tuning (isi 21 + marginBottom 8). LAYOUT-V4:
 // ruang ini SELALU direservasi (baris chip selalu dirender, kosong saat
@@ -115,19 +135,30 @@ export const PLAYER_ARTWORK_MIN_DP = 96;
  * Lantai 96 tidak lagi kena di 360×800 (kasus terburuk pun pas 800).
  * 2026-11-30 (panel gabungan): chrome 538 → 523 (chip tetap 29) —
  * 360×800 (24/48): 176; 393×873 (24/48): 249. Tanpa chip: 205 / 278.
+ * 2026-11-30 (rapatkan gap): chrome 523 → 519 (kanvas 96 → 108,
+ * gap header→judul −8, visualizer→kontrol −8) — 360×800 (24/48):
+ * 180; 393×873 (24/48): 253. Tanpa chip: 209 / 282. Judul 1 baris
+ * (titleLines=1): +24 — 360×800: 204 (chip) / 233; 393×873: 277 / 293
+ * (tanpa chip 1 baris dibatasi lebar layar − 100 = 293).
  */
+export const TITLE_LINE_DP = 24;
+
 export function artworkSize(
   windowWidth: number,
   windowHeight: number,
   safeTop = 24,
   safeBottom = 48,
   chipsVisible = false,
+  titleLines = 2,
 ): number {
+  // Anggaran memakai judul 2 baris (kasus terburuk); tiap baris di
+  // bawah 2 membebaskan TITLE_LINE_DP (lineHeight judul 17px).
+  const lines = Math.min(2, Math.max(1, Math.floor(titleLines)));
   const fromHeight =
     windowHeight -
     safeTop -
     safeBottom -
-    PLAYER_CHROME_DP -
+    (PLAYER_CHROME_DP - (2 - lines) * TITLE_LINE_DP) -
     (chipsVisible ? PLAYER_CHIPS_DP : 0);
   return Math.max(
     PLAYER_ARTWORK_MIN_DP,

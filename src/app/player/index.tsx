@@ -558,20 +558,30 @@ export default function PlayerScreen() {
   ].join(" · ");
 
   // LAYOUT-V3: ukuran sampul dari anggaran vertikal (playerLayout.ts) —
-  // tinggi layar − insets − chrome tetap 538 (−29 ruang chip, SELALU
+  // tinggi layar − insets − chrome tetap 519 (−29 ruang chip, SELALU
   // direservasi — LAYOUT-V4 #8), supaya header + judul + sampul +
   // visualizer + kontrol + utilitas muat 1 layar tanpa scroll di portrait
-  // POCO M6 (360×800: 161, 393×873: 234). Dibatasi lebar (layar − 100)
-  // dan lantai 96. 2026-11-30: chrome 600 → 538 (layout padat: judul
-  // 20 → 17, tombol kontrol mengecil, jarak antar blok dirapatkan,
-  // panel kontrol diturunkan mendekati bar utilitas); sampul 96 → 161
-  // dan kelebihan 9dp kasus terburuk hilang — total pas 800.
+  // POCO M6 (360×800: 180, 393×873: 253). Dibatasi lebar (layar − 100)
+  // dan lantai 96. 2026-11-30: chrome 523 → 519 (rapatkan gap:
+  // header→judul −8, visualizer→kontrol −8; kanvas 96 → 108).
+  // 2026-11-30 (rapatkan gap): titleLines AKTUAL (diukur onTextLayout
+  // di bawah) — judul 1 baris membebaskan 24dp yang dulu mengendap
+  // sebagai gap visualizer→kontrol; sampul menyerapnya (360×800:
+  // 180 → 204). Default 2 (konservatif) sampai terukur; direset tiap
+  // ganti lagu. Satu render ekstra per ganti lagu, bukan per frame —
+  // judul tidak berubah selama satu lagu diputar.
+  const [titleLines, setTitleLines] = useState(2);
+  useEffect(() => {
+    setTitleLines(2);
+  }, [currentSong.id]);
+
   const artSize = artworkSize(
     windowWidth,
     windowHeight,
     insets.top,
     insets.bottom,
     true,
+    titleLines,
   );
 
   return (
@@ -737,6 +747,13 @@ export default function PlayerScreen() {
                 { color: textPrimary, fontFamily: displayFont },
               ]}
               numberOfLines={2}
+              onTextLayout={(e) => {
+                // 2026-11-30 (rapatkan gap): ukur baris judul aktual —
+                // sampul menyerap slack 24dp saat judul 1 baris.
+                // setState nilai sama di-bail-out React, tidak ada loop.
+                const lines = e.nativeEvent.lines.length;
+                if (lines >= 1 && lines <= 2) setTitleLines(lines);
+              }}
             >
               {currentSong.title}
             </Text>
@@ -907,7 +924,7 @@ export default function PlayerScreen() {
             isPlaying={isPlaying}
             audioSessionId={audioSessionId}
             barCount={48}
-            sensitivity={1.5}
+            sensitivity={1.8}
           />
         </View>
 
@@ -945,7 +962,10 @@ export default function PlayerScreen() {
             dan pasangan kontrol di atas secondary terukur lolos
             (teks 4.57–16.21, ikon 3.85–7.46, disc 1.21–1.31). */}
         <View
-          style={[styles.panel, { backgroundColor: backgroundSecondary }]}
+          style={[
+            styles.panel,
+            { backgroundColor: backgroundSecondary, paddingTop: 8 },
+          ]}
         >
           {/* LAYOUT-V2 (3): baris tombol — slider ada di bawah baris ini,
               di dalam panel yang sama. */}
@@ -1262,8 +1282,9 @@ const styles = StyleSheet.create({
     // 2026-11-20 (rapatkan): 12 → 8 (spacing.sm) — chrome 586 → 552.
     // 2026-11-30 (layout padat): 8 → 4 — chrome 600 → 538, header
     // 84 → 80.
+    // 2026-11-30 (rapatkan gap): paddingTop 8 → 4 — header 80 → 76.
     marginBottom: 4,
-    paddingTop: 8,
+    paddingTop: 4,
   },
   headerBtn: {
     width: 44,
@@ -1344,18 +1365,21 @@ const styles = StyleSheet.create({
   },
   // P2: panel visualizer — skala dBFS di kiri (kolom 28px, tinggi sama
   // dengan kanvas; 0 di atas = 0 dB, −80 di bawah = lantai).
-  // LAYOUT-V3: kanvas 120 → VISUALIZER_CANVAS_HEIGHT (96) + marginBottom
+  // LAYOUT-V3: kanvas 120 → VISUALIZER_CANVAS_HEIGHT (108) + marginBottom
   // 20 → 12 — visualizer mendapat ruang TETAP yang dihitung dalam
   // anggaran vertikal (bukan lagi konten yang jatuh di bawah lipatan).
   // 2026-11-20 (rapatkan): 12 → 8 (spacing.sm) — chrome 586 → 552.
   // 2026-11-30 (layout padat): 8 → 4 — chrome 600 → 538; kanvas 96
   // TIDAK berubah (fix visualizer mentok c0c7c81a2 tetap).
+  // 2026-11-30 (rapatkan gap): marginBottom 4 → 0 — visualizer 124 → 120
+  // (sebelum kanvas 96 → 108); gap ke panel kontrol kini 0 — sisa gap
+  // yang terlihat dulu adalah slack judul 1 baris, kini diserap sampul.
   visualizerPanel: {
     flexDirection: "row",
     alignItems: "center",
     borderRadius: 16,
     padding: 12,
-    marginBottom: 4,
+    marginBottom: 0,
   },
   visualizerScale: {
     width: 28,
@@ -1540,7 +1564,8 @@ const styles = StyleSheet.create({
     // 8dp; anggaran total tetap pas 800/873.
     // 2026-11-30 (layout padat): margin 8/8 → 4/4, judul 20 → 17
     // (2 baris 56 → 48) — total blok 128 → 110; chrome 600 → 538.
-    marginTop: 4,
+    // 2026-11-30 (rapatkan gap): marginTop 4 → 0 — blok judul 110 → 106.
+    marginTop: 0,
     marginBottom: 4,
     padding: 8,
     width: "100%",
