@@ -105,4 +105,23 @@ describe("analyzer node render", () => {
       "}, [isPlaying, audioSessionId, barCount, isFocused]);",
     );
   });
+
+  test("F1/F2 (item 27): Parametric suspend ikut fokus + Canvas tertunda sampai ready", () => {
+    // F1: paritas dengan ITEM 6 Analyzer — suspend = AppState tidak
+    // active ATAU tidak fokus (dulu AppState saja).
+    // F2: Canvas baru di-render satu frame sesudah fokus (readyToDraw)
+    // supaya surface native sudah attach (onset updateAndRelease #28
+    // +0,6 dtk sesudah start).
+    const parametric = read(
+      "../../../features/visualizer/components/ParametricSpectrumView.tsx",
+    );
+    expect(parametric).toContain(
+      'AppState.currentState !== "active" || !isFocused',
+    );
+    expect(parametric).toContain(
+      "isSuspendedSV.value = !appActiveRef.current || !isFocused;",
+    );
+    expect(parametric).toContain("const [readyToDraw, setReadyToDraw]");
+    expect(parametric).toContain("{readyToDraw && (");
+  });
 });

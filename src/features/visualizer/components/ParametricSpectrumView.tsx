@@ -140,7 +140,23 @@ export const ParametricSpectrumView: React.FC<
   // #14). `isSuspendedSV` dicerminkan dari AppState; `cachedProcessed`
   // menyimpan referensi array processed terakhir supaya cabang suspend
   // di processedData bisa mengembalikan referensi yang SAMA.
-  const isSuspendedSV = useSharedValue(AppState.currentState !== "active");
+  //
+  // F1 (item 27, 2026-12-01): suspend yang SAMA juga saat player
+  // tidak fokus — paritas dengan ITEM 6 AnalyzerSpectrum. Tanpa ini,
+  // Canvas tetap minta redraw saat pindah tab (celah suspend
+  // Parametric: AppState saja). Suspend = AppState tidak active ATAU
+  // tidak fokus, digabung ke `isSuspendedSV` yang sama. Dua ref JS di
+  // bawah mencerminkan kedua sumber supaya tiap effect bisa menghitung
+  // gabungannya tanpa stale closure.
+  // VS-12: `useIsFocused` aman di sini — komponen ini hanya dirender
+  // di player/index.tsx (route screen expo-router), jadi selalu di
+  // dalam navigator.
+  const isFocused = useIsFocused();
+  const appActiveRef = useRef(AppState.currentState === "active");
+  const focusedRef = useRef(isFocused);
+  const isSuspendedSV = useSharedValue(
+    AppState.currentState !== "active" || !isFocused,
+  );
   const cachedProcessed = useSharedValue<number[]>(
     Array(barCount).fill(0.1),
   );
@@ -171,33 +187,53 @@ export const ParametricSpectrumView: React.FC<
   const isStarted = useRef(false);
   const lastSessionId = useRef<number | null>(null);
 
-  // VS-12: `useIsFocused` aman di sini — komponen ini hanya dirender
-  // di player/index.tsx (route screen expo-router), jadi selalu di
-  // dalam navigator.
-  const isFocused = useIsFocused();
-
   // Sync isPlaying prop → SharedValue
   useEffect(() => {
     isPlayingSV.value = isPlaying;
   }, [isPlaying]);
 
-  // ITEM 1: cerminkan AppState ke UI thread (suspend = apa pun selain
-  // "active", termasuk "inactive" sementara). Saat kembali foreground,
-  // reset jam peak hold supaya timestamp basi selama background tidak
-  // dipakai sebagai dtMs decay; data segar mengalir lagi dari polling
-  // service yang di-resume (tidak ada bar basi yang ditahan — prevData/
-  // peaks dibiarkan apa adanya supaya falloff/smoothing normal tetap
-  // jalan dari nilai terakhir, sama seperti jeda biasa).
+  // ITEM 1 + F1 (item 27): cerminkan AppState DAN fokus ke UI thread
+  // (suspend = AppState apa pun selain "active" ATAU tidak fokus).
+  // Saat kembali foreground, reset jam peak hold supaya timestamp basi
+  // selama background tidak dipakai sebagai dtMs decay; data segar
+  // mengalir lagi dari polling service yang di-resume (tidak ada bar
+  // basi yang ditahan — prevData/peaks dibiarkan apa adanya supaya
+  // falloff/smoothing normal tetap jalan dari nilai terakhir, sama
+  // seperti jeda biasa).
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
-      const suspended = nextState !== "active";
-      isSuspendedSV.value = suspended;
-      if (!suspended) {
+      appActiveRef.current = nextState === "active";
+      isSuspendedSV.value = !appActiveRef.current || !focusedRef.current;
+      if (appActiveRef.current) {
         lastPeakMs.value = 0;
       }
     });
     return () => subscription.remove();
   }, []);
+
+  // F1 (item 27): cerminkan fokus ke `isSuspendedSV` yang sama (bukan
+  // gate kedua). Pindah tab = suspend; kembali = resume seperti resume
+  // foreground di item 1.
+  useEffect(() => {
+    focusedRef.current = isFocused;
+    isSuspendedSV.value = !appActiveRef.current || !isFocused;
+  }, [isFocused]);
+
+  // F2 (item 27): tunda gambar pertama sampai surface siap — Canvas
+  // baru di-render satu frame sesudah layar fokus. Onset kegagalan
+  // updateAndRelease #28 adalah +0,6 dtk sesudah start, saat surface
+  // native Canvas belum attach; menahan Canvas sampai frame pertama
+  // sesudah fokus menutup jendela itu. Saat tidak fokus, Canvas
+  // dilepas (F1 menahan redraw; ini melepas surface-nya sekalian).
+  const [readyToDraw, setReadyToDraw] = useState(false);
+  useEffect(() => {
+    if (!isFocused) {
+      setReadyToDraw(false);
+      return;
+    }
+    const raf = requestAnimationFrame(() => setReadyToDraw(true));
+    return () => cancelAnimationFrame(raf);
+  }, [isFocused]);
 
   // U-P1-29: JANGAN tampilkan animasi sinus palsu seolah spektrum live
   // saat FFT native tidak mengembalikan data. Bar diam di lantai (0.05)
@@ -509,6 +545,9 @@ export const ParametricSpectrumView: React.FC<
           container `alignItems: "center"` memberi tinggi 120px tapi lebar
           0 (sumbu silang ikut alignItems), sehingga tidak menggambar
           apa-apa. Ukuran eksplisit seperti SpectogramView. */}
+      {/* F2 (item 27): Canvas hanya sesudah readyToDraw — satu frame
+          sesudah fokus — supaya surface native sudah attach. */}
+      {readyToDraw && (
       <Canvas style={{ width, height }}>
         <Group>
           {/* Glow: halo di belakang bar utama (opacity rendah). */}
@@ -552,6 +591,7 @@ export const ParametricSpectrumView: React.FC<
           </Path>
         </Group>
       </Canvas>
+      )}
 
       {/* U-P1-29: lagu diputar tapi FFT belum/tidak mengembalikan data —
           katakan jujur, jangan animasikan bar palsu. */}
