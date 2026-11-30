@@ -47,6 +47,7 @@ import { runInitialScan } from "../services/initialScan";
 import { useLibraryStore } from "../store/libraryStore";
 import { ScanProgress } from "../types/scan";
 import { shouldRunInitialScan } from "../services/initialScanGuard";
+import { whenHydrated } from "@/shared/utils/whenHydrated";
 
 export function useScanManager() {
   // Selector per flag — boolean hanya berubah saat scan/enrichment
@@ -69,10 +70,13 @@ export function useScanManager() {
   // "gerbang sudah diperiksa pemanggil" (shouldRunInitialScan di bawah
   // sudah memeriksa library kosong + belum pernah scan + tidak ada scan
   // jalan), supaya satu engine tidak perlu tahu kebijakan scan perdana.
-  // Delay 1 dtk dipertahankan dari kode lama: memberi waktu rehydrate
-  // zustand-persist (tracks dari AsyncStorage) + izin media dari
-  // performInitialization, supaya tracks.length tidak dibaca saat store
-  // masih kosong padahal library sebenarnya sudah ada.
+  // LIB-14: JANGAN pakai timer 1 dtk — tunggu rehydrate persist selesai
+  // (tracks/hasCompletedInitialScan dari AsyncStorage), berapa pun
+  // lamanya, supaya keputusan initial scan tidak dibaca dari store yang
+  // masih kosong padahal library sebenarnya sudah ada. whenHydrated
+  // tetap berbatas timeout supaya tidak menunggu selamanya bila storage
+  // lambat. Izin media sudah ditangani performInitialization sebelum
+  // layar ini mount.
   // startAutoScan/finishAutoScan: menyalakan status scan yang sudah ada
   // supaya EmptyLibrary menampilkan status "Memindai library…" (statis —
   // tanpa spinner/angka; angka progres hidup di bar LibraryTabBar, lihat
@@ -87,7 +91,14 @@ export function useScanManager() {
     if (hasInitialized.current) return;
     hasInitialized.current = true;
 
-    const timer = setTimeout(async () => {
+    // LIB-14: tunggu hydrate, bukan timer — lihat komentar di atas.
+    // `cancelled` hanya mencegah initial scan MULAI sesudah unmount;
+    // scan yang sudah mulai tetap diselesaikan finally-nya (pola yang
+    // sama dengan clearTimeout dulu yang hanya mencegah start).
+    let cancelled = false;
+    void whenHydrated([useLibraryStore]).then(async () => {
+      if (cancelled) return;
+
       const currentStore = useLibraryStore.getState();
 
       if (
@@ -113,9 +124,11 @@ export function useScanManager() {
         currentStore.finishAutoScan();
         setIsLocked(false);
       }
-    }, 1000);
+    });
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ── Manual Rescan ───────────────────────────────────────────────────────────

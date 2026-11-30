@@ -55,6 +55,7 @@ import {
 } from "@/features/player/api/externalAudioUrl";
 import type { Song } from "@/shared/types/audio";
 import { useEqualizerStore } from "@/features/equalizer/store/equalizerStore";
+import { bootNativeSync } from "@/features/equalizer/api/bootNativeSync";
 import { setReplayGainBitPerfectGate } from "@/features/replaygain/store/replayGainStore";
 import { useForegroundRefreshCoordinator } from "@/features/library/hooks/useForegroundRefreshCoordinator";
 import { useHrtfGate } from "@/features/hrtf/hooks/useHrtfGate";
@@ -583,6 +584,14 @@ const performInitialization = useCallback(async () => {
     } catch (e) {
       console.warn("[BOOT] Scan reset skipped:", e);
     }
+
+    bootMark("bootNativeSync");
+    // EQ-10/LY-6/LIB-14: tunggu hydrate persist, lalu dorong EQ/efek
+    // tersimpan ke native SEBELUM setAudioMode (dulu EQ store
+    // di-initialize timer 1 dtk module-scope yang balapan dengan
+    // rehydrate dan engine). Gagal sinkronisasi tidak menggagalkan boot
+    // (bootNativeSync menelan galatnya sendiri).
+    await bootNativeSync();
 
     bootMark("setAudioMode");
     const savedMode = await AsyncStorage.getItem("audio_mode_preference");

@@ -896,6 +896,19 @@ export const useEqualizerStore = create<EqualizerStore>()(
 
         try {
           const sessionId = await getCurrentSessionId();
+          // LY-6: tanpa sesi, applyAll di bawah tidak bisa mendorong
+          // apa pun ke native (finalSessionId <= 0 → return false).
+          // JANGAN kunci isInitialized=true di sini — biarkan
+          // bootNativeSync mencoba lagi sekali. Dulu timer 1 dtk
+          // memanggil initialize() sekali lalu catch mengunci
+          // isInitialized, jadi EQ tersimpan tidak pernah diterapkan
+          // bila sesi belum ada saat itu.
+          if (sessionId <= 0) {
+            console.warn(
+              "[EQ Store] initialize: belum ada audio session — tunda (bootNativeSync akan retry)",
+            );
+            return;
+          }
           set({ audioSessionId: sessionId, isInitialized: true });
           // EQ-17: terbitkan token sesi untuk pushDsp.
           setDspSessionId(sessionId);
@@ -1353,11 +1366,12 @@ export const useEqualizerStore = create<EqualizerStore>()(
   ),
 );
 
-if (require("react-native").Platform.OS === "android") {
-  setTimeout(() => {
-    useEqualizerStore.getState().initialize();
-  }, 1000);
-}
+// EQ-10/LY-6/LIB-14: initialize() TIDAK lagi dipicu timer 1 dtk di
+// module-scope — timer itu balapan dengan rehydrate persist (EQ-10:
+// EQ tersimpan tidak diterapkan bila rehydrate >1 dtk) dan dengan
+// engine (LY-6: sesi -1 → applyAll dilewati, tanpa retry). Sekarang
+// bootNativeSync() (dipanggil performInitialization di _layout sesudah
+// izin + engine + hydrate, sebelum setAudioMode) yang memanggilnya.
 
 // ReplayGain (2026-11-20): langganan perubahan state RG — SETIAP
 // perubahan (toggle, ganti mode, tag lagu aktif) menghitung ulang gain
