@@ -219,6 +219,11 @@ export class ScanQueue {
   /**
    * Retry failed item — pindah ke akhir antrean (addedAt = sekarang,
    * dalam priority yang sama) dengan increment retry count.
+   * addedAt baru WAJIB lebih besar dari semua addedAt yang ada
+   * (MAX + 1): Date.now() saja tidak cukup — retry dalam milidetik
+   * yang sama dengan add membuat addedAt seri, dan SQLite tidak
+   * menjamin urutan antar nilai seri (item lama menang lewat rowid),
+   * sehingga item gagal tidak benar-benar pindah ke akhir.
    * Returns false jika max retries reached (item di-drop = dihapus).
    */
   static async retry(item: QueueItem): Promise<boolean> {
@@ -231,11 +236,16 @@ export class ScanQueue {
     }
     await this.migrateLegacyQueue();
     try {
+      const maxResult = db.execute(
+        "SELECT MAX(addedAt) AS m FROM enrichment_queue",
+      );
+      const maxAddedAt = Number(maxResult.rows?._array?.[0]?.m) || 0;
+      const newAddedAt = Math.max(Date.now(), maxAddedAt + 1);
       db.execute(
         `UPDATE enrichment_queue
          SET retryCount = retryCount + 1, addedAt = ?
          WHERE songId = ?`,
-        [Date.now(), item.songId],
+        [newAddedAt, item.songId],
       );
       console.log(
         `[ScanQueue] Retrying ${item.songId} (attempt ${item.retryCount + 1})`,

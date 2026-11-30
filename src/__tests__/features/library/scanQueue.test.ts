@@ -25,6 +25,11 @@ jest.mock("@/shared/lib/sqlite", () => {
         const hit = table.has(params[0]);
         return { rows: { _array: hit ? [{ x: 1 }] : [] } };
       }
+      if (sql.includes("SELECT MAX(addedAt)")) {
+        let m = 0;
+        for (const row of table.values()) m = Math.max(m, row.addedAt || 0);
+        return { rows: { _array: [{ m }] } };
+      }
       // DELETE dulu: SQL DELETE juga mengandung "FROM enrichment_queue"
       // — bila dicek sesudah cabang SELECT, baris tidak pernah terhapus.
       if (sql.startsWith("DELETE FROM enrichment_queue WHERE songId IN")) {
@@ -183,6 +188,21 @@ describe("ScanQueue (SQLite, LIB-25/LIB-11)", () => {
     expect(await ScanQueue.retry(dropped)).toBe(false);
     expect(await ScanQueue.contains("a")).toBe(false);
     expect(await ScanQueue.getSize()).toBe(1);
+  });
+
+  it("retry pindah ke akhir walau jam sama (addedAt seri) — MAX+1", async () => {
+    const nowSpy = jest.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    try {
+      await ScanQueue.add([item({ songId: "a" }), item({ songId: "b" })]);
+      const [a] = await ScanQueue.peekChunk(1);
+      expect(a.songId).toBe("a");
+      expect(await ScanQueue.retry(a)).toBe(true);
+      // Jam tidak bergerak: tanpa MAX+1, addedAt seri dan "a" tetap
+      // teratas (seri = urutan tak terjamin) — test ini dulu flaky.
+      expect((await ScanQueue.peekChunk(1))[0].songId).toBe("b");
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it("contains + remove + clear", async () => {
