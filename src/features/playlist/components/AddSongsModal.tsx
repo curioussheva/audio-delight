@@ -13,8 +13,8 @@
 // MediaTrack dipakai sebagai Song di sini: modal hanya membaca
 // id/title/artist/album/duration, semua ada di kedua tipe.
 import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { Check, Music2, Plus } from "lucide-react-native";
+import { Modal, StyleSheet, Text, View } from "react-native";
+import { Music2 } from "lucide-react-native";
 
 import { useTheme } from "@/shared/context/ThemeContext";
 import { useThemedStyles } from "@/shared/hooks/useThemedStyles";
@@ -26,8 +26,8 @@ import { ScreenList } from "@/shared/components/ui/ScreenList";
 import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { useLibraryStore } from "@/features/library/store/libraryStore";
 import { filterSongsByQuery } from "@/features/playlist/utils/filterSongs";
-import { formatTime } from "@/shared/utils/time";
 import type { Song } from "@/shared/types/audio";
+import { SongRow } from "@/features/library/components/SongRow";
 import type { Theme } from "@/shared/constants/themes/types";
 
 interface AddSongsModalProps {
@@ -38,54 +38,6 @@ interface AddSongsModalProps {
   /** Dipanggil tiap lagu ditekan (sudah termasuk toast di pemanggil). */
   onAdd: (song: Song) => void;
   onClose: () => void;
-}
-
-function PickerSongRow({
-  song,
-  added,
-  onAdd,
-}: {
-  song: Song;
-  added: boolean;
-  onAdd: (song: Song) => void;
-}) {
-  const { theme } = useTheme();
-  const { colors } = theme;
-
-  return (
-    <TouchableOpacity
-      onPress={() => onAdd(song)}
-      disabled={added}
-      activeOpacity={0.7}
-      style={[styles.row, added && { opacity: 0.5 }]}
-      accessibilityRole="button"
-      accessibilityLabel={
-        added
-          ? `${song.title} sudah di playlist`
-          : `Tambah ${song.title} ke playlist`
-      }
-    >
-      <View style={styles.rowInfo}>
-        <Text
-          style={[styles.rowTitle, { color: colors.text.primary }]}
-          numberOfLines={1}
-        >
-          {song.title || song.filename}
-        </Text>
-        <Text
-          style={[styles.rowSub, { color: colors.text.secondary }]}
-          numberOfLines={1}
-        >
-          {song.artist} • {formatTime(song.duration)}
-        </Text>
-      </View>
-      {added ? (
-        <Check size={20} color={colors.accent.primary} />
-      ) : (
-        <Plus size={20} color={colors.accent.primary} />
-      )}
-    </TouchableOpacity>
-  );
 }
 
 // Per-node render (2026-11-22): memo — pemanggil (playlist.tsx) sudah
@@ -123,6 +75,24 @@ export const AddSongsModal: React.FC<AddSongsModalProps> = memo(({
     [tracks, query],
   );
 
+  // LIST-6: baris picker kini SongRow (variant picker) — dulu
+  // PickerSongRow TANPA memo; onAdd stabil dari pemanggil (PlaylistTab
+  // meneruskan handleAddSong langsung, bukan arrow inline).
+  const renderPickerItem = useCallback(
+    ({ item }: { item: Song }) => (
+      <SongRow
+        item={item}
+        variant="picker"
+        isNowPlaying={false}
+        isFavorite={false}
+        colors={colors}
+        onPress={onAdd}
+        added={existingIds.has(item.id)}
+      />
+    ),
+    [onAdd, existingIds, colors],
+  );
+
   return (
     <Modal
       visible={visible}
@@ -152,13 +122,7 @@ export const AddSongsModal: React.FC<AddSongsModalProps> = memo(({
             <ScreenList
               data={filtered}
               keyExtractor={(item) => item.id}
-              renderItem={({ item }) => (
-                <PickerSongRow
-                  song={item}
-                  added={existingIds.has(item.id)}
-                  onAdd={onAdd}
-                />
-              )}
+              renderItem={renderPickerItem}
               ListEmptyComponent={
                 <EmptyState
                   title={
@@ -192,23 +156,4 @@ const styles = StyleSheet.create({
   listWrap: {
     flex: 1,
     minHeight: 320,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 10,
-    paddingHorizontal: 4,
-    gap: 12,
-  },
-  rowInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  rowTitle: {
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  rowSub: {
-    fontSize: 12,
-  },
-});
+  },});

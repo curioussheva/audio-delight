@@ -86,10 +86,17 @@ describe("ArtistList — filteredSongs useMemo + handler stabil", () => {
     expect(artist).not.toContain("const filteredSongs = tracks");
   });
 
-  it("handler tekan stabil ala GenreList + renderItem memakainya", () => {
-    expect(artist).toContain("const handleSongPress = useCallback(");
-    expect(artist).toContain("onSongPress(track, filteredSongs)");
-    expect(artist).toContain("onPress={() => handleSongPress(item)}");
+  it("handler tekan stabil via useStableQueuePress + renderItem memakainya", () => {
+    // LIST-7 (item 16): pola lama `useCallback((t) => onSongPress(t,
+    // filteredSongs), [onSongPress, filteredSongs])` + arrow renderItem
+    // diganti hook ref — komparator lama mengabaikan onPress sehingga
+    // antrean detail bisa basi (mekanisme IDENTIK LIST-1).
+    expect(artist).toContain(
+      "const handleSongPress = useStableQueuePress(onSongPress, filteredSongs);",
+    );
+    expect(artist).toContain("onPress={handleSongPress}");
+    expect(artist).not.toContain("const handleSongPress = useCallback(");
+    expect(artist).not.toContain("onPress={() => handleSongPress(item)}");
     expect(artist).not.toContain("onPress={() => onSongPress(item, filteredSongs)}");
   });
 });

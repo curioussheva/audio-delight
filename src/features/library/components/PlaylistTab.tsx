@@ -4,8 +4,8 @@
  * `src/app/(drawer)/(tabs)/library.tsx` (renderContent cabang detail
  * + case "playlist" + modal di return utama).
  *
- * Pindah verbatim: FlashList detail tetap mentah di sini (migrasinya
- * ke ScreenList dilakukan di item 16, LIST-6/7/8/9 — bukan di sini).
+ * Pindah verbatim: FlashList detail kini ScreenList (LIST-9, item 16)
+ * — prop drawDistance + momentum diteruskan, perilaku sama.
  * Ketiga modal merender RN `<Modal>` (portal) sehingga aman dipindah
  * dari return utama layar ke dalam komponen ini. Style detail
  * (detailHeader/backBtn/detailTitleWrap/detailTitle/detailSubtitle/
@@ -14,7 +14,7 @@
  */
 import React from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
-import { FlashList } from "@shopify/flash-list";
+import { ScreenList } from "@/shared/components/ui/ScreenList";
 import { ChevronLeft, Music2, Plus, Trash2 } from "lucide-react-native";
 import { useTheme } from "@/shared/context/ThemeContext";
 import { FONT_FAMILY } from "@/shared/constants/themes/base";
@@ -40,7 +40,7 @@ export interface PlaylistTabProps {
   tab: UsePlaylistTabResult;
   /** Jumlah favorit (dari useFavorites) — diteruskan ke PlaylistList. */
   favoriteCount: number;
-  /** renderItem baris lagu detail (dari layar — pakai SongListItem + onPress stabil LIST-1). */
+  /** renderItem baris lagu detail (dari layar — pakai SongRow + onPress stabil LIST-1). */
   renderSongItem: (props: { item: Song }) => React.ReactElement;
   /** contentContainerStyle daftar (padding bawah floating player). */
   listContentStyle: { paddingBottom: number; paddingHorizontal: number };
@@ -148,7 +148,7 @@ export function PlaylistTab({
               />
             </View>
           ) : (
-            <FlashList
+            <ScreenList
               data={selectedSongs}
               keyExtractor={songKeyExtractor}
               contentContainerStyle={listContentStyle}
@@ -212,7 +212,7 @@ export function PlaylistTab({
           visible={tab.showAddModal}
           playlistName={selectedPlaylist.name}
           existingSongIds={selectedFull?.songIds ?? []}
-          onAdd={(song) => void tab.handleAddSong(song)}
+          onAdd={tab.handleAddSong}
           onClose={() => tab.setShowAddModal(false)}
         />
       )}

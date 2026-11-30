@@ -3,33 +3,26 @@ import {
   View,
   Text,
   TouchableOpacity,
-  FlatList,
   StyleSheet,
   Platform,
 } from "react-native";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import {
-  ChevronLeft,
-  Play,
-  Heart,
-  User,
-  AudioLines,
-  ChevronRight,
-} from "lucide-react-native";
+import { ChevronLeft, Play, User, ChevronRight } from "lucide-react-native";
 
 import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import type { MediaTrack } from "../store/libraryStore";
-import { formatTime } from "@/shared/utils/time";
-import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
-import QualityBadge from "@/shared/components/ui/QualityBadge";
+import { AlphabetSlider } from "@/features/library/components/AlphabetSlider";
+import { scrollToIndexWithFallback } from "@/features/library/utils/scrollToIndexFallback";
+import { SongRow } from "@/features/library/components/SongRow";
+import { useStableQueuePress } from "@/features/library/hooks/useStableQueuePress";
 import {
-  AlphabetSlider,
-  createScrollToIndexFailedHandler,
-} from "@/features/library/components/AlphabetSlider";
+  ScreenList,
+  type ScrollableListHandle,
+} from "@/shared/components/ui/ScreenList";
 import {
   ALPHABET_MIN_ITEMS,
   buildAlphabetIndex,
@@ -87,104 +80,23 @@ const ArtistRow = memo(({ item, onPress, colors }: any) => {
   );
 });
 
-// ── Artist Song Row (Detail Item) ─────────────────────────────────────────────
-const ArtistSongRow = memo(
-  ({
-    track,
-    isNowPlaying,
-    isFavorite,
-    onPress,
-    onToggleFavorite,
-    colors,
-  }: any) => {
-    const router = useRouter();
+// LIST-8: item artis bertipe (bukan `any`) — `id`/`duration` hanya
+// ada bila prop `artists` dari pemanggil; turunan internal tidak
+// punya keduanya. `resolvedArtwork` diisi ArtistRow saat dipilih.
+interface ArtistItem {
+  id?: string;
+  name: string;
+  trackCount: number;
+  albumCount: number;
+  artwork?: string | null;
+  duration?: number;
+  resolvedArtwork?: string | null;
+}
 
-    const handleLongPress = () => {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.push({ pathname: "/song/[id]", params: { id: track.id } });
-    };
-
-    return (
-      <TouchableOpacity
-        onPress={onPress}
-        onLongPress={handleLongPress}
-        activeOpacity={0.7}
-        style={[
-          styles.songRow,
-          isNowPlaying && { backgroundColor: `${colors.primary[500]}15` },
-        ]}
-      >
-        <View style={styles.songLeading}>
-          {isNowPlaying ? (
-            <AudioLines size={18} color={colors.primary[500]} />
-          ) : (
-            <User size={16} color={colors.text.disabled} />
-          )}
-        </View>
-
-        <View style={styles.songMain}>
-          <View style={styles.songTitleRow}>
-            <Text
-              style={[
-                styles.songTitle,
-                {
-                  color: isNowPlaying
-                    ? colors.primary[500]
-                    : colors.text.primary,
-                },
-              ]}
-              numberOfLines={1}
-            >
-              {track.title}
-            </Text>
-            <QualityBadge
-              sampleRate={track.sampleRate}
-              bitDepth={track.bitDepth}
-              codec={track.codec}
-            />
-          </View>
-          <Text
-            style={[styles.songAlbum, { color: colors.text.tertiary }]}
-            numberOfLines={1}
-          >
-            {track.album || "Unknown Album"}
-          </Text>
-        </View>
-
-        <View style={styles.songTrailing}>
-          <TouchableOpacity
-            onPress={onToggleFavorite}
-            style={styles.favBtn}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <Heart
-              size={18}
-              color={isFavorite ? colors.status.error : colors.text.disabled}
-              fill={isFavorite ? colors.status.error : "transparent"}
-            />
-          </TouchableOpacity>
-          <Text style={[styles.duration, { color: colors.text.disabled }]}>
-            {formatTime(track.duration)}
-          </Text>
-        </View>
-      </TouchableOpacity>
-    );
-  },
-  // Komparator kustom ala GenreSongRow/SongListItem: callback diabaikan
-  // (dulu onPress + onToggleFavorite keduanya arrow inline di renderItem
-  // detail view, membatalkan memo default). Field tampil ikut
-  // dibandingkan supaya update metadata/enrichment tetap tampil.
-  (prev, next) =>
-    prev.track.id === next.track.id &&
-    prev.track.title === next.track.title &&
-    prev.track.artist === next.track.artist &&
-    prev.track.album === next.track.album &&
-    prev.track.duration === next.track.duration &&
-    prev.track.codec === next.track.codec &&
-    prev.isNowPlaying === next.isNowPlaying &&
-    prev.isFavorite === next.isFavorite &&
-    prev.colors === next.colors,
-);
+// Konstanta level modul untuk default favoriteIds — `new Set()` di
+// default param membuat identitas Set baru tiap pemanggilan tanpa
+// argumen, menggagalkan memo default ArtistList + renderItem.
+const EMPTY_FAVORITE_IDS: Set<string> = new Set();
 
 // ── Main ArtistList ──────────────────────────────────────────────────────────
 // U-P1-18 (bonus): prop `artists` yang dikirim library.tsx dipakai bila
@@ -195,14 +107,7 @@ const ArtistSongRow = memo(
 // hanya di [id].tsx.
 interface ArtistListProps {
   tracks: MediaTrack[];
-  artists?: Array<{
-    id: string;
-    name: string;
-    trackCount: number;
-    albumCount: number;
-    artwork?: string;
-    duration: number;
-  }>;
+  artists?: ArtistItem[];
   currentTrackId?: string;
   favoriteIds?: Set<string>;
   onSongPress: (track: MediaTrack, queue: MediaTrack[]) => void;
@@ -213,13 +118,13 @@ interface ArtistListProps {
 // dari library.tsx stabil (array useMemo + primitif + useCallback +
 // Set favorit useMemo), `colors` dari useTheme() internal (objek tema
 // statis ALL_THEMES). Tanpa memo, tiap ganti lagu ikut me-render ulang
-// daftar + menghitung ulang turunan (`enrichedArtists`, `filteredSongs`
+// daftar + menghitung ulang turunan (`sortedArtists`, `filteredSongs`
 // detail — lihat juga P3).
 export const ArtistList = memo(function ArtistList({
   tracks,
   artists,
   currentTrackId,
-  favoriteIds = new Set(),
+  favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
   onToggleFavorite,
 }: ArtistListProps) {
@@ -232,9 +137,12 @@ export const ArtistList = memo(function ArtistList({
     pickReadable(["#FFFFFF", "#000000"], colors.primary[500], AA_NORMAL) ??
     "#FFFFFF";
 
-  const [selectedArtist, setSelectedArtist] = useState<any>(null);
+  const [selectedArtist, setSelectedArtist] =
+    useState<ArtistItem | null>(null);
 
-  const enrichedArtists = useMemo(() => {
+  // LIST-8: `enrichedArtists` salah nama — tidak ada enrichment di sini
+  // sejak I2-revisi; ini sekadar daftar terurut nama.
+  const sortedArtists = useMemo(() => {
     const unknownLast = (a: { name: string }, b: { name: string }) => {
       if (a.name === "Unknown Artist") return 1;
       if (b.name === "Unknown Artist") return -1;
@@ -246,7 +154,15 @@ export const ArtistList = memo(function ArtistList({
     // dipertahankan sama (Unknown Artist terakhir).
     if (artists) return [...artists].sort(unknownLast);
 
-    const map = new Map<string, any>();
+    const map = new Map<
+      string,
+      {
+        name: string;
+        trackCount: number;
+        albums: Set<string>;
+        artwork?: string | null;
+      }
+    >();
     tracks.forEach((track: MediaTrack) => {
       const name = track.artist || "Unknown Artist";
       if (!map.has(name)) {
@@ -272,38 +188,31 @@ export const ArtistList = memo(function ArtistList({
   // jadi slider alfabetis valid. Tanpa loadMore: artis dihitung dari
   // halaman termuat; huruf yang belum ada di situ langsung clamp ke
   // huruf terdekat (tidak pernah lompat ke artis yang salah).
-  const artistsListRef = useRef<FlatList>(null);
+  const artistsListRef = useRef<ScrollableListHandle | null>(null);
   const artistsIndex = useMemo(
-    () => buildAlphabetIndex(enrichedArtists, (a) => a.name ?? ""),
-    [enrichedArtists],
+    () => buildAlphabetIndex(sortedArtists, (a) => a.name ?? ""),
+    [sortedArtists],
   );
-  const showArtistsSlider = enrichedArtists.length > ALPHABET_MIN_ITEMS;
+  const showArtistsSlider = sortedArtists.length > ALPHABET_MIN_ITEMS;
 
   const handleArtistsLetter = useCallback(
     (letter: string) => {
       const target = resolveLetterTarget(artistsIndex, letter);
       if (target !== null) {
-        artistsListRef.current?.scrollToIndex({
-          index: target,
-          animated: true,
-          viewPosition: 0,
-        });
+        // LIST-9: helper bersama — FlashList v2 tidak punya
+        // onScrollToIndexFailed; gagal → offset perkiraan (baris
+        // artis ±75 dp: avatar 50 + padding 24) + retry.
+        scrollToIndexWithFallback(artistsListRef.current, target, 75);
       }
     },
     [artistsIndex],
-  );
-
-  const handleArtistsScrollToIndexFailed = useMemo(
-    () => createScrollToIndexFailedHandler(() => artistsListRef.current),
-    [],
   );
 
   // Detail view: lagu artis terpilih — dulu dihitung INLINE di dalam
   // cabang `if (selectedArtist)` di bawah (filter + sort seluruh
   // `tracks` tiap render, termasuk saat ganti lagu). Sekarang useMemo
   // di level atas (input hanya `tracks` + `selectedArtist`) + handler
-  // tekan stabil ala GenreList — komparator ArtistSongRow (P2) + ini
-  // melengkapi stabilisasi baris detail ArtistList.
+  // tekan stabil (LIST-7) + SongRow memo (LIST-6).
   const filteredSongs = useMemo(() => {
     if (!selectedArtist) return [];
     return tracks
@@ -318,9 +227,49 @@ export const ArtistList = memo(function ArtistList({
       );
   }, [tracks, selectedArtist]);
 
-  const handleSongPress = useCallback(
-    (track: MediaTrack) => onSongPress(track, filteredSongs),
-    [onSongPress, filteredSongs],
+  // LIST-7: onPress stabil via ref (useStableQueuePress) — pola lama
+  // `useCallback((t) => onSongPress(t, filteredSongs),
+  // [onSongPress, filteredSongs])` + arrow renderItem menutup antrean
+  // saat itu; komparator baris detail mengabaikan onPress, jadi antrean
+  // detail bisa basi dengan mekanisme IDENTIK LIST-1.
+  const handleSongPress = useStableQueuePress(onSongPress, filteredSongs);
+
+  // LIST-5: long-press → Song Detail — dulu useRouter + haptics di
+  // dalam ArtistSongRow (per baris); sekarang satu handler stabil dari
+  // induk, diteruskan ke SongRow.
+  const router = useRouter();
+  const handleSongLongPress = useCallback(
+    (track: MediaTrack) => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.push({ pathname: "/song/[id]", params: { id: track.id } });
+    },
+    [router],
+  );
+
+  // LIST-6/7: baris lagu detail kini SongRow (variant artist) — onPress
+  // stabil dari hook + long-press dari induk, diteruskan langsung
+  // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
+  const renderArtistSongItem = useCallback(
+    ({ item }: { item: MediaTrack }) => (
+      <SongRow
+        item={item}
+        variant="artist"
+        isNowPlaying={item.id === currentTrackId}
+        isFavorite={favoriteIds.has(item.id)}
+        colors={colors}
+        onPress={handleSongPress}
+        onLongPress={handleSongLongPress}
+        onToggleFavorite={onToggleFavorite}
+      />
+    ),
+    [
+      currentTrackId,
+      favoriteIds,
+      colors,
+      handleSongPress,
+      handleSongLongPress,
+      onToggleFavorite,
+    ],
   );
 
   // Render detail view (jika artis dipilih)
@@ -352,7 +301,7 @@ export const ArtistList = memo(function ArtistList({
             </Text>
           </TouchableOpacity>
         </View>
-        <FlatList
+        <ScreenList
           data={filteredSongs}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={
@@ -402,16 +351,8 @@ export const ArtistList = memo(function ArtistList({
               </View>
             </View>
           }
-          renderItem={({ item }) => (
-            <ArtistSongRow
-              track={item}
-              isNowPlaying={item.id === currentTrackId}
-              isFavorite={favoriteIds.has(item.id)}
-              onPress={() => handleSongPress(item)}
-              onToggleFavorite={() => onToggleFavorite?.(item.id)}
-              colors={colors}
-            />
-          )}
+          renderItem={renderArtistSongItem}
+          extraData={currentTrackId}
           contentContainerStyle={{ paddingBottom: 100 }}
         />
       </View>
@@ -419,27 +360,27 @@ export const ArtistList = memo(function ArtistList({
   }
 
   // Render main list
+  // LIST-9: daftar tile kini ScreenList (flash-list) — pemisah +
+  // padding kanan strip diteruskan, perilaku sama.
+  const renderArtistRow = useCallback(
+    ({ item }: { item: ArtistItem }) => (
+      <ArtistRow item={item} onPress={setSelectedArtist} colors={colors} />
+    ),
+    [colors],
+  );
+
   return (
     <View style={{ flex: 1 }}>
-      <FlatList
-        ref={artistsListRef}
-        data={enrichedArtists}
+      <ScreenList
+        listRef={artistsListRef}
+        data={sortedArtists}
         keyExtractor={(item) => item.name}
         contentContainerStyle={
           showArtistsSlider
             ? [styles.listContent, { paddingRight: 44 }]
             : styles.listContent
         }
-        renderItem={({ item }) => (
-          <ArtistRow
-            item={item}
-            onPress={setSelectedArtist}
-            colors={colors}
-          />
-        )}
-        // AlphabetSlider (2026-11-30): lompat jauh ke indeks yang belum
-        // terukur gagal diam-diam tanpa handler ini.
-        onScrollToIndexFailed={handleArtistsScrollToIndexFailed}
+        renderItem={renderArtistRow}
         ItemSeparatorComponent={() => (
           <View
             style={[
@@ -532,25 +473,4 @@ const styles = StyleSheet.create({
   // U-P2-04: tanpa `color` — warna teks selalu di-overide inline dengan
   // onPrimary (pickReadable atas primary[500]) di pemakaian style ini.
   playBtnText: { fontFamily: FONT_FAMILY.bold, letterSpacing: 1 },
-
-  songRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-  },
-  songLeading: { width: 30 },
-  songMain: { flex: 1, marginLeft: 10, marginRight: 10 },
-  songTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  songTitle: { fontSize: 15, fontFamily: FONT_FAMILY.semiBold, flex: 1 },
-  songAlbum: { fontSize: 12, fontFamily: FONT_FAMILY.regular, marginTop: 4 },
-  songTrailing: { alignItems: "flex-end" },
-  favBtn: { padding: 5 },
-  duration: {
-    fontSize: 11,
-    marginTop: 4,
-    opacity: 0.6,
-    // U-P2-09: satu font durasi bersama (baris ini dulu tanpa fontFamily).
-    fontFamily: DURATION_FONT_FAMILY,
-  },
 });

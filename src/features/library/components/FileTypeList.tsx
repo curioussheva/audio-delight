@@ -3,7 +3,6 @@ import {
   View,
   Text,
   TouchableOpacity,
-  FlatList,
   StyleSheet,
   Platform,
 } from "react-native";
@@ -15,16 +14,18 @@ import {
   ChevronLeft,
   Play,
   Activity,
-  Heart,
-  Music2,
 } from "lucide-react-native";
 import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
-import { formatTime } from "@/shared/utils/time";
-import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
 import { isLosslessCodec } from "@/shared/utils/audioQuality";
-import QualityBadge from "@/shared/components/ui/QualityBadge";
+import { SongRow } from "@/features/library/components/SongRow";
+import { useStableQueuePress } from "@/features/library/hooks/useStableQueuePress";
+import { ScreenList } from "@/shared/components/ui/ScreenList";
+// Konstanta level modul untuk default favoriteIds — `new Set()` di
+// default param membuat identitas Set baru tiap pemanggilan tanpa
+// argumen, menggagalkan memo default FileTypeList + renderItem.
+const EMPTY_FAVORITE_IDS: Set<string> = new Set();
 
 // ── Codec Metadata (Pristine Mapping) ─────────────────────────────────────────
 // CODEC_CONFIG hanya menyimpan presentasi per codec (warna + label).
@@ -98,102 +99,6 @@ const FileTypeRow = memo(({ item, onPress, colors }: any) => {
   );
 });
 
-// ── FileTypeSongRow (Inside Detail) ───────────────────────────────────────────
-const FileTypeSongRow = memo(
-  ({
-    track,
-    isNowPlaying,
-    isFavorite,
-    onPress,
-    onToggleFavorite,
-    colors,
-  }: any) => {
-    const router = useRouter();
-
-    // U-P2-09: long-press → Song Detail, pola yang sama dengan
-    // ArtistSongRow — dulu hanya ArtistSongRow yang punya jalan ini.
-    const handleLongPress = () => {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.push({ pathname: "/song/[id]", params: { id: track.id } });
-    };
-
-    return (
-    <TouchableOpacity
-      onPress={onPress}
-      onLongPress={handleLongPress}
-      activeOpacity={0.7}
-      style={[
-        styles.songRow,
-        isNowPlaying && { backgroundColor: `${colors.primary[500]}10` },
-      ]}
-    >
-      <View style={styles.songLeading}>
-        <Music2
-          size={18}
-          color={isNowPlaying ? colors.primary[500] : colors.text.disabled}
-        />
-      </View>
-
-      <View style={styles.songMain}>
-        <View style={styles.songTitleRow}>
-          <Text
-            style={[
-              styles.songTitle,
-              {
-                color: isNowPlaying ? colors.primary[500] : colors.text.primary,
-              },
-            ]}
-            numberOfLines={1}
-          >
-            {track.title}
-          </Text>
-          <QualityBadge
-            sampleRate={track.sampleRate}
-            bitDepth={track.bitDepth}
-            codec={track.codec}
-          />
-        </View>
-        <Text style={[styles.songSub, { color: colors.text.tertiary }]}>
-          {track.artist} •{" "}
-          {/* Tanpa data jangan klaim terukur (U-P1-05): dulu sampleRate
-              kosong tampil "44.1kHz". */}
-          {track.sampleRate
-            ? `${Math.round(track.sampleRate / 1000)}kHz`
-            : "-"}
-        </Text>
-      </View>
-
-      <View style={styles.songTrailing}>
-        <TouchableOpacity onPress={onToggleFavorite} style={{ padding: 4 }}>
-          <Heart
-            size={16}
-            color={isFavorite ? colors.status.error : colors.text.disabled}
-            fill={isFavorite ? colors.status.error : "transparent"}
-          />
-        </TouchableOpacity>
-        <Text style={[styles.duration, { color: colors.text.disabled }]}>
-          {formatTime(track.duration)}
-        </Text>
-      </View>
-    </TouchableOpacity>
-    );
-  },
-  // Komparator kustom ala GenreSongRow/SongListItem: callback diabaikan
-  // (dulu onPress + onToggleFavorite keduanya arrow inline di renderItem
-  // detail view, membatalkan memo default). Field tampil ikut
-  // dibandingkan supaya update metadata/enrichment tetap tampil.
-  (prev, next) =>
-    prev.track.id === next.track.id &&
-    prev.track.title === next.track.title &&
-    prev.track.artist === next.track.artist &&
-    prev.track.album === next.track.album &&
-    prev.track.duration === next.track.duration &&
-    prev.track.codec === next.track.codec &&
-    prev.isNowPlaying === next.isNowPlaying &&
-    prev.isFavorite === next.isFavorite &&
-    prev.colors === next.colors,
-);
-
 // memo (audit Library 2026-11-22): komparator default cukup — props
 // dari library.tsx stabil (array useMemo + primitif + useCallback +
 // Set favorit useMemo), `colors` dari useTheme() internal (objek tema
@@ -203,7 +108,7 @@ export const FileTypeList = memo(function FileTypeList({
   fileTypes,
   tracks,
   currentTrackId,
-  favoriteIds = new Set(),
+  favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
   onToggleFavorite,
 }: any) {
@@ -225,19 +130,58 @@ export const FileTypeList = memo(function FileTypeList({
     );
   }, [tracks, selectedType]);
 
-  // Handler stabil per lagu (pola GenreList): identitas hanya berubah
-  // bila antrean/detail berubah.
-  const handleSongPress = useCallback(
-    (track: any) => onSongPress(track, filteredSongs),
-    [onSongPress, filteredSongs],
+  // LIST-7: onPress stabil via ref (useStableQueuePress) — pola lama
+  // `useCallback((t) => onSongPress(t, filteredSongs),
+  // [onSongPress, filteredSongs])` + arrow renderItem menutup antrean
+  // saat itu; komparator baris detail mengabaikan onPress, jadi antrean
+  // detail bisa basi dengan mekanisme IDENTIK LIST-1.
+  const handleSongPress = useStableQueuePress(onSongPress, filteredSongs);
+
+  // LIST-5: long-press → Song Detail — dulu useRouter + haptics di
+  // dalam FileTypeSongRow (per baris); sekarang satu handler stabil
+  // dari induk, diteruskan ke SongRow.
+  const router = useRouter();
+  const handleSongLongPress = useCallback(
+    (track: any) => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.push({ pathname: "/song/[id]", params: { id: track.id } });
+    },
+    [router],
+  );
+
+  // LIST-6/7: baris lagu detail kini SongRow (variant filetype) —
+  // onPress stabil dari hook + long-press dari induk, diteruskan
+  // langsung (tanpa arrow inline) supaya komparator referensi
+  // SongRow hidup.
+  const renderFileTypeSongItem = useCallback(
+    ({ item }: { item: any }) => (
+      <SongRow
+        item={item}
+        variant="filetype"
+        isNowPlaying={item.id === currentTrackId}
+        isFavorite={favoriteIds.has(item.id)}
+        colors={colors}
+        onPress={handleSongPress}
+        onLongPress={handleSongLongPress}
+        onToggleFavorite={onToggleFavorite}
+      />
+    ),
+    [
+      currentTrackId,
+      favoriteIds,
+      colors,
+      handleSongPress,
+      handleSongLongPress,
+      onToggleFavorite,
+    ],
   );
 
   if (!selectedType) {
     return (
-      <FlatList
+      <ScreenList
         data={fileTypes}
-        keyExtractor={(item) => item.codec}
-        renderItem={({ item }) => (
+        keyExtractor={(item: any) => item.codec}
+        renderItem={({ item }: { item: any }) => (
           <FileTypeRow item={item} onPress={setSelectedType} colors={colors} />
         )}
         contentContainerStyle={{ paddingBottom: 120, paddingTop: 10 }}
@@ -308,19 +252,11 @@ export const FileTypeList = memo(function FileTypeList({
         </TouchableOpacity>
       </View>
 
-      <FlatList
+      <ScreenList
         data={filteredSongs}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <FileTypeSongRow
-            track={item}
-            isNowPlaying={item.id === currentTrackId}
-            isFavorite={favoriteIds.has(item.id)}
-            onPress={() => handleSongPress(item)}
-            onToggleFavorite={() => onToggleFavorite?.(item.id)}
-            colors={colors}
-          />
-        )}
+        renderItem={renderFileTypeSongItem}
+        extraData={currentTrackId}
         contentContainerStyle={{ paddingBottom: 150 }}
       />
     </View>
@@ -391,23 +327,4 @@ const styles = StyleSheet.create({
   // U-P2-04: tanpa `color` — warna teks selalu di-overide inline dengan
   // onPrimary (pickReadable atas primary[500]) di pemakaian style ini.
   playAllText: { fontFamily: FONT_FAMILY.bold, fontSize: 15 },
-
-  songRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-  },
-  songLeading: { width: 32 },
-  songMain: { flex: 1, paddingRight: 10 },
-  songTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  songTitle: { fontSize: 15, fontFamily: FONT_FAMILY.semiBold, flexShrink: 1 },
-  songSub: { fontSize: 11, fontFamily: FONT_FAMILY.regular, marginTop: 2 },
-  songTrailing: { alignItems: "flex-end", gap: 4 },
-  duration: {
-    fontSize: 10,
-    opacity: 0.6,
-    // U-P2-09: satu font durasi bersama.
-    fontFamily: DURATION_FONT_FAMILY,
-  },
 });

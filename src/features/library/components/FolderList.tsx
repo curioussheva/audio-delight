@@ -3,7 +3,6 @@ import {
   View,
   Text,
   TouchableOpacity,
-  FlatList,
   StyleSheet,
   Platform,
 } from "react-native";
@@ -15,25 +14,28 @@ import {
   ChevronRight,
   ChevronLeft,
   Play,
-  AudioLines,
-  FileAudio,
-  Heart,
 } from "lucide-react-native";
 import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
-import { formatTime } from "@/shared/utils/time";
-import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
-import QualityBadge from "@/shared/components/ui/QualityBadge";
+import { AlphabetSlider } from "@/features/library/components/AlphabetSlider";
+import { scrollToIndexWithFallback } from "@/features/library/utils/scrollToIndexFallback";
+import { SongRow } from "@/features/library/components/SongRow";
+import { useStableQueuePress } from "@/features/library/hooks/useStableQueuePress";
 import {
-  AlphabetSlider,
-  createScrollToIndexFailedHandler,
-} from "@/features/library/components/AlphabetSlider";
+  ScreenList,
+  type ScrollableListHandle,
+} from "@/shared/components/ui/ScreenList";
 import {
   ALPHABET_MIN_ITEMS,
   buildAlphabetIndex,
   resolveLetterTarget,
 } from "@/features/library/utils/alphabetIndex";
+
+// Konstanta level modul untuk default favoriteIds — `new Set()` di
+// default param membuat identitas Set baru tiap pemanggilan tanpa
+// argumen, menggagalkan memo default FolderList + renderItem.
+const EMPTY_FAVORITE_IDS: Set<string> = new Set();
 
 // ── Path Formatter ──────────────────────────────────────────────────────────
 const getReadablePath = (path: string) => {
@@ -99,99 +101,6 @@ const FolderRow = memo(({ item, onPress, colors }: any) => {
   );
 });
 
-// ── FolderSongRow (Inside Folder) ─────────────────────────────────────────────
-const FolderSongRow = memo(
-  ({
-    track,
-    isNowPlaying,
-    isFavorite,
-    onPress,
-    onToggleFavorite,
-    colors,
-  }: any) => {
-    const router = useRouter();
-
-    // U-P2-09: long-press → Song Detail, pola yang sama dengan
-    // ArtistSongRow — dulu hanya ArtistSongRow yang punya jalan ini.
-    const handleLongPress = () => {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.push({ pathname: "/song/[id]", params: { id: track.id } });
-    };
-
-    return (
-    <TouchableOpacity
-      onPress={onPress}
-      onLongPress={handleLongPress}
-      activeOpacity={0.7}
-      style={[
-        styles.songRow,
-        isNowPlaying && { backgroundColor: `${colors.primary[500]}10` },
-      ]}
-    >
-      <View style={styles.songLeading}>
-        {isNowPlaying ? (
-          <AudioLines size={18} color={colors.primary[500]} />
-        ) : (
-          <FileAudio size={18} color={colors.text.disabled} strokeWidth={1.5} />
-        )}
-      </View>
-
-      <View style={styles.songMain}>
-        <View style={styles.songTitleRow}>
-          <Text
-            style={[
-              styles.songTitle,
-              {
-                color: isNowPlaying ? colors.primary[500] : colors.text.primary,
-              },
-            ]}
-            numberOfLines={1}
-          >
-            {track.title || track.filename}
-          </Text>
-          <QualityBadge
-            sampleRate={track.sampleRate}
-            bitDepth={track.bitDepth}
-            codec={track.codec}
-          />
-        </View>
-        <Text style={[styles.songSub, { color: colors.text.tertiary }]}>
-          {track.artist} • {track.codec?.toUpperCase()}{" "}
-          {track.bitDepth ? `${track.bitDepth}bit` : ""}
-        </Text>
-      </View>
-
-      <View style={styles.songTrailing}>
-        <TouchableOpacity onPress={onToggleFavorite} style={{ padding: 4 }}>
-          <Heart
-            size={16}
-            color={isFavorite ? colors.status.error : colors.text.disabled}
-            fill={isFavorite ? colors.status.error : "transparent"}
-          />
-        </TouchableOpacity>
-        <Text style={[styles.duration, { color: colors.text.disabled }]}>
-          {formatTime(track.duration)}
-        </Text>
-      </View>
-    </TouchableOpacity>
-    );
-  },
-  // Komparator kustom ala GenreSongRow/SongListItem: callback diabaikan
-  // (dulu onPress + onToggleFavorite keduanya arrow inline di renderItem
-  // detail view, membatalkan memo default). Field tampil ikut
-  // dibandingkan supaya update metadata/enrichment tetap tampil.
-  (prev, next) =>
-    prev.track.id === next.track.id &&
-    prev.track.title === next.track.title &&
-    prev.track.artist === next.track.artist &&
-    prev.track.album === next.track.album &&
-    prev.track.duration === next.track.duration &&
-    prev.track.codec === next.track.codec &&
-    prev.isNowPlaying === next.isNowPlaying &&
-    prev.isFavorite === next.isFavorite &&
-    prev.colors === next.colors,
-);
-
 // memo (audit Library 2026-11-22): komparator default cukup — props
 // dari library.tsx stabil (array useMemo + primitif + useCallback +
 // Set favorit useMemo), `colors` dari useTheme() internal (objek tema
@@ -201,7 +110,7 @@ export const FolderList = memo(function FolderList({
   folders,
   tracks,
   currentTrackId,
-  favoriteIds = new Set(),
+  favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
   onToggleFavorite,
 }: any) {
@@ -221,11 +130,49 @@ export const FolderList = memo(function FolderList({
     return (tracks ?? []).filter((t) => t.folder === selectedFolder.path);
   }, [tracks, selectedFolder]);
 
-  // Handler stabil per lagu (pola GenreList): identitas hanya berubah
-  // bila antrean/detail berubah.
-  const handleSongPress = useCallback(
-    (track: any) => onSongPress(track, filteredSongs),
-    [onSongPress, filteredSongs],
+  // LIST-7: onPress stabil via ref (useStableQueuePress) — pola lama
+  // `useCallback((t) => onSongPress(t, filteredSongs),
+  // [onSongPress, filteredSongs])` + arrow renderItem menutup antrean
+  // saat itu; komparator baris detail mengabaikan onPress, jadi antrean
+  // detail bisa basi dengan mekanisme IDENTIK LIST-1.
+  const handleSongPress = useStableQueuePress(onSongPress, filteredSongs);
+
+  // LIST-5: long-press → Song Detail — dulu useRouter + haptics di
+  // dalam FolderSongRow (per baris); sekarang satu handler stabil dari
+  // induk, diteruskan ke SongRow.
+  const router = useRouter();
+  const handleSongLongPress = useCallback(
+    (track: any) => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.push({ pathname: "/song/[id]", params: { id: track.id } });
+    },
+    [router],
+  );
+
+  // LIST-6/7: baris lagu detail kini SongRow (variant folder) — onPress
+  // stabil dari hook + long-press dari induk, diteruskan langsung
+  // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
+  const renderFolderSongItem = useCallback(
+    ({ item }: { item: any }) => (
+      <SongRow
+        item={item}
+        variant="folder"
+        isNowPlaying={item.id === currentTrackId}
+        isFavorite={favoriteIds.has(item.id)}
+        colors={colors}
+        onPress={handleSongPress}
+        onLongPress={handleSongLongPress}
+        onToggleFavorite={onToggleFavorite}
+      />
+    ),
+    [
+      currentTrackId,
+      favoriteIds,
+      colors,
+      handleSongPress,
+      handleSongLongPress,
+      onToggleFavorite,
+    ],
   );
 
   // ── AlphabetSlider (2026-11-30) ──────────────────────────────────────
@@ -233,7 +180,7 @@ export const FolderList = memo(function FolderList({
   // slider alfabetis valid. Tanpa loadMore: folder dihitung dari halaman
   // termuat; huruf yang belum ada di situ langsung clamp ke huruf
   // terdekat (tidak pernah lompat ke folder yang salah).
-  const foldersListRef = useRef<FlatList>(null);
+  const foldersListRef = useRef<ScrollableListHandle | null>(null);
   const foldersIndex = useMemo(
     () =>
       buildAlphabetIndex<{ name: string }>(folders ?? [], (f) => f.name ?? ""),
@@ -246,29 +193,23 @@ export const FolderList = memo(function FolderList({
     (letter: string) => {
       const target = resolveLetterTarget(foldersIndex, letter);
       if (target !== null) {
-        foldersListRef.current?.scrollToIndex({
-          index: target,
-          animated: true,
-          viewPosition: 0,
-        });
+        // LIST-9: helper bersama — FlashList v2 tidak punya
+        // onScrollToIndexFailed; gagal → offset perkiraan (baris
+        // folder ±80 dp: ikon 48 + padding 32) + retry.
+        scrollToIndexWithFallback(foldersListRef.current, target, 80);
       }
     },
     [foldersIndex],
   );
 
-  const handleFoldersScrollToIndexFailed = useMemo(
-    () => createScrollToIndexFailedHandler(() => foldersListRef.current),
-    [],
-  );
-
   if (!selectedFolder) {
     return (
       <View style={{ flex: 1 }}>
-        <FlatList
-          ref={foldersListRef}
+        <ScreenList
+          listRef={foldersListRef}
           data={folders}
-          keyExtractor={(item) => item.path}
-          renderItem={({ item }) => (
+          keyExtractor={(item: any) => item.path}
+          renderItem={({ item }: { item: any }) => (
             <FolderRow item={item} onPress={setSelectedFolder} colors={colors} />
           )}
           contentContainerStyle={{
@@ -276,9 +217,6 @@ export const FolderList = memo(function FolderList({
             paddingTop: 10,
             paddingRight: showFoldersSlider ? 28 : 0,
           }}
-          // AlphabetSlider (2026-11-30): lompat jauh ke indeks yang
-          // belum terukur gagal diam-diam tanpa handler ini.
-          onScrollToIndexFailed={handleFoldersScrollToIndexFailed}
           ItemSeparatorComponent={() => (
             <View
               style={[
@@ -369,19 +307,11 @@ export const FolderList = memo(function FolderList({
         </TouchableOpacity>
       </View>
 
-      <FlatList
+      <ScreenList
         data={filteredSongs}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <FolderSongRow
-            track={item}
-            isNowPlaying={item.id === currentTrackId}
-            isFavorite={favoriteIds.has(item.id)}
-            onPress={() => handleSongPress(item)}
-            onToggleFavorite={() => onToggleFavorite?.(item.id)}
-            colors={colors}
-          />
-        )}
+        renderItem={renderFolderSongItem}
+        extraData={currentTrackId}
         contentContainerStyle={{ paddingBottom: 150 }}
       />
     </View>
@@ -453,23 +383,4 @@ const styles = StyleSheet.create({
   // U-P2-04: tanpa `color` — warna teks selalu di-overide inline dengan
   // onPrimary (pickReadable atas primary[500]) di pemakaian style ini.
   playAllText: { fontFamily: FONT_FAMILY.bold, fontSize: 15 },
-
-  songRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-  },
-  songLeading: { width: 32 },
-  songMain: { flex: 1, paddingRight: 10 },
-  songTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  songTitle: { fontSize: 14, fontFamily: FONT_FAMILY.semiBold, flexShrink: 1 },
-  songSub: { fontSize: 11, fontFamily: FONT_FAMILY.regular, marginTop: 2 },
-  songTrailing: { alignItems: "flex-end", gap: 4 },
-  duration: {
-    fontSize: 10,
-    opacity: 0.6,
-    // U-P2-09: satu font durasi bersama.
-    fontFamily: DURATION_FONT_FAMILY,
-  },
 });

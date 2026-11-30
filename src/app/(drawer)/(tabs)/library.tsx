@@ -15,7 +15,6 @@ import {
   Keyboard,
   RefreshControl,
 } from "react-native";
-import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
@@ -73,7 +72,9 @@ import { SearchInput } from "@/shared/components/ui/SearchInput";
 import { useToastStore } from "@/shared/store/toastStore";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import { parseHex } from "@/shared/utils/contrast";
-import { SongListItem } from "@/features/library/components/SongListItem";
+import { SongRow } from "@/features/library/components/SongRow";
+import { ScreenList } from "@/shared/components/ui/ScreenList";
+import type { ScrollableListHandle } from "@/shared/components/ui/ScreenList";
 import { EmptyLibrary } from "@/features/library/components/EmptyLibrary";
 import { LibraryScanner } from "@/features/library/api/scanner";
 import { LibraryTabBar } from "@/features/library/components/LibraryTabBar";
@@ -83,6 +84,7 @@ import { GenreList } from "@/features/library/components/GenreList";
 import { FolderList } from "@/features/library/components/FolderList";
 import { FileTypeList } from "@/features/library/components/FileTypeList";
 import { AlphabetSlider } from "@/features/library/components/AlphabetSlider";
+import { scrollToIndexWithFallback } from "@/features/library/utils/scrollToIndexFallback";
 import {
   ALPHABET_MIN_ITEMS,
   buildAlphabetIndex,
@@ -128,7 +130,7 @@ const songKeyExtractor = (item: Song) => item.id;
 // (total buffer = 2× drawDistance); default vendor 250.
 //
 // ANGKA TERVERIFIKASI (bukan tebakan):
-// - Baris SongListItem ±77dp — dari styles: konten tertinggi ±53dp
+// - Baris SongRow ±77dp — dari styles: konten tertinggi ±53dp
 //   (artwork 48 + marginTop 2, atau 3 baris teks ±19+15+13 + gap 3×2)
 //   + paddingVertical 20 + marginVertical 4.
 // - Viewport daftar ±560dp — layar POCO M6 360×800dp dikurangi header,
@@ -150,7 +152,7 @@ const songKeyExtractor = (item: Song) => item.id;
 // teks yang harus di-mount thread JS; app ini sudah melawan stall thread
 // JS (freeze: fling + playback; 2 lag terbesar logcat-6 dari drag slider;
 // logcat-7 kembali ≥10 dtk di tengah badai fling). 100 baris = 100
-// SongListItem + fetch artwork sekaligus di thread JS — ini eksperimen,
+// SongRow + fetch artwork sekaligus di thread JS — ini eksperimen,
 // bukan nilai aman. Kalau HP terasa lebih berat atau freeze memburuk,
 // tersangka pertama adalah nilai ini — TANGGA FALLBACK: 1650 (≈50 baris)
 // → 500 (≈20 baris) → 350.
@@ -825,7 +827,7 @@ export default function LibraryScreen() {
   // alfabetis selalu valid di tab ini — tidak perlu gerbang sort.
   // Indeks dihitung dari filteredSource (daftar TAMPIL: ikut filter
   // Lossless/Hi-Res + hasil pencarian SQL, keduanya tetap urut judul).
-  const songsListRef = useRef<FlashListRef<MediaTrack> | null>(null);
+  const songsListRef = useRef<ScrollableListHandle | null>(null);
   const songsIndex = useMemo(
     () => buildAlphabetIndex(filteredSource, (t) => t.title ?? ""),
     [filteredSource],
@@ -835,26 +837,10 @@ export default function LibraryScreen() {
   const [pendingLetter, setPendingLetter] = useState<string | null>(null);
 
   const scrollSongsToIndex = useCallback((targetIndex: number) => {
-    const list = songsListRef.current;
-    if (!list) return;
-    // FlashList v2 TIDAK punya onScrollToIndexFailed — scrollToIndex
-    // mengembalikan promise: gagal (indeks belum terukur) → lompat ke
-    // offset perkiraan (baris lagu ±72 dp: artwork 48 + padding 20 +
-    // margin 4) lalu coba sekali lagi.
-    list
-      .scrollToIndex({ index: targetIndex, animated: true, viewPosition: 0 })
-      .catch(() => {
-        list.scrollToOffset({ offset: targetIndex * 72, animated: false });
-        setTimeout(() => {
-          list
-            .scrollToIndex({
-              index: targetIndex,
-              animated: false,
-              viewPosition: 0,
-            })
-            .catch(() => {});
-        }, 100);
-      });
+    // LIST-9: helper bersama (dulu inline di sini) — FlashList v2
+    // TIDAK punya onScrollToIndexFailed; gagal → offset perkiraan
+    // (baris lagu ±72 dp: artwork 48 + padding 20 + margin 4) + retry.
+    scrollToIndexWithFallback(songsListRef.current, targetIndex, 72);
   }, []);
 
   const handleSongsLetter = useCallback(
@@ -991,8 +977,8 @@ export default function LibraryScreen() {
     switch (activeTab) {
       case "song":
         return (
-          <FlashList
-            ref={songsListRef}
+          <ScreenList
+            listRef={songsListRef}
             data={filteredSource}
             keyExtractor={songKeyExtractor}
             contentContainerStyle={songsListContentStyle}
@@ -1106,7 +1092,8 @@ export default function LibraryScreen() {
 
   // LIST-1: onPress stabil via ref — dulu renderSongItem memakai arrow
   // inline yang menutup `filteredSource`/`selectedSongs`, tapi komparator
-  // SongListItem mengabaikan onPress, jadi baris yang sama (id sama)
+  // SongRow (dulu SongListItem) mengabaikan onPress, jadi baris yang sama
+  // (id sama)
   // tetap memakai closure lama setelah filter/playlist berganti → ketuk
   // lagu memutar dengan antrean LAMA. Sekarang handler stabil (identitas
   // hanya berubah bila handleSongPress berubah) dan membaca sumber
@@ -1124,7 +1111,7 @@ export default function LibraryScreen() {
     [handleSongPress],
   );
 
-  // LIST-5: long-press → Song Detail — dulu di dalam SongListItem
+  // LIST-5: long-press → Song Detail — dulu di dalam SongRow
   // (useRouter per baris); sekarang satu handler stabil dari induk.
   const handleSongLongPress = useCallback(
     (song: Song) => {
@@ -1164,7 +1151,7 @@ export default function LibraryScreen() {
 
   const renderSongItem = useCallback(
     ({ item }: { item: Song }) => (
-      <SongListItem
+      <SongRow
         item={item as any}
         isNowPlaying={currentSongId === item.id}
         isFavorite={isFavorite(item.id)}
@@ -1188,7 +1175,7 @@ export default function LibraryScreen() {
 
   const renderPlaylistSongItem = useCallback(
     ({ item }: { item: Song }) => (
-      <SongListItem
+      <SongRow
         item={item as any}
         isNowPlaying={currentSongId === item.id}
         isFavorite={isFavorite(item.id)}
@@ -1202,8 +1189,8 @@ export default function LibraryScreen() {
         // "Lagu Disukai" + smart playlist bukan playlist, jadi tidak
         // ada hapus item. `handleRemoveSong` (useCallback) diteruskan
         // LANGSUNG, bukan arrow inline: identitasnya stabil selama
-        // playlist tidak berganti, jadi komparator kustom SongListItem
-        // tidak batal — dulu `() => void handleRemoveSong(item)` baru
+        // playlist tidak berganti, jadi komparator SongRow tidak
+        // batal — dulu `() => void handleRemoveSong(item)` baru
         // tiap render dan selalu menggagalkan komparator. Pola yang
         // sama sudah dipakai layar drawer Playlist. (Alternatif yang
         // TIDAK dipakai: mengeluarkan onRemove dari komparator —

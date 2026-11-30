@@ -142,15 +142,17 @@ describe("AlphabetSlider — properti sumber komponen", () => {
 describe("AlphabetSlider — wiring tab Songs (library.tsx)", () => {
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
 
-  it("indeks dari filteredSource (judul) + ambang tampil + ref FlashList", () => {
+  it("indeks dari filteredSource (judul) + ambang tampil + ref ScreenList", () => {
     expect(library).toContain(
-      'buildAlphabetIndex(filteredSource, (t) => t.title ?? "")',
+      'buildAlphabetIndex(filteredSource, (t) => t.title ?? ""',
     );
     expect(library).toContain(
       "activeTab === \"song\" && filteredSource.length > ALPHABET_MIN_ITEMS",
     );
+    // LIST-9 (item 16): daftar songs kini ScreenList — ref-nya
+    // ScrollableListHandle, bukan FlashListRef.
     expect(library).toContain(
-      "const songsListRef = useRef<FlashListRef<MediaTrack> | null>(null);",
+      "const songsListRef = useRef<ScrollableListHandle | null>(null);",
     );
     expect(library).toContain("<AlphabetSlider");
   });
@@ -161,13 +163,17 @@ describe("AlphabetSlider — wiring tab Songs (library.tsx)", () => {
     expect(library).toContain("exactLetterTarget(songsIndex, pendingLetter)");
   });
 
-  it("FlashList v2: tanpa onScrollToIndexFailed — fallback via promise catch", () => {
+  it("FlashList v2: tanpa onScrollToIndexFailed — fallback via helper bersama", () => {
     // FlashListProps v2 tidak punya prop itu; lompat gagal ditangani
-    // .catch() di scrollSongsToIndex (offset perkiraan + retry).
+    // helper scrollToIndexWithFallback (dulu .catch() inline di
+    // scrollSongsToIndex — offset perkiraan + retry; kini di
+    // utils/scrollToIndexFallback.ts, diuji langsung di listShared).
     expect(library).not.toContain(
       "onScrollToIndexFailed={handleSongsScrollToIndexFailed}",
     );
-    expect(library).toContain(".catch(() => {");
+    expect(library).toContain(
+      "scrollToIndexWithFallback(songsListRef.current, targetIndex, 72)",
+    );
     expect(library).toContain("paddingRight: showSongsSlider ? 40 : 12");
   });
 });
@@ -181,9 +187,10 @@ describe("AlphabetSlider — wiring tab Album/Artist/Folder", () => {
       'buildAlphabetIndex(albums, (a) => a.name ?? "")',
     );
     expect(src).toContain("albums.length > ALPHABET_MIN_ITEMS");
-    expect(src).toContain(
-      "createScrollToIndexFailedHandler(() => albumsListRef.current, COLS)",
-    );
+    // LIST-9 (item 16): fallback kini helper bersama (grid 2 kolom —
+    // offset perkiraan per baris, TILE_SIZE + 60).
+    expect(src).toContain("scrollToIndexWithFallback(");
+    expect(src).toContain("TILE_SIZE + 60,");
     expect(src).toContain("<AlphabetSlider");
   });
 
@@ -191,10 +198,11 @@ describe("AlphabetSlider — wiring tab Album/Artist/Folder", () => {
     const src = readSource(
       "../../../features/library/components/ArtistList.tsx",
     );
+    // LIST-8 (item 16): `enrichedArtists` (salah nama) jadi `sortedArtists`.
     expect(src).toContain(
-      'buildAlphabetIndex(enrichedArtists, (a) => a.name ?? "")',
+      'buildAlphabetIndex(sortedArtists, (a) => a.name ?? "")',
     );
-    expect(src).toContain("enrichedArtists.length > ALPHABET_MIN_ITEMS");
+    expect(src).toContain("sortedArtists.length > ALPHABET_MIN_ITEMS");
     expect(src).toContain("paddingRight: 44");
     expect(src).toContain("<AlphabetSlider");
   });

@@ -4,7 +4,6 @@ import {
   View,
   Text,
   TouchableOpacity,
-  FlatList,
   StyleSheet,
   Platform,
 } from "react-native";
@@ -15,9 +14,10 @@ import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import type { MediaTrack } from "../store/libraryStore";
+import { SongRow } from "@/features/library/components/SongRow";
+import { useStableQueuePress } from "@/features/library/hooks/useStableQueuePress";
+import { ScreenList } from "@/shared/components/ui/ScreenList";
 import { formatTime } from "@/shared/utils/time";
-import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
-import QualityBadge from "@/shared/components/ui/QualityBadge";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface GenreItem {
@@ -33,6 +33,11 @@ interface GenreListProps {
   onSongPress: (track: MediaTrack, queue: MediaTrack[]) => void;
   onToggleFavorite?: (id: string) => void;
 }
+
+// Konstanta level modul untuk default favoriteIds — `new Set()` di
+// default param membuat identitas Set baru tiap pemanggilan tanpa
+// argumen, menggagalkan memo default GenreList + renderItem.
+const EMPTY_FAVORITE_IDS: Set<string> = new Set();
 
 // ── Color helper ──────────────────────────────────────────────────────────────
 // U-P2-04: palet genre diukur kontrasnya (rumus contrastRatio repo) —
@@ -114,140 +119,6 @@ const GenreRow = memo(
   (prev, next) =>
     prev.item.name === next.item.name &&
     prev.item.count === next.item.count &&
-    prev.colors === next.colors,
-);
-
-// ── GenreSongRow ──────────────────────────────────────────────────────────────
-const GenreSongRow = memo(
-  ({
-    track,
-    isNowPlaying,
-    isFavorite,
-    onPress,
-    onToggleFavorite,
-    colors,
-  }: {
-    track: MediaTrack;
-    isNowPlaying: boolean;
-    isFavorite: boolean;
-    onPress: () => void;
-    onToggleFavorite?: () => void;
-    colors: any;
-  }) => {
-    const handlePress = useCallback(() => {
-      if (Platform.OS !== "web")
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      onPress();
-    }, [onPress]);
-
-    const router = useRouter();
-
-    // U-P2-09: long-press → Song Detail, pola yang sama dengan
-    // ArtistSongRow — dulu hanya ArtistSongRow yang punya jalan ini.
-    const handleLongPress = useCallback(() => {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.push({ pathname: "/song/[id]", params: { id: track.id } });
-    }, [router, track.id]);
-
-    const handleFav = useCallback(() => {
-      if (Platform.OS !== "web")
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      onToggleFavorite?.();
-    }, [onToggleFavorite]);
-
-    return (
-      <TouchableOpacity
-        onPress={handlePress}
-        onLongPress={handleLongPress}
-        activeOpacity={0.6}
-        style={[
-          styles.songRow,
-          isNowPlaying && { backgroundColor: colors.background.tertiary },
-        ]}
-      >
-        <View
-          style={[
-            styles.songIcon,
-            {
-              backgroundColor: isNowPlaying
-                ? `${colors.primary[500]}20`
-                : colors.background.secondary,
-            },
-          ]}
-        >
-          <Ionicons
-            name={isNowPlaying ? "stats-chart" : "musical-note"}
-            size={18}
-            color={isNowPlaying ? colors.primary[500] : colors.text.tertiary}
-          />
-        </View>
-
-        <View style={styles.songInfo}>
-          <View style={styles.titleRow}>
-            <Text
-              style={[
-                styles.songTitle,
-                {
-                  color: isNowPlaying
-                    ? colors.primary[500]
-                    : colors.text.primary,
-                },
-              ]}
-              numberOfLines={1}
-              ellipsizeMode="tail"
-            >
-              {track.title}
-            </Text>
-            {(track.sampleRate || track.codec) && (
-              <QualityBadge
-                sampleRate={track.sampleRate}
-                bitDepth={track.bitDepth}
-                codec={track.codec}
-              />
-            )}
-          </View>
-          <Text
-            style={[styles.songSub, { color: colors.text.secondary }]}
-            numberOfLines={1}
-          >
-            {track.artist || "Unknown Artist"}
-            {track.album ? ` · ${track.album}` : ""}
-          </Text>
-        </View>
-
-        <View style={styles.rightActions}>
-          {onToggleFavorite && (
-            <TouchableOpacity
-              onPress={handleFav}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-            >
-              <Ionicons
-                name={isFavorite ? "heart" : "heart-outline"}
-                size={18}
-                color={isFavorite ? colors.status.error : colors.text.tertiary}
-              />
-            </TouchableOpacity>
-          )}
-          <Text
-            style={[
-              styles.duration,
-              {
-                color: colors.text.disabled,
-                // U-P2-09: satu font durasi bersama (dulu "Courier New").
-                fontFamily: DURATION_FONT_FAMILY,
-              },
-            ]}
-          >
-            {formatTime(track.duration || 0)}
-          </Text>
-        </View>
-      </TouchableOpacity>
-    );
-  },
-  (prev, next) =>
-    prev.track.id === next.track.id &&
-    prev.isNowPlaying === next.isNowPlaying &&
-    prev.isFavorite === next.isFavorite &&
     prev.colors === next.colors,
 );
 
@@ -346,14 +217,14 @@ const GenreDetailHeader = memo(
 // memo (audit Library 2026-11-22): komparator default cukup — props
 // dari library.tsx stabil (array useMemo + primitif + useCallback +
 // Set favorit useMemo), `colors` dari useTheme() internal (objek tema
-// statis ALL_THEMES). Baris lagu sudah dilindungi komparator kustom
-// (GenreSongRow) — memo ini melindungi komponen utamanya saat ganti
+// statis ALL_THEMES). Baris lagu sudah dilindungi komparator referensi
+// (SongRow) — memo ini melindungi komponen utamanya saat ganti
 // lagu. Tanpa memo, tiap ganti lagu ikut me-render ulang daftar.
 export const GenreList = memo(function GenreList({
   genres,
   tracks,
   currentTrackId,
-  favoriteIds = new Set(),
+  favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
   onToggleFavorite,
 }: GenreListProps) {
@@ -387,9 +258,61 @@ export const GenreList = memo(function GenreList({
   const handlePlayAll = useCallback(() => {
     if (filteredSongs.length > 0) onSongPress(filteredSongs[0], filteredSongs);
   }, [filteredSongs, onSongPress]);
-  const handleSongPress = useCallback(
-    (track: MediaTrack) => onSongPress(track, filteredSongs),
-    [filteredSongs, onSongPress],
+  // LIST-7: onPress stabil via ref (useStableQueuePress) — pola lama
+  // `useCallback((t) => onSongPress(t, filteredSongs),
+  // [filteredSongs, onSongPress])` + arrow renderItem menutup antrean
+  // saat itu; komparator GenreSongRow mengabaikan onPress, jadi antrean
+  // detail bisa basi dengan mekanisme IDENTIK LIST-1.
+  const handleSongPress = useStableQueuePress(onSongPress, filteredSongs);
+
+  // LIST-5: long-press → Song Detail — dulu useRouter + haptics di
+  // dalam GenreSongRow (per baris); sekarang satu handler stabil dari
+  // induk, diteruskan ke SongRow.
+  const router = useRouter();
+  const handleSongLongPress = useCallback(
+    (track: MediaTrack) => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.push({ pathname: "/song/[id]", params: { id: track.id } });
+    },
+    [router],
+  );
+
+  // LIST-6/7: baris lagu detail kini SongRow (variant genre) — onPress
+  // stabil dari hook + long-press dari induk, diteruskan langsung
+  // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
+  const renderGenreSongItem = useCallback(
+    ({ item }: { item: MediaTrack }) => (
+      <SongRow
+        item={item}
+        variant="genre"
+        isNowPlaying={item.id === currentTrackId}
+        isFavorite={favoriteIds.has(item.id)}
+        colors={colors}
+        onPress={handleSongPress}
+        onLongPress={handleSongLongPress}
+        onToggleFavorite={onToggleFavorite}
+      />
+    ),
+    [
+      currentTrackId,
+      favoriteIds,
+      colors,
+      handleSongPress,
+      handleSongLongPress,
+      onToggleFavorite,
+    ],
+  );
+
+  const renderGenreRow = useCallback(
+    ({ item }: { item: GenreItem }) => (
+      <GenreRow
+        item={item}
+        onPress={handleGenrePress}
+        colors={colors}
+        spacing={spacing}
+      />
+    ),
+    [handleGenrePress, colors, spacing],
   );
 
   // ── Genre list ────────────────────────────────────────────────────────────────
@@ -415,27 +338,16 @@ export const GenreList = memo(function GenreList({
     }
 
     return (
-      <FlatList
+      <ScreenList
         key="genre-list"
         data={genres}
         keyExtractor={(item) => item.name}
-        renderItem={({ item }) => (
-          <GenreRow
-            item={item}
-            onPress={handleGenrePress}
-            colors={colors}
-            spacing={spacing}
-          />
-        )}
+        renderItem={renderGenreRow}
         contentContainerStyle={{
           paddingVertical: spacing.xs,
           paddingBottom: 120,
         }}
         showsVerticalScrollIndicator={false}
-        initialNumToRender={20}
-        maxToRenderPerBatch={10}
-        windowSize={5}
-        removeClippedSubviews
         ItemSeparatorComponent={() => (
           <View
             style={[
@@ -449,8 +361,12 @@ export const GenreList = memo(function GenreList({
   }
 
   // ── Genre detail ──────────────────────────────────────────────────────────────
+  // LIST-9: daftar detail kini ScreenList (flash-list) — prop
+  // FlatList-only initialNumToRender/maxToRenderPerBatch/windowSize/
+  // removeClippedSubviews dibuang; FlashList v2 mengatur windowing
+  // sendiri (tidak ada estimatedItemSize).
   return (
-    <FlatList
+    <ScreenList
       key="genre-detail"
       data={filteredSongs}
       keyExtractor={(item) => item.id}
@@ -466,24 +382,10 @@ export const GenreList = memo(function GenreList({
           spacing={spacing}
         />
       }
-      renderItem={({ item }) => (
-        <GenreSongRow
-          track={item}
-          isNowPlaying={item.id === currentTrackId}
-          isFavorite={favoriteIds.has(item.id)}
-          onPress={() => handleSongPress(item)}
-          onToggleFavorite={
-            onToggleFavorite ? () => onToggleFavorite(item.id) : undefined
-          }
-          colors={colors}
-        />
-      )}
+      renderItem={renderGenreSongItem}
+      extraData={currentTrackId}
       contentContainerStyle={{ paddingBottom: 120 }}
       showsVerticalScrollIndicator={false}
-      initialNumToRender={15}
-      maxToRenderPerBatch={10}
-      windowSize={5}
-      removeClippedSubviews
     />
   );
 });
@@ -532,27 +434,4 @@ const styles = StyleSheet.create({
   // onPrimary (pickReadable atas primary[500]) di pemakaian style ini.
   playAllLabel: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
   divider: { height: 1 },
-  songRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    height: 64,
-  },
-  songIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: BASE_RADIUS.sm,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  songInfo: { flex: 1, marginHorizontal: 12 },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  songTitle: { fontSize: 15, fontFamily: FONT_FAMILY.semiBold, flex: 1, marginRight: 4 },
-  songSub: { fontSize: 12, fontFamily: FONT_FAMILY.regular, marginTop: 1 },
-  rightActions: { alignItems: "flex-end", gap: 4 },
-  duration: { fontSize: 10 },
 });

@@ -4,7 +4,6 @@ import {
   View,
   Text,
   TouchableOpacity,
-  FlatList,
   StyleSheet,
   Dimensions,
   Platform,
@@ -12,26 +11,21 @@ import {
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
-import {
-  ChevronLeft,
-  Play,
-  Shuffle,
-  Heart,
-  Disc3,
-  AudioLines,
-} from "lucide-react-native";
+import { ChevronLeft, Play, Shuffle, Disc3 } from "lucide-react-native";
 
 import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import type { MediaTrack } from "../store/libraryStore";
 import { formatTime } from "@/shared/utils/time";
-import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
-import QualityBadge from "@/shared/components/ui/QualityBadge";
+import { AlphabetSlider } from "@/features/library/components/AlphabetSlider";
+import { scrollToIndexWithFallback } from "@/features/library/utils/scrollToIndexFallback";
+import { SongRow } from "@/features/library/components/SongRow";
+import { useStableQueuePress } from "@/features/library/hooks/useStableQueuePress";
 import {
-  AlphabetSlider,
-  createScrollToIndexFailedHandler,
-} from "@/features/library/components/AlphabetSlider";
+  ScreenList,
+  type ScrollableListHandle,
+} from "@/shared/components/ui/ScreenList";
 import {
   ALPHABET_MIN_ITEMS,
   buildAlphabetIndex,
@@ -118,9 +112,9 @@ const AlbumTile = memo(
     const [imgError, setImgError] = useState(false);
     // LIST-3 (pola yang sama dengan ArtworkThumb): reset saat artwork
     // berubah — mis. enrichment mengganti artwork album — supaya satu
-    // kegagalan lama tidak menahan placeholder selamanya. (FlatList di
-    // sini tidak mendaur ulang instans seperti FlashList, jadi ini
-    // hanya soal perubahan artwork, bukan sel daur ulang.)
+    // kegagalan lama tidak menahan placeholder selamanya. Grid kini
+    // FlashList (ScreenList) yang mendaur ulang sel, jadi reset ini
+    // juga menahan artwork basi dari sel daur ulang.
     useEffect(() => setImgError(false), [item.artwork]);
     const showImage = !!item.artwork && !imgError;
 
@@ -194,153 +188,6 @@ const AlbumTile = memo(
   },
 );
 
-// ─── AlbumSongRow ─────────────────────────────────────────────────────────────
-
-const AlbumSongRow = memo(
-  ({
-    track,
-    isNowPlaying,
-    isFavorite,
-    onPress,
-    onToggleFavorite,
-    colors,
-  }: {
-    track: MediaTrack;
-    isNowPlaying: boolean;
-    isFavorite: boolean;
-    onPress: () => void;
-    onToggleFavorite?: (songId: string) => Promise<boolean>;
-    colors: any;
-  }) => {
-    // Optimistic update: langsung flip visual, rollback kalau gagal
-    const [localFav, setLocalFav] = useState(isFavorite);
-    const router = useRouter();
-
-    // U-P2-09: long-press → Song Detail, pola yang sama dengan
-    // ArtistSongRow — dulu hanya ArtistSongRow yang punya jalan ini.
-    const handleLongPress = useCallback(() => {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.push({ pathname: "/song/[id]", params: { id: track.id } });
-    }, [router, track.id]);
-
-    // Sync kalau prop berubah dari luar (misal re-scan)
-    React.useEffect(() => {
-      setLocalFav(isFavorite);
-    }, [isFavorite]);
-
-    const handleFavPress = useCallback(async () => {
-      if (!onToggleFavorite) return;
-      if (Platform.OS !== "web")
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-
-      const optimistic = !localFav;
-      setLocalFav(optimistic); // langsung update UI
-
-      try {
-        const result = await onToggleFavorite(track.id);
-        setLocalFav(result); // sync dengan hasil sebenarnya
-      } catch {
-        setLocalFav(!optimistic); // rollback kalau gagal
-      }
-    }, [localFav, onToggleFavorite, track.id]);
-
-    return (
-      <TouchableOpacity
-        onPress={onPress}
-        onLongPress={handleLongPress}
-        activeOpacity={0.7}
-        style={[
-          styles.songRow,
-          isNowPlaying && { backgroundColor: `${colors.primary[500]}10` },
-        ]}
-      >
-        {/* Leading: track number / now playing indicator */}
-        <View style={styles.songLeading}>
-          {isNowPlaying ? (
-            <AudioLines size={18} color={colors.primary[500]} />
-          ) : (
-            <Text style={[styles.trackNum, { color: colors.text.disabled }]}>
-              {track.trackNumber || "–"}
-            </Text>
-          )}
-        </View>
-
-        {/* Main: title + quality */}
-        <View style={styles.songMain}>
-          <View style={styles.songTitleRow}>
-            <Text
-              style={[
-                styles.songTitle,
-                {
-                  color: isNowPlaying
-                    ? colors.primary[500]
-                    : colors.text.primary,
-                },
-              ]}
-              numberOfLines={1}
-            >
-              {track.title}
-            </Text>
-            <QualityBadge
-              sampleRate={track.sampleRate}
-              bitDepth={track.bitDepth}
-              codec={track.codec}
-            />
-          </View>
-          <Text style={[styles.songSub, { color: colors.text.tertiary }]}>
-            {/* Tanpa data jangan klaim terukur (U-P1-05): dulu bitDepth
-                kosong tampil "16bit" dan sampleRate kosong "44.1 kHz". */}
-            {track.bitDepth > 0 ? `${track.bitDepth}bit` : "-"} •{" "}
-            {track.sampleRate > 0
-              ? `${(track.sampleRate / 1000).toFixed(1)} kHz`
-              : "-"}
-          </Text>
-        </View>
-
-        {/* Trailing: heart + duration */}
-        <View style={styles.songTrailing}>
-          <TouchableOpacity
-            onPress={handleFavPress}
-            style={styles.favBtn}
-            // U-P2-01: ikon 16 + padding 4 + hitSlop 8 lama = ±40dp.
-            // hitSlop 12 → 16 + 8 + 24 = 48dp.
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-            accessibilityRole="button"
-            accessibilityLabel={
-              localFav ? "Hapus dari favorit" : "Tambah ke favorit"
-            }
-          >
-            <Heart
-              size={16}
-              color={localFav ? colors.status.error : colors.text.disabled}
-              fill={localFav ? colors.status.error : "transparent"}
-            />
-          </TouchableOpacity>
-          <Text style={[styles.duration, { color: colors.text.disabled }]}>
-            {formatTime(track.duration)}
-          </Text>
-        </View>
-      </TouchableOpacity>
-    );
-  },
-  // Komparator kustom ala GenreSongRow/SongListItem: callback diabaikan
-  // (identitasnya baru tiap render induk — dulu onPress arrow inline di
-  // renderItem detail view membatalkan memo default). Baris hanya
-  // bangun bila datanya berubah. Field tampil ikut dibandingkan (bukan
-  // hanya id) supaya update metadata/enrichment — judul/artis/album
-  // berubah dengan id sama — tetap tampil, bukan basi.
-  (prev, next) =>
-    prev.track.id === next.track.id &&
-    prev.track.title === next.track.title &&
-    prev.track.artist === next.track.artist &&
-    prev.track.album === next.track.album &&
-    prev.track.duration === next.track.duration &&
-    prev.track.codec === next.track.codec &&
-    prev.isNowPlaying === next.isNowPlaying &&
-    prev.isFavorite === next.isFavorite &&
-    prev.colors === next.colors,
-);
-
 // ─── AlbumGrid ────────────────────────────────────────────────────────────────
 
 // memo (audit Library 2026-11-22): komparator default cukup — props
@@ -377,7 +224,7 @@ export const AlbumGrid = memo(function AlbumGrid({
   // loadMore: album dihitung dari halaman termuat; huruf yang belum ada
   // di situ langsung clamp ke huruf terdekat (tidak pernah lompat ke
   // album yang salah).
-  const albumsListRef = useRef<FlatList<Album>>(null);
+  const albumsListRef = useRef<ScrollableListHandle | null>(null);
   const albumsIndex = useMemo(
     () => buildAlphabetIndex(albums, (a) => a.name ?? ""),
     [albums],
@@ -388,19 +235,18 @@ export const AlbumGrid = memo(function AlbumGrid({
     (letter: string) => {
       const target = resolveLetterTarget(albumsIndex, letter);
       if (target !== null) {
-        albumsListRef.current?.scrollToIndex({
-          index: target,
-          animated: true,
-          viewPosition: 0,
-        });
+        // LIST-9: helper bersama — FlashList v2 tidak punya
+        // onScrollToIndexFailed; gagal → offset perkiraan per baris
+        // (tinggi baris grid ≈ TILE_SIZE + meta tile + gap) + retry.
+        scrollToIndexWithFallback(
+          albumsListRef.current,
+          target,
+          TILE_SIZE + 60,
+          COLS,
+        );
       }
     },
     [albumsIndex],
-  );
-
-  const handleAlbumsScrollToIndexFailed = useMemo(
-    () => createScrollToIndexFailedHandler(() => albumsListRef.current, COLS),
-    [],
   );
 
   const handleSelectAlbum = useCallback((album: Album) => {
@@ -433,31 +279,47 @@ export const AlbumGrid = memo(function AlbumGrid({
     if (shuffled.length > 0) onSongPress(shuffled[0], shuffled);
   }, [onSongPress, filteredSongs]);
 
-  // Handler stabil per lagu (pola GenreList): identitas hanya berubah
-  // bila antrean/detail berubah — baris yang sudah ter-memo tidak
-  // menerima callback baru tiap render induk.
-  const handleSongPress = useCallback(
-    (track: MediaTrack) => onSongPress(track, filteredSongs),
-    [onSongPress, filteredSongs],
+  // LIST-7: onPress stabil via ref (useStableQueuePress) — pola lama
+  // `useCallback((t) => onSongPress(t, filteredSongs),
+  // [onSongPress, filteredSongs])` + arrow renderItem menutup antrean
+  // saat itu; komparator baris detail mengabaikan onPress, jadi antrean
+  // detail bisa basi dengan mekanisme IDENTIK LIST-1.
+  const handleSongPress = useStableQueuePress(onSongPress, filteredSongs);
+
+  // LIST-5: long-press → Song Detail — dulu useRouter + haptics di
+  // dalam AlbumSongRow (per baris); sekarang satu handler stabil dari
+  // induk, diteruskan ke SongRow.
+  const router = useRouter();
+  const handleSongLongPress = useCallback(
+    (track: MediaTrack) => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.push(`/song/${track.id}`);
+    },
+    [router],
   );
 
   // ── Grid View ──
+  // LIST-9: grid album kini ScreenList (flash-list) — FlashList v2
+  // TIDAK punya columnWrapperStyle; gap antar kolom jadi lebar-kolom
+  // dikurangi TILE_SIZE (≈8 dp, bukan 16 dp space-between). Tile
+  // tetap selebar TILE_SIZE; sisa ruang menumpuk di tepi kanan grid.
+  const renderAlbumTile = useCallback(
+    ({ item }: { item: Album }) => (
+      <AlbumTile item={item} onPress={handleSelectAlbum} colors={colors} />
+    ),
+    [handleSelectAlbum, colors],
+  );
+
   if (!selectedAlbum) {
     return (
       <View style={{ flex: 1 }}>
-        <FlatList
-          ref={albumsListRef}
+        <ScreenList
+          listRef={albumsListRef}
           data={albums}
           numColumns={COLS}
           keyExtractor={(item) => item.id}
-          columnWrapperStyle={styles.gridRow}
           contentContainerStyle={[styles.gridContent, { paddingBottom: 120 }]}
-          renderItem={({ item }) => (
-            <AlbumTile item={item} onPress={handleSelectAlbum} colors={colors} />
-          )}
-          // AlphabetSlider (2026-11-30): lompat jauh ke indeks yang
-          // belum terukur gagal diam-diam tanpa handler ini.
-          onScrollToIndexFailed={handleAlbumsScrollToIndexFailed}
+          renderItem={renderAlbumTile}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Disc3 size={48} color={colors.text.disabled} strokeWidth={1} />
@@ -489,6 +351,32 @@ export const AlbumGrid = memo(function AlbumGrid({
   // ── Detail View ──
   const showHeroImage = !!selectedAlbum.artwork && !heroImgError;
 
+  // LIST-6/7: baris lagu detail kini SongRow (variant album) — onPress
+  // stabil dari hook + long-press dari induk, diteruskan langsung
+  // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
+  const renderAlbumSongItem = useCallback(
+    ({ item }: { item: MediaTrack }) => (
+      <SongRow
+        item={item}
+        variant="album"
+        isNowPlaying={item.id === currentTrackId}
+        isFavorite={isFavorite(item.id)}
+        colors={colors}
+        onPress={handleSongPress}
+        onLongPress={handleSongLongPress}
+        onToggleFavorite={onToggleFavorite}
+      />
+    ),
+    [
+      currentTrackId,
+      isFavorite,
+      colors,
+      handleSongPress,
+      handleSongLongPress,
+      onToggleFavorite,
+    ],
+  );
+
   return (
     <View
       style={[
@@ -512,7 +400,7 @@ export const AlbumGrid = memo(function AlbumGrid({
         </TouchableOpacity>
       </View>
 
-      <FlatList
+      <ScreenList
         data={filteredSongs}
         keyExtractor={(item) => item.id}
         contentContainerStyle={{ paddingBottom: 150 }}
@@ -587,16 +475,8 @@ export const AlbumGrid = memo(function AlbumGrid({
             </View>
           </View>
         }
-        renderItem={({ item }) => (
-          <AlbumSongRow
-            track={item}
-            isNowPlaying={item.id === currentTrackId}
-            isFavorite={isFavorite(item.id)}
-            onPress={() => handleSongPress(item)}
-            onToggleFavorite={onToggleFavorite}
-            colors={colors}
-          />
-        )}
+        renderItem={renderAlbumSongItem}
+        extraData={currentTrackId}
       />
     </View>
   );
@@ -609,7 +489,6 @@ export default AlbumGrid;
 const styles = StyleSheet.create({
   // Grid
   gridContent: { paddingHorizontal: H_PAD, paddingTop: 10 },
-  gridRow: { justifyContent: "space-between", marginBottom: TILE_GAP },
 
   // Tile
   tile: { width: TILE_SIZE },
@@ -709,27 +588,5 @@ const styles = StyleSheet.create({
     borderRadius: BASE_RADIUS.md,
     justifyContent: "center",
     alignItems: "center",
-  },
-
-  // Song row
-  songRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-  },
-  songLeading: { width: 30, alignItems: "flex-start" },
-  trackNum: { fontSize: 12, fontFamily: FONT_FAMILY.semiBold },
-  songMain: { flex: 1, paddingRight: 10 },
-  songTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  songTitle: { fontSize: 15, fontFamily: FONT_FAMILY.semiBold, flexShrink: 1 },
-  songSub: { fontSize: 11, marginTop: 2, fontFamily: FONT_FAMILY.medium },
-  songTrailing: { alignItems: "flex-end", gap: 4 },
-  favBtn: { padding: 4 },
-  duration: {
-    fontSize: 10,
-    opacity: 0.6,
-    // U-P2-09: satu font durasi bersama.
-    fontFamily: DURATION_FONT_FAMILY,
   },
 });

@@ -26,7 +26,7 @@ import {
 import { CreatePlaylistModal } from "@/features/playlist/components/CreatePlaylistModal";
 import { AddSongsModal } from "@/features/playlist/components/AddSongsModal";
 import { PlaylistList, PlaylistItem } from "@/features/library/components/PlaylistList";
-import { SongListItem } from "@/features/library/components/SongListItem";
+import { SongRow } from "@/features/library/components/SongRow";
 import { usePlayerStore } from "@/features/player/store/playerStore";
 import { useFavorites } from "@/features/favorites/hooks/useFavorites";
 import { formatTime } from "@/shared/utils/time";
@@ -141,7 +141,7 @@ export default function PlaylistsScreen() {
   }, [selectedPlaylist, loadSmartPlaylist]);
 
   // LIST-1 (mekanisme yang sama dengan Library): handleSongPress dulu
-  // menutup `selectedSongs` — komparator SongListItem mengabaikan
+  // menutup `selectedSongs` — komparator SongRow mengabaikan
   // onPress, jadi baris yang sama setelah antrean berganti (mis. lagu
   // dihapus dari playlist, atau pindah playlist dengan lagu yang sama)
   // bisa memutar dengan antrean playlist LAMA. Sekarang stabil via ref.
@@ -154,7 +154,7 @@ export default function PlaylistsScreen() {
     [playSong],
   );
 
-  // LIST-5: long-press → Song Detail — dulu di dalam SongListItem
+  // LIST-5: long-press → Song Detail — dulu di dalam SongRow
   // (useRouter per baris); sekarang satu handler stabil dari induk.
   const router = useRouter();
   const handleSongLongPress = useCallback(
@@ -393,7 +393,7 @@ export default function PlaylistsScreen() {
             data={selectedSongs}
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => (
-              <SongListItem
+              <SongRow
                 item={item}
                 isNowPlaying={currentSongId === item.id}
                 isFavorite={isFavorite(item.id)}
