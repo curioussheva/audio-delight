@@ -24,23 +24,37 @@ export const VISUALIZER_CANVAS_HEIGHT = 96;
  * TANPA sampul), dijumlah dari style `src/app/player/index.tsx`. Bila
  * style berubah, ubah konstanta ini juga — kalau tidak, anggaran
  * artworkSize meleset dan layar kembali butuh scroll:
- *   header 84 (kotak 76: panel pad 24 + paddingTop 8 + isi 44,
- *     + marginBottom 8)
- * + blok judul 128 (mt 8 + panel 112: pad 16 + judul 20px 2 baris 56
- *     + mb 6 + artis 14px 17 + info file mt 4 + 11px 13, + mb 8)
- * + visualizer 128 (panel 120: pad 24 + kanvas 96, + mb 8)
- * + kontrol 158 (panel 142: pad 24 + baris tombol 56 + slider 44 +
- *     baris waktu 18, + mb 16)
- * + utilitas 86 (mt 8 + paddingVertical 24 + isi 54: padding tombol
+ *   header 80 (kotak 76: panel pad 24 + paddingTop 8 + isi 44,
+ *     + marginBottom 4)
+ * + blok judul 110 (mt 4 + panel 102: pad 16 + judul 17px 2 baris 48
+ *     + mb 4 + artis 14px 17 + info file mt 4 + 11px 13, + mb 4)
+ * + visualizer 124 (panel 120: pad 24 + kanvas 96, + mb 4)
+ * + kontrol 138 (panel 134: pad 24 + baris tombol 48 + slider 44 +
+ *     baris waktu 18, + mb 4)
+ * + utilitas 74 (mt 4 + paddingVertical 16 + isi 54: padding tombol
  *     20 + ikon 20 + label mt 2 + 12)
  * + gap bawah 8 (playerBottomPadding = insets.bottom + 8)
- * + marginBottom sampul 8
- * = 600.
+ * + marginBottom sampul 4
+ * = 538.
+ *
+ * 2026-11-30 (layout padat — koreksi csheva "kontrol diturunkan"):
+ * chrome 600 → 538 (−62). Panel kontrol POSISINYA diturunkan
+ * mendekati bar utilitas (bukan sekadar diringkas): jarak kontrol →
+ * utilitas 65 → 37dp (kontrol mb 16 → 4, chip mb 20 → 8, utilitas
+ * mt 8 → 4); 29dp di antaranya adalah baris chip yang selalu
+ * direservasi — itu minimum tanpa mengorbankan jaminan sampul tidak
+ * lompat saat chip muncul/hilang. Rincian hemat: judul 128 → 110
+ * (−18: font 20 → 17, mt/mb 8 → 4, mb judul 6 → 4), kontrol 158 →
+ * 138 (−20: tombol 56 → 48, mb 16 → 4), utilitas 86 → 74 (−12),
+ * header 84 → 80 (−4), visualizer 128 → 124 (−4), sampul mb 8 → 4
+ * (−4). Sampul POCO M6 96 → 161 (lantai tidak lagi kena); kelebihan
+ * 9dp kasus terburuk (judul 2 baris + chip) hilang — total pas 800.
  *
  * 2026-11-30 (fix visualizer mentok): chrome 568 → 600 (+32, kanvas
  * visualizer 64 → 96). Sampul POCO M6 119 → 96 (lantai) dan kasus
  * terburuk (judul 2 baris + chip direservasi) kelebihan 9dp — ScrollView
  * jadi pengaman scroll; judul 1 baris menyisakan 24dp sehingga tetap muat.
+ * (Kelebihan itu kini tertutup layout padat 2026-11-30 — lihat di atas.)
  *
  * LAYOUT-V4 (redesain Gemini, 2026-11-29): 552 → 568 (+16). Slider 40 →
  * 44 (+4, #6); baris waktu marginTop -8 → +4, kontribusinya 6 → 18 (+12,
@@ -55,13 +69,14 @@ export const VISUALIZER_CANVAS_HEIGHT = 96;
  * memakai gesture nav (insets.bottom ~16–20), selisihnya jadi ruang
  * ekstra untuk sampul (artworkSize membesar sendiri).
  */
-export const PLAYER_CHROME_DP = 600;
+export const PLAYER_CHROME_DP = 538;
 
-/** Tinggi bar chip speed/tuning (isi 21 + marginBottom 20). LAYOUT-V4:
+/** Tinggi bar chip speed/tuning (isi 21 + marginBottom 8). LAYOUT-V4:
 // ruang ini SELALU direservasi (baris chip selalu dirender, kosong saat
 // tak ada chip) supaya sampul tidak lompat saat chip muncul/hilang —
-// layar memanggil artworkSize(..., true) tanpa syarat. */
-export const PLAYER_CHIPS_DP = 41;
+// layar memanggil artworkSize(..., true) tanpa syarat.
+// 2026-11-30 (layout padat): marginBottom 20 → 8, jadi 41 → 29. */
+export const PLAYER_CHIPS_DP = 29;
 
 /** Lantai ukuran sampul — layar kecil/landscape tetap punya sampul. */
 export const PLAYER_ARTWORK_MIN_DP = 96;
@@ -84,6 +99,9 @@ export const PLAYER_ARTWORK_MIN_DP = 96;
  * 2026-11-30 (fix visualizer mentok): chrome 568 → 600 (kanvas 64 → 96)
  * — 360×800 (24/48): 96 (lantai); 393×873 (24/48): 160. Tanpa chip:
  * 128 / 201.
+ * 2026-11-30 (layout padat): chrome 600 → 538, chip 41 → 29 —
+ * 360×800 (24/48): 161; 393×873 (24/48): 234. Tanpa chip: 190 / 263.
+ * Lantai 96 tidak lagi kena di 360×800 (kasus terburuk pun pas 800).
  */
 export function artworkSize(
   windowWidth: number,

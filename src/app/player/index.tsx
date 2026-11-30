@@ -558,13 +558,14 @@ export default function PlayerScreen() {
   ].join(" · ");
 
   // LAYOUT-V3: ukuran sampul dari anggaran vertikal (playerLayout.ts) —
-  // tinggi layar − insets − chrome tetap 600 (−41 ruang chip, SELALU
+  // tinggi layar − insets − chrome tetap 538 (−29 ruang chip, SELALU
   // direservasi — LAYOUT-V4 #8), supaya header + judul + sampul +
   // visualizer + kontrol + utilitas muat 1 layar tanpa scroll di portrait
-  // POCO M6 (360×800: 96, 393×873: 160). Dibatasi lebar (layar − 100)
-  // dan lantai 96. 2026-11-30: chrome 568 → 600 (kanvas visualizer
-  // 64 → 96, fix bar mentok); kasus terburuk judul 2 baris di 360×800
-  // kelebihan 9dp — ScrollView jadi pengaman scroll.
+  // POCO M6 (360×800: 161, 393×873: 234). Dibatasi lebar (layar − 100)
+  // dan lantai 96. 2026-11-30: chrome 600 → 538 (layout padat: judul
+  // 20 → 17, tombol kontrol mengecil, jarak antar blok dirapatkan,
+  // panel kontrol diturunkan mendekati bar utilitas); sampul 96 → 161
+  // dan kelebihan 9dp kasus terburuk hilang — total pas 800.
   const artSize = artworkSize(
     windowWidth,
     windowHeight,
@@ -953,7 +954,7 @@ export default function PlayerScreen() {
               accessibilityState={{ selected: shuffle }}
             >
               <Shuffle
-                size={22}
+                size={20}
                 color={shuffle ? primaryColor : iconColorDefault}
                 strokeWidth={shuffle ? 2.5 : 2}
               />
@@ -965,7 +966,7 @@ export default function PlayerScreen() {
             accessibilityRole="button"
             accessibilityLabel="Lagu sebelumnya"
           >
-            <SkipBack size={32} color={textPrimary} strokeWidth={2} />
+            <SkipBack size={28} color={textPrimary} strokeWidth={2} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -976,13 +977,13 @@ export default function PlayerScreen() {
           >
             {isPlaying ? (
               <Pause
-                size={32}
+                size={28}
                 color={playIconColor}
                 strokeWidth={2.5}
               />
             ) : (
               <Play
-                size={32}
+                size={28}
                 color={playIconColor}
                 strokeWidth={2.5}
                 style={{ marginLeft: 2 }}
@@ -996,7 +997,7 @@ export default function PlayerScreen() {
             accessibilityRole="button"
             accessibilityLabel="Lagu berikutnya"
           >
-            <SkipForward size={32} color={textPrimary} strokeWidth={2} />
+            <SkipForward size={28} color={textPrimary} strokeWidth={2} />
           </TouchableOpacity>
 
           {/* U-P2-10: Repeat One harus bisa dibedakan dari Repeat All —
@@ -1028,7 +1029,7 @@ export default function PlayerScreen() {
             }}
           >
             <Repeat
-              size={22}
+              size={20}
               color={repeatOn ? primaryColor : iconColorDefault}
               strokeWidth={repeatOn ? 2.5 : 2}
             />
@@ -1252,7 +1253,9 @@ const styles = StyleSheet.create({
     // LAYOUT-V3: marginBottom 20 → 12 — bagian dari anggaran vertikal
     // (isi header tidak berubah, hanya jarak ke panel judul).
     // 2026-11-20 (rapatkan): 12 → 8 (spacing.sm) — chrome 586 → 552.
-    marginBottom: 8,
+    // 2026-11-30 (layout padat): 8 → 4 — chrome 600 → 538, header
+    // 84 → 80.
+    marginBottom: 4,
     paddingTop: 8,
   },
   headerBtn: {
@@ -1290,8 +1293,9 @@ const styles = StyleSheet.create({
     // dari marginBottom songInfoContainer.
     // LAYOUT-V3: marginBottom 30 → 12 — bagian dari anggaran vertikal.
     // 2026-11-20 (rapatkan): 12 → 8 (spacing.sm) — chrome 586 → 552.
+    // 2026-11-30 (layout padat): 8 → 4 — chrome 600 → 538.
     marginTop: 0,
-    marginBottom: 8,
+    marginBottom: 4,
   },
   artworkContainer: {
     borderRadius: 16,
@@ -1337,12 +1341,14 @@ const styles = StyleSheet.create({
   // 20 → 12 — visualizer mendapat ruang TETAP yang dihitung dalam
   // anggaran vertikal (bukan lagi konten yang jatuh di bawah lipatan).
   // 2026-11-20 (rapatkan): 12 → 8 (spacing.sm) — chrome 586 → 552.
+  // 2026-11-30 (layout padat): 8 → 4 — chrome 600 → 538; kanvas 96
+  // TIDAK berubah (fix visualizer mentok c0c7c81a2 tetap).
   visualizerPanel: {
     flexDirection: "row",
     alignItems: "center",
     borderRadius: 16,
     padding: 12,
-    marginBottom: 8,
+    marginBottom: 4,
   },
   visualizerScale: {
     width: 28,
@@ -1366,13 +1372,18 @@ const styles = StyleSheet.create({
   // P2: chip status speed/tuning.
   // LAYOUT-V4 (#8, koreksi usulan Gemini): minHeight 21 SAJA tidak cukup
   // — container conditional tidak mereservasi apa-apa saat hilang. Baris
-  // ini SELALU dirender (kosong saat tak ada chip), jadi tinggi 21 + mb 20
-  // = 41dp selalu direservasi (= PLAYER_CHIPS_DP) dan sampul tidak lompat.
+  // ini SELALU dirender (kosong saat tak ada chip), jadi tinggi 21 + mb 8
+  // = 29dp selalu direservasi (= PLAYER_CHIPS_DP) dan sampul tidak lompat.
+  // 2026-11-30 (layout padat, koreksi csheva "kontrol diturunkan"):
+  // mb 20 → 8 — jarak panel kontrol → bar utilitas 65 → 37dp (kontrol
+  // mb 4 + chip 29 + utilitas mt 4); 21dp di antaranya adalah baris chip
+  // yang selalu direservasi (kosong saat tak ada chip) — itu minimum
+  // tanpa mengorbankan jaminan sampul tidak lompat.
   playbackChips: {
     flexDirection: "row",
     justifyContent: "center",
     gap: 8,
-    marginBottom: 20,
+    marginBottom: 8,
     minHeight: 21,
   },
   playbackChip: {
@@ -1392,13 +1403,15 @@ const styles = StyleSheet.create({
   // (fontFamily inline di JSX — dari theme.typography, bukan hardcoded).
   // Bobot TIDAK ditulis di sini: keluarga Bold sudah membawa bobotnya
   // (konvensi weightToFamily di uiStyles: bobot → keluarga, bukan
-  // keduanya). lineHeight 28 = peran h4 token (20/600/28) — Playfair
-  // diukur dari file TTF-nya: natural 26,7dp @20px (Inter 24,2) — jadi
-  // judul 2 baris 48 → 56 (+8, lihat PLAYER_CHROME_DP).
+  // keduanya). lineHeight 24 = peran h4 token (17/600/24) — Playfair
+  // diukur dari file TTF-nya: natural ~22,7dp @17px (26,7 @20px) —
+  // jadi judul 2 baris 48 (dulu 56 @20px, lihat PLAYER_CHROME_DP).
+  // 2026-11-30 (layout padat): judul 20 → 17, lineHeight 28 → 24,
+  // marginBottom 6 → 4 — blok judul 128 → 110.
   songTitle: {
-    fontSize: 20,
-    lineHeight: 28,
-    marginBottom: 6,
+    fontSize: 17,
+    lineHeight: 24,
+    marginBottom: 4,
   },
   artistName: {
     fontSize: 14,
@@ -1442,7 +1455,10 @@ const styles = StyleSheet.create({
     // 2026-11-20 (rapatkan): marginBottom 30 → 16 (spacing.md) —
     // jeda seksi sebelum bar utilitas (16 + marginTop 8 = 24) tetap
     // lebih lega dari jarak antar-seksi 8, tapi tidak lagi 38.
-    marginBottom: 16,
+    // 2026-11-30 (layout padat, koreksi csheva "kontrol diturunkan"):
+    // marginBottom 16 → 4 — panel kontrol turun mendekati bar utilitas;
+    // jarak kontrol → utilitas 65 → 37dp (mb 4 + chip 29 + mt 4).
+    marginBottom: 4,
     paddingHorizontal: 10,
   },
   // LAYOUT-V2 (3): baris 5 tombol kontrol di dalam panel kontrol.
@@ -1451,16 +1467,20 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
   },
-  // Target sentuh >= 44dp: Shuffle/Repeat (ikon 22 + padding 11x2 = 44).
-  // Skip (ikon 32) jadi 54 — tidak masalah, tetap dalam bar kontrol.
+  // Target sentuh >= 40dp: Shuffle/Repeat (ikon 20 + padding 10x2 =
+  // 40); Skip (ikon 28 + padding 10x2 = 48) sama dengan tombol Play 48.
+  // 2026-11-30 (layout padat): padding 11 → 10, ikon Shuffle/Repeat
+  // 22 → 20, Skip 32 → 28 — baris tombol tetap 48 (Play), hit area
+  // tidak ada yang di bawah 40.
   controlBtn: {
-    padding: 11,
+    padding: 10,
   },
-  // ON/OFF Shuffle/Repeat — disc ON: tombol 44×44 (ikon 22 + padding
-  // 11×2) jadi lingkaran penuh (radius 22). Latar tint diisi inline
+  // ON/OFF Shuffle/Repeat — disc ON: tombol 40×40 (ikon 20 + padding
+  // 10×2) jadi lingkaran penuh (radius 20). Latar tint diisi inline
   // (toggleOnBackground) karena warnanya ikut primary[500] tema.
+  // 2026-11-30 (layout padat): 44 → 40, radius 22 → 20.
   controlToggleOn: {
-    borderRadius: 22,
+    borderRadius: 20,
   },
   // U-P2-10: pembungkus relatif supaya dot Repeat One bisa diposisikan
   // absolut di bawah ikon (pola yang sama dengan FloatingPlayer).
@@ -1498,10 +1518,12 @@ const styles = StyleSheet.create({
   },
   // LAYOUT-V3: 64 → 56 — bagian dari anggaran vertikal; tetap di atas
   // target sentuh 44dp.
+  // 2026-11-30 (layout padat): 56 → 48, ikon Play/Pause 32 → 28 —
+  // baris tombol 56 → 48; hit area 48 tetap di atas 44.
   playBtn: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1521,8 +1543,10 @@ const styles = StyleSheet.create({
     // FASE 3 (1): judul 2 baris 48 → 56 (Playfair, lineHeight 28 peran
     // h4) — +8 diserap PLAYER_CHROME_DP (578 → 586), sampul mengecil
     // 8dp; anggaran total tetap pas 800/873.
-    marginTop: 8,
-    marginBottom: 8,
+    // 2026-11-30 (layout padat): margin 8/8 → 4/4, judul 20 → 17
+    // (2 baris 56 → 48) — total blok 128 → 110; chrome 600 → 538.
+    marginTop: 4,
+    marginBottom: 4,
     padding: 8,
     width: "100%",
   },
@@ -1536,12 +1560,17 @@ const styles = StyleSheet.create({
   // LAYOUT-V3: marginTop 10 → 8, paddingVertical 15 → 12 — bar utilitas
   // tetap elemen TERAKHIR di paling bawah; jarak ke panel kontrol
   // (marginBottom 16 kontrol + marginTop 8 = 24dp). Total blok 86.
+  // 2026-11-30 (layout padat, koreksi csheva "kontrol diturunkan"):
+  // marginTop 8 → 4, paddingVertical 12 → 8 — jarak kontrol →
+  // utilitas 65 → 37dp; total blok 86 → 74. Tombol utilitas tidak
+  // berubah (ikon 20 + padding 10 = sentuh 54) — hanya panelnya yang
+  // merapat.
   bottomUtilities: {
     flexDirection: "row",
     justifyContent: "space-around",
     alignItems: "center",
-    marginTop: 8,
-    paddingVertical: 12,
+    marginTop: 4,
+    paddingVertical: 8,
     borderRadius: 20,
   },
   // Target sentuh >= 44dp (U-P1-38): ikon 20px + padding 10 di tiap sisi
