@@ -141,6 +141,95 @@ export function computeDiff(
   };
 }
 
+/**
+ * LIB-30: nama volume MediaStore dari sebuah URI lagu.
+ * `content://media/external/audio/media/<id>` → "external" (penyimpanan
+ * utama); `content://media/ABCD-1234/audio/media/<id>` → "ABCD-1234"
+ * (kartu SD lepas-pasang). URI di luar skema MediaStore (mis. SAF
+ * `content://com.android.externalstorage.documents/...`, path mentah)
+ * → null (tidak bisa dikelompokkan ke volume).
+ * Diekspor untuk pengujian.
+ */
+export function getMediaVolume(uri: string): string | null {
+  const m = /^content:\/\/media\/([^/]+)\//.exec(uri);
+  return m ? m[1] : null;
+}
+
+export type MissingVolumeInfo = {
+  /** Nama volume (lihat getMediaVolume) atau "lainnya" bila tak terurai. */
+  volume: string;
+  /** Lagu hilang dari volume ini. */
+  missingCount: number;
+  /** Volume ini masih muncul di hasil scan saat ini. */
+  presentInScan: boolean;
+};
+
+export type MissingSongsPreview = {
+  /** Lagu di DB yang tidak ditemukan di hasil scan. */
+  missingCount: number;
+  missingUris: string[];
+  totalInDb: number;
+  totalScanned: number;
+  /** Per-volume (hanya volume yang punya lagu hilang). */
+  volumes: MissingVolumeInfo[];
+  /** Volume yang lagu hilangnya >0 tapi SAMA SEKALI tidak muncul di
+   * hasil scan — kandidat "volume tak tersedia" (mis. kartu SD dilepas).
+   * Bukan bukti mutlak (query native hanya mencakup volume external),
+   * jadi UI menampilkannya sebagai peringatan, bukan vonis. */
+  unavailableVolumes: string[];
+  /** Hasil scan kosong sementara DB punya lagu — kemungkinan izin media
+   * dicabut / MediaStore bermasalah. Pembersihan manual DITOLAK di
+   * keadaan ini (sejalan dengan isDeletionPlausible): terlalu berisiko. */
+  scanEmpty: boolean;
+};
+
+/**
+ * LIB-30: bangun pratinjau lagu hilang dari data yang sudah ada — murni,
+ * tanpa I/O. `existingUris` = URI di DB, `nativeSongs` = hasil scan
+ * MediaStore saat ini. Diekspor untuk pengujian.
+ */
+export function buildMissingPreview(
+  existingUris: Set<string>,
+  nativeSongs: NativeSong[],
+): MissingSongsPreview {
+  const { deletedUris } = computeDiff(
+    nativeSongs,
+    existingUris,
+    () => undefined,
+  );
+  const presentVolumes = new Set<string>();
+  for (const s of nativeSongs) {
+    if (!s.uri) continue;
+    const v = getMediaVolume(s.uri);
+    if (v) presentVolumes.add(v);
+  }
+  const byVolume = new Map<string, number>();
+  for (const uri of deletedUris) {
+    const v = getMediaVolume(uri) ?? "lainnya";
+    byVolume.set(v, (byVolume.get(v) ?? 0) + 1);
+  }
+  const volumes: MissingVolumeInfo[] = [...byVolume.entries()]
+    .map(([volume, missingCount]) => ({
+      volume,
+      missingCount,
+      // "lainnya" (URI tak terurai) tidak bisa dinyatakan tak tersedia —
+      // anggap hadir supaya tidak memicu peringatan palsu.
+      presentInScan: volume === "lainnya" ? true : presentVolumes.has(volume),
+    }))
+    .sort((a, b) => b.missingCount - a.missingCount);
+  return {
+    missingCount: deletedUris.length,
+    missingUris: deletedUris,
+    totalInDb: existingUris.size,
+    totalScanned: nativeSongs.length,
+    volumes,
+    unavailableVolumes: volumes
+      .filter((v) => !v.presentInScan)
+      .map((v) => v.volume),
+    scanEmpty: nativeSongs.length === 0 && existingUris.size > 0,
+  };
+}
+
 function _extractFolder(uri: string): string {
   try {
     const parts = uri.split(/[/\\]/);
@@ -464,6 +553,36 @@ export const ScanDiffEngine = {
       console.error("[ScanDiffEngine] Full diff failed:", error);
       throw error;
     }
+  },
+
+  /**
+   * LIB-30: pratinjau lagu hilang TANPA menulis apa pun — dipakai aksi
+   * manual "Bersihkan N lagu hilang" (Settings → Library). Sengaja
+   * TIDAK digerbangi Auto Discovery: ini aksi manual user, bukan scan
+   * otomatis. Galat query MediaStore DILEMPAR (bukan pratinjau kosong)
+   * supaya UI tidak menampilkan "0 lagu hilang" palsu.
+   */
+  async previewMissingSongs(): Promise<MissingSongsPreview> {
+    const nativeSongs = await getNativeSongs();
+    const existingUris = LibraryScanner.getExistingUris();
+    return buildMissingPreview(existingUris, nativeSongs);
+  },
+
+  /**
+   * LIB-30: hapus lagu hilang yang sudah dikonfirmasi user. Hanya URI
+   * yang MASIH ada di DB saat pemanggilan yang dihapus (perlindungan
+   * terhadap pratinjau basi / tap ganda). Mengembalikan jumlah yang
+   * benar-benar dihapus. Pemanggil WAJIB menampilkan konfirmasi dulu
+   * (jumlah + peringatan volume tak tersedia) — metode ini sendiri
+   * tidak bertanya.
+   */
+  async purgeMissingSongs(uris: string[]): Promise<number> {
+    if (uris.length === 0) return 0;
+    const stillInDb = LibraryScanner.getExistingUris();
+    const toDelete = uris.filter((u) => stillInDb.has(u));
+    if (toDelete.length === 0) return 0;
+    await LibraryScanner.deleteSongsByUris(toDelete);
+    return toDelete.length;
   },
 };
   

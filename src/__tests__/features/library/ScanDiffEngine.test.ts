@@ -24,7 +24,9 @@ jest.mock("@/features/library/store/libraryStore", () => ({
 }));
 
 import {
+  buildMissingPreview,
   computeDiff,
+  getMediaVolume,
   isDeletionPlausible,
   ScanAbortedError,
   ScanDiffEngine,
@@ -360,5 +362,161 @@ describe("runMediaStoreDiff — N6: hapus sesudah tulis commit", () => {
     expect(result.deletedCount).toBe(0);
     expect(result.deletedUris).toEqual([]);
     expect(deleteSongsByUris).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("LIB-30: pratinjau + purge lagu hilang", () => {
+  const queryAudioFiles = MediaStore.queryAudioFiles as jest.Mock;
+  const getExistingUris = LibraryScanner.getExistingUris as jest.Mock;
+  const deleteSongsByUris = LibraryScanner.deleteSongsByUris as jest.Mock;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe("getMediaVolume", () => {
+    it("external -> 'external', UUID SD -> UUID-nya", () => {
+      expect(
+        getMediaVolume("content://media/external/audio/media/123"),
+      ).toBe("external");
+      expect(
+        getMediaVolume("content://media/ABCD-1234/audio/media/456"),
+      ).toBe("ABCD-1234");
+    });
+
+    it("URI di luar skema MediaStore -> null", () => {
+      expect(
+        getMediaVolume(
+          "content://com.android.externalstorage.documents/tree/primary%3AMusic",
+        ),
+      ).toBeNull();
+      expect(getMediaVolume("/storage/emulated/0/Music/a.mp3")).toBeNull();
+      expect(getMediaVolume("")).toBeNull();
+    });
+  });
+
+  describe("buildMissingPreview", () => {
+    const ext = (id: string) =>
+      `content://media/external/audio/media/${id}`;
+    const sd = (id: string) => `content://media/ABCD-1234/audio/media/${id}`;
+
+    it("tidak ada yang hilang -> kosong, scanEmpty false", () => {
+      const p = buildMissingPreview(new Set([ext("1"), ext("2")]), [
+        song(ext("1")),
+        song(ext("2")),
+      ]);
+      expect(p.missingCount).toBe(0);
+      expect(p.missingUris).toEqual([]);
+      expect(p.volumes).toEqual([]);
+      expect(p.unavailableVolumes).toEqual([]);
+      expect(p.scanEmpty).toBe(false);
+      expect(p.totalInDb).toBe(2);
+      expect(p.totalScanned).toBe(2);
+    });
+
+    it("lagu hilang dari volume yang masih muncul di scan -> tidak ditandai tak tersedia", () => {
+      const p = buildMissingPreview(
+        new Set([ext("1"), ext("2"), sd("9")]),
+        [song(ext("1")), song(sd("8"))],
+      );
+      expect(p.missingCount).toBe(2);
+      expect(p.missingUris).toEqual(expect.arrayContaining([ext("2"), sd("9")]));
+      expect(p.unavailableVolumes).toEqual([]);
+      const byVol = new Map(p.volumes.map((v) => [v.volume, v]));
+      expect(byVol.get("external")).toEqual({
+        volume: "external",
+        missingCount: 1,
+        presentInScan: true,
+      });
+      expect(byVol.get("ABCD-1234")).toEqual({
+        volume: "ABCD-1234",
+        missingCount: 1,
+        presentInScan: true,
+      });
+    });
+
+    it("volume SD hilang total dari hasil scan -> ditandai tak tersedia", () => {
+      const p = buildMissingPreview(new Set([ext("1"), sd("9"), sd("10")]), [
+        song(ext("1")),
+      ]);
+      expect(p.missingCount).toBe(2);
+      expect(p.unavailableVolumes).toEqual(["ABCD-1234"]);
+      expect(p.volumes).toEqual([
+        {
+          volume: "ABCD-1234",
+          missingCount: 2,
+          presentInScan: false,
+        },
+      ]);
+    });
+
+    it("scan kosong + DB berisi -> scanEmpty true (purge wajib ditolak UI)", () => {
+      const p = buildMissingPreview(new Set([ext("1"), ext("2")]), []);
+      expect(p.missingCount).toBe(2);
+      expect(p.scanEmpty).toBe(true);
+      expect(p.totalScanned).toBe(0);
+    });
+
+    it("DB kosong + scan kosong -> scanEmpty false", () => {
+      const p = buildMissingPreview(new Set(), []);
+      expect(p.scanEmpty).toBe(false);
+      expect(p.missingCount).toBe(0);
+    });
+
+    it("URI tak terurai ('lainnya') tidak pernah ditandai tak tersedia", () => {
+      const p = buildMissingPreview(
+        new Set(["content://other/app/song/1", ext("1")]),
+        [song(ext("1"))],
+      );
+      expect(p.missingCount).toBe(1);
+      expect(p.unavailableVolumes).toEqual([]);
+      expect(p.volumes[0].volume).toBe("lainnya");
+    });
+  });
+
+  describe("previewMissingSongs", () => {
+    it("tanpa tulis: query sekali, kembalikan pratinjau", async () => {
+      queryAudioFiles.mockResolvedValue([
+        song("content://media/external/audio/media/1"),
+      ]);
+      getExistingUris.mockReturnValue(
+        new Set([
+          "content://media/external/audio/media/1",
+          "content://media/external/audio/media/2",
+        ]),
+      );
+      const p = await ScanDiffEngine.previewMissingSongs();
+      expect(queryAudioFiles).toHaveBeenCalledTimes(1);
+      expect(p.missingCount).toBe(1);
+      expect(p.missingUris).toEqual([
+        "content://media/external/audio/media/2",
+      ]);
+      expect(deleteSongsByUris).not.toHaveBeenCalled();
+    });
+
+    it("galat query DILEMPAR (bukan pratinjau kosong palsu)", async () => {
+      queryAudioFiles.mockRejectedValue(new Error("provider error"));
+      await expect(ScanDiffEngine.previewMissingSongs()).rejects.toThrow(
+        "provider error",
+      );
+    });
+  });
+
+  describe("purgeMissingSongs", () => {
+    it("hapus hanya URI yang masih ada di DB, kembalikan jumlahnya", async () => {
+      deleteSongsByUris.mockResolvedValue(undefined);
+      getExistingUris.mockReturnValue(new Set(["a", "b"]));
+      const n = await ScanDiffEngine.purgeMissingSongs(["a", "c"]);
+      expect(deleteSongsByUris).toHaveBeenCalledTimes(1);
+      expect(deleteSongsByUris).toHaveBeenCalledWith(["a"]);
+      expect(n).toBe(1);
+    });
+
+    it("daftar kosong / sudah tidak ada di DB -> 0 tanpa panggil hapus", async () => {
+      expect(await ScanDiffEngine.purgeMissingSongs([])).toBe(0);
+      getExistingUris.mockReturnValue(new Set(["x"]));
+      expect(await ScanDiffEngine.purgeMissingSongs(["a"])).toBe(0);
+      expect(deleteSongsByUris).not.toHaveBeenCalled();
+    });
   });
 });

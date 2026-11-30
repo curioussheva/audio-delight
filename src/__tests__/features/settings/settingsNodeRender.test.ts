@@ -69,4 +69,21 @@ describe("settings node render", () => {
     expect(screenBody).not.toContain("crossfadeDraft");
     expect(screenBody).not.toContain("handleCrossfadeComplete");
   });
+
+  test("LIB-30: aksi Bersihkan Lagu Hilang — pratinjau, konfirmasi, tolak scan kosong", () => {
+    const src = stripComments(read("../../../app/(drawer)/settings.tsx"));
+    // Baris aksi di seksi Library + handler pratinjau/konfirmasi.
+    expect(src).toContain("Bersihkan Lagu Hilang");
+    expect(src).toContain("ScanDiffEngine.previewMissingSongs()");
+    expect(src).toContain("ScanDiffEngine.purgeMissingSongs(");
+    expect(src).toContain("showPurgeConfirm");
+    expect(src).toContain("purgeConfirmMessage()");
+    // Scan kosong tidak pernah membuka dialog — ditolak lewat toast.
+    const handler = src.slice(src.indexOf("const handlePurgeMissing"));
+    expect(handler).toContain("preview.scanEmpty");
+    expect(handler).toContain("Tidak bisa memeriksa: hasil scan kosong");
+    // Purge tidak jalan saat scan sedang berjalan.
+    expect(handler).toContain("isManualScanning");
+    expect(handler).toContain("isAutoScanning");
+  });
 });

@@ -42,7 +42,11 @@ import {
   UnifiedScanService,
   ScanAlreadyRunningError,
 } from "@/features/library/services/UnifiedScanService";
-import { ScanAbortedError } from "@/features/library/services/ScanDiffEngine";
+import {
+  ScanDiffEngine,
+  ScanAbortedError,
+  type MissingSongsPreview,
+} from "@/features/library/services/ScanDiffEngine";
 import { useRefreshStore } from "@/shared/store/refreshStore";
 import { formatRescanToast } from "@/features/library/utils/rescanMessage";
 
@@ -416,6 +420,13 @@ export default function SettingsScreen() {
   // Rescan (full scan manual) dari Settings — spinner lokal +
   // kunci store (lihat handleRescan).
   const [isRescanning, setIsRescanning] = useState(false);
+  // LIB-30: bersihkan lagu hilang — pratinjau + konfirmasi + kunci
+  // tap ganda (pola yang sama dengan Rescan di atas).
+  const [isPurgeChecking, setIsPurgeChecking] = useState(false);
+  const [isPurging, setIsPurging] = useState(false);
+  const [showPurgeConfirm, setShowPurgeConfirm] = useState(false);
+  const [purgePreview, setPurgePreview] =
+    useState<MissingSongsPreview | null>(null);
   // FASE 3 Settings: konfirmasi destruktif/berdampak lewat ConfirmDialog
   // (bukan dialog sistem) — pola Fase 3 Library/EQ.
   const [showClearCacheConfirm, setShowClearCacheConfirm] = useState(false);
@@ -811,6 +822,91 @@ export default function SettingsScreen() {
       // di Library; asal di sini "settings".)
       useRefreshStore.getState().bumpRefreshKey("manual-scan", "settings");
     }
+  };
+
+  // LIB-30: "Bersihkan N lagu hilang" — dua langkah: (1) pratinjau
+  // (query MediaStore + diff, tanpa tulis) lalu (2) konfirmasi user,
+  // baru hapus. Ditolak mentah bila scan sedang jalan (pratinjau bisa
+  // basi) atau hasil scan kosong (DB punya lagu tapi MediaStore
+  // melaporkan nol — kemungkinan izin media dicabut / MediaStore
+  // bermasalah; menghapus di keadaan itu bisa mengosongkan library).
+  // Volume yang tak muncul sama sekali di hasil scan ikut dilaporkan
+  // di dialog sebagai peringatan (mis. kartu SD dilepas) — user yang
+  // memutuskan, bukan app yang menebak.
+  const handlePurgeMissing = async () => {
+    const { isManualScanning: manualRunning, isAutoScanning: autoRunning } =
+      useLibraryStore.getState();
+    if (isPurgeChecking || isPurging || manualRunning || autoRunning) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsPurgeChecking(true);
+    try {
+      const preview = await ScanDiffEngine.previewMissingSongs();
+      if (preview.missingCount === 0) {
+        showToast("Tidak ada lagu hilang — library sudah bersih.", "info");
+        return;
+      }
+      if (preview.scanEmpty) {
+        showToast(
+          "Tidak bisa memeriksa: hasil scan kosong. Periksa izin media lalu Rescan dulu.",
+          "error",
+        );
+        return;
+      }
+      setPurgePreview(preview);
+      setShowPurgeConfirm(true);
+    } catch (error) {
+      console.error("[Settings] Periksa lagu hilang gagal:", error);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      showToast("Gagal memeriksa lagu hilang. Coba lagi.", "error");
+    } finally {
+      setIsPurgeChecking(false);
+    }
+  };
+
+  const doPurgeMissing = async () => {
+    const preview = purgePreview;
+    setShowPurgeConfirm(false);
+    if (!preview || isPurging) return;
+    setIsPurging(true);
+    try {
+      const deleted = await ScanDiffEngine.purgeMissingSongs(
+        preview.missingUris,
+      );
+      if (deleted > 0) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        showToast(
+          `${deleted} lagu hilang dibersihkan dari library.`,
+          "success",
+        );
+      } else {
+        showToast("Tidak ada yang dihapus — lagu sudah bersih.", "info");
+      }
+    } catch (error) {
+      console.error("[Settings] Bersihkan lagu hilang gagal:", error);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      showToast("Gagal membersihkan lagu hilang. Coba lagi.", "error");
+    } finally {
+      setIsPurging(false);
+      setPurgePreview(null);
+      // Seperti Rescan: alasan "manual-scan" (purge adalah mutasi
+      // library manual dari Settings — daftar lagu ikut refresh).
+      useRefreshStore.getState().bumpRefreshKey("manual-scan", "settings");
+    }
+  };
+
+  // Pesan dialog konfirmasi purge — jumlah + peringatan volume tak
+  // tersedia (bila ada) + konsekuensi ke playlist/favorit/riwayat.
+  const purgeConfirmMessage = (): string => {
+    if (!purgePreview) return "";
+    const volumeWarning =
+      purgePreview.unavailableVolumes.length > 0
+        ? ` Volume ${purgePreview.unavailableVolumes.join(", ")} sama sekali tidak muncul di hasil scan — kemungkinan kartu SD dilepas. Bila hanya dilepas sementara, JANGAN bersihkan dulu; pasang lagi kartunya lalu Rescan.`
+        : "";
+    return (
+      `${purgePreview.missingCount} lagu di library tidak ditemukan lagi di perangkat.` +
+      volumeWarning +
+      " Menghapus juga mengeluarkan lagu itu dari playlist, favorit, dan riwayat. Lanjutkan?"
+    );
   };
 
   // ─── Handler tambahan ─────────────────────────────────────────────────────────
@@ -2355,6 +2451,38 @@ export default function SettingsScreen() {
             )}
           </SettingRow>
 
+          <SettingRow colors={colors} spacing={spacing} bordered={false}>
+            <View style={{ flex: 1, marginRight: spacing.md }}>
+              <Text style={{ color: colors.text.primary, fontFamily: FONT_FAMILY.semiBold }}>
+                Bersihkan Lagu Hilang
+              </Text>
+              <Text
+                style={{
+                  color: colors.text.secondary,
+                  fontSize: 11,
+                  marginTop: 2,
+                }}
+              >
+                Hapus lagu yang filenya sudah tidak ada di perangkat.
+                Diperiksa dulu, lalu minta konfirmasi — playlist,
+                favorit, dan riwayat yang merujuk lagu itu ikut hilang.
+              </Text>
+            </View>
+            {isManualScanning ||
+            isAutoScanning ||
+            isPurgeChecking ||
+            isPurging ? (
+              <ActivityIndicator size="small" color={accentOnSecondary} />
+            ) : (
+              <PristineButton
+                label="Bersihkan"
+                onPress={handlePurgeMissing}
+                variant="secondary"
+                surface={colors.background.secondary}
+              />
+            )}
+          </SettingRow>
+
           {/* I2-revisi: toggle "Online Artist Metadata" + "Hanya lewat
               Wi-Fi" DIHAPUS — pengaturan izin internet tidak ada lagi.
               Online (MusicBrainz + foto artis) hanya di [id].tsx, dipicu
@@ -2578,6 +2706,21 @@ export default function SettingsScreen() {
         confirmLabel="Reset"
         onConfirm={() => void doResetAll()}
         onCancel={() => setShowResetConfirm(false)}
+      />
+      <ConfirmDialog
+        visible={showPurgeConfirm}
+        title={
+          purgePreview
+            ? `Bersihkan ${purgePreview.missingCount} lagu hilang?`
+            : "Bersihkan lagu hilang?"
+        }
+        message={purgeConfirmMessage()}
+        confirmLabel="Bersihkan"
+        onConfirm={() => void doPurgeMissing()}
+        onCancel={() => {
+          setShowPurgeConfirm(false);
+          setPurgePreview(null);
+        }}
       />
       <ConfirmDialog
         visible={showImportConfirm}
