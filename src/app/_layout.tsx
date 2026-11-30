@@ -5,9 +5,11 @@ console.log("[BOOT] 0. _layout module loaded");
 // state timer-nya hidup di `global` supaya Fast Refresh tidak menumpuk
 // interval + listener (lihat jsLagMonitor.ts).
 startJsLagMonitor();
-// JL-1 (Fase 0): sampler lag 100 ms + p50/p95/p99 per skenario — matikan
-// flag setelah pengukuran selesai.
-const LAG_STATS = true; // matikan setelah pengukuran
+// JL-1 (Fase 0): sampler lag 100 ms + p50/p95/p99 per skenario.
+// MATI (2026-12-01): pengukuran Fase 0 selesai — sampler + laporan
+// 30 dtk tidak lagi jalan (termasuk di release). Nyalakan lagi (true)
+// bila butuh angka baru.
+const LAG_STATS = false; // pengukuran Fase 0 selesai
 if (LAG_STATS) {
   startJsLagStats(() => {
     const p = usePlayerStore.getState();

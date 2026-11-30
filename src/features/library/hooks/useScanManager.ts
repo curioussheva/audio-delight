@@ -17,7 +17,7 @@
  *   (LibraryTabBar), `useAutoScanProgress` (ScanStatusBar +
  *   `useScanStatusVisible`), `useEnrichmentProgress`
  *   (LibraryTabBar + ScanStatusBar + EnrichMetadataModal),
- *   `useEnrichmentCounts` (LibraryHeader/badge — hanya hitungan, tanpa
+ *   `useEnrichmentCounts` (EnrichmentStatsRow — hanya hitungan, tanpa
  *   objek progres), `useScanFlags` (hanya boolean mulai/selesai).
  *
  * KOREKSI (2026-11-22, audit Library): komentar lama di sini mengklaim
@@ -252,7 +252,8 @@ export function useScanManager() {
 /**
  * useScanFlags — hanya boolean mulai/selesai scan/enrichment, tanpa
  * angka progres. Pemakai: node yang hanya perlu tahu "sedang jalan
- * atau tidak" (mis. LibraryHeader untuk tombol scan/badge).
+ * atau tidak" (mis. LibraryScreen untuk tombol scan + LibraryTabBar
+ * untuk badge).
  */
 export function useScanFlags() {
   const isManualScanning = useLibraryStore((s) => s.isManualScanning);
@@ -336,9 +337,9 @@ export function useEnrichmentProgress() {
 
 /**
  * useEnrichmentCounts — hanya hitungan enrichment, TANPA objek progres.
- * Pemakai: LibraryHeader (teks "N pending" + badge Enhance) — hitungan
+ * Pemakai: EnrichmentStatsRow (teks "N pending" + pill Enhance) — hitungan
  * berubah jauh lebih jarang daripada tick `enrichmentProgress`, jadi
- * header tidak bangun tiap tick enrichment.
+ * baris stats tidak bangun tiap tick enrichment.
  */
 export function useEnrichmentCounts() {
   const enrichmentQueueSize = useLibraryStore((s) => s.enrichmentQueueSize);
