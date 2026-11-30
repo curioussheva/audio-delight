@@ -21,61 +21,6 @@ const fallback = (val: string | undefined | null, defaultVal: string) =>
 // ─── DATA GROUPING SELECTORS ────────────────────────────────────────────────
 
 /**
- * Mengelompokkan lagu berdasarkan Album dan Artist
- */
-export const selectAlbums = (tracks: MediaTrack[]) => {
-  if (!tracks?.length) return [];
-
-  const map = new Map<
-    string,
-    {
-      id: string;
-      name: string;
-      artist: string;
-      artwork?: string; // Pastikan ini konsisten
-      artist_image_url?: string;
-      count: number;
-      year?: number;
-      duration: number;
-    }
-  >();
-
-  for (const t of tracks) {
-    const albumName = fallback(t.album, "Unknown Album");
-    const artistName = fallback(t.artist, "Unknown Artist");
-    const key = `${albumName}__${artistName}`;
-
-    const existing = map.get(key);
-
-    if (!existing) {
-      map.set(key, {
-        id: key,
-        name: albumName,
-        artist: artistName,
-        artist_image_url: t.artist_image_url,
-        // AMBIL artwork dari track karena album_artwork null
-        artwork: t.artwork,
-        count: 1,
-        year: t.year,
-        duration: t.duration || 0,
-      });
-    } else {
-      existing.count++;
-      // Jika album belum punya artwork, ambil dari track yang punya
-      if (!existing.artwork && t.artwork) {
-        existing.artwork = t.artwork;
-      }
-      if (t.year && (!existing.year || t.year < existing.year)) {
-        existing.year = t.year;
-      }
-      existing.duration += t.duration || 0;
-    }
-  }
-
-  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-};
-
-/**
  * Mengelompokkan lagu berdasarkan Artist
  */
 export const selectArtists = (tracks: MediaTrack[]) => {
@@ -228,12 +173,6 @@ export const selectFileTypes = (tracks: MediaTrack[]) => {
 
 // ─── FILTER SELECTORS ───────────────────────────────────────────────────────
 
-export const selectUnenriched = (tracks: MediaTrack[]) =>
-  tracks.filter((t) => !t.isEnriched);
-export const selectEnriched = (tracks: MediaTrack[]) =>
-  tracks.filter((t) => t.isEnriched);
-export const selectHiResTracks = (tracks: MediaTrack[]) =>
-  tracks.filter((t) => t.isHiRes);
 export const selectFavorites = (tracks: MediaTrack[]) =>
   tracks.filter((t) => t.isFavorite);
 
