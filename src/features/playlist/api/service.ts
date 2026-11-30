@@ -11,7 +11,11 @@ import {
   SMART_PLAYLIST_LIMITS,
   SmartPlaylistId,
 } from "@/features/playlist/utils/smartPlaylists";
-import { LOSSLESS_CODECS_SQL_LIST } from "@/shared/utils/audioQuality";
+import {
+  isLosslessCodec,
+  isUncertainCodec,
+  LOSSLESS_CODECS_SQL_LIST,
+} from "@/shared/utils/audioQuality";
 
 class PlaylistService {
   // Cache promise inisialisasi supaya PRAGMA tidak diulang di setiap
@@ -540,9 +544,19 @@ class PlaylistService {
     }
 
     if (criteria.isLossless !== undefined) {
-      filtered = filtered.filter(
-        (s) =>
-          (s.bitrate || 0) > 800 || s.codec === "FLAC" || s.codec === "ALAC",
+      // LIB-51 (ala LIB-54): predikat kanonik isLosslessCodec — dulu
+      // heuristik `(bitrate > 800 || FLAC || ALAC)` yang melewatkan
+      // WAV/AIFF/APE/dll DAN melabeli MP3 ber-bitrate tinggi sebagai
+      // "lossless" (bitrate bukan bukti codec; lihat audioQuality.ts).
+      // Nilai kriteria kini dihormati (dulu diabaikan: isLossless=false
+      // tetap mengembalikan lagu lossless-like) — true → lossless,
+      // false → lossy DENGAN M4A/MP4 dikecualikan (kelas tak pasti,
+      // bukan lossy). Method ini deprecated tanpa pemanggil live, jadi
+      // perubahan perilaku di sini tidak menyentuh jalur live.
+      filtered = filtered.filter((s) =>
+        criteria.isLossless
+          ? isLosslessCodec(s.codec)
+          : !isLosslessCodec(s.codec) && !isUncertainCodec(s.codec),
       );
     }
 

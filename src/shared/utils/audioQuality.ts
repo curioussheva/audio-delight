@@ -19,7 +19,9 @@
  *
  * "M4A" sengaja TIDAK masuk daftar lossless: wadah itu bisa berisi ALAC
  * (lossless) atau AAC (lossy) — dari namanya saja tidak bisa dibedakan,
- * jadi jangan klaim.
+ * jadi jangan klaim. LIB-51: kelas ketiganya adalah "tak pasti"
+ * (UNCERTAIN_CODECS) — M4A/MP4 bukan lossless DAN bukan lossy; filter
+ * "lossy" harus mengecualikannya (bukan komplemen lossless mentah).
  *
  * Logika murni, tanpa impor react-native/expo, supaya bisa diuji Jest.
  * Untuk filter SQL (SQLite tidak bisa memanggil helper ini), pakai
@@ -49,6 +51,20 @@ export const LOSSLESS_CODECS: ReadonlySet<string> = new Set([
 export const LOSSLESS_CODECS_SQL_LIST =
   "'FLAC', 'ALAC', 'WAV', 'AIFF', 'APE', 'WAVPACK', 'TTA', 'DSD', 'DSF', 'DFF'";
 
+/**
+ * LIB-51: codec yang kelas kualitasnya TAK PASTI — wadah yang bisa
+ * berisi lossless maupun lossy, jadi dari namanya saja tidak bisa
+ * dibedakan. "M4A" (ALAC atau AAC) dan "MP4" (audio-only, ALAC atau
+ * AAC). Jangan klaim lossless DAN jangan klaim lossy.
+ */
+export const UNCERTAIN_CODECS: ReadonlySet<string> = new Set([
+  "M4A",
+  "MP4",
+]);
+
+/** Cerminan SQL dari UNCERTAIN_CODECS (lihat LOSSLESS_CODECS_SQL_LIST). */
+export const UNCERTAIN_CODECS_SQL_LIST = "'M4A', 'MP4'";
+
 /** Normalisasi nama codec sebelum dicocokkan: buang spasi, huruf besar. */
 export function normalizeCodec(codec: string | null | undefined): string {
   return (codec ?? "").trim().toUpperCase();
@@ -57,6 +73,28 @@ export function normalizeCodec(codec: string | null | undefined): string {
 /** True bila codec dikenal sebagai lossless — ditentukan codec saja. */
 export function isLosslessCodec(codec: string | null | undefined): boolean {
   return LOSSLESS_CODECS.has(normalizeCodec(codec));
+}
+
+/** True bila codec kelasnya tak pasti (M4A/MP4 — wadah, bukan codec). */
+export function isUncertainCodec(codec: string | null | undefined): boolean {
+  return UNCERTAIN_CODECS.has(normalizeCodec(codec));
+}
+
+/**
+ * LIB-51: kelas kualitas codec — "lossless" | "uncertain" | "lossy".
+ * "uncertain" = wadah yang bisa berisi lossless maupun lossy (M4A/MP4);
+ * selain codec lossless dan wadah tak pasti, semuanya "lossy" (termasuk
+ * codec yang tidak dikenal — jangan klaim lossless tanpa bukti).
+ */
+export type CodecQualityClass = "lossless" | "uncertain" | "lossy";
+
+export function codecQualityClass(
+  codec: string | null | undefined,
+): CodecQualityClass {
+  const normalized = normalizeCodec(codec);
+  if (LOSSLESS_CODECS.has(normalized)) return "lossless";
+  if (UNCERTAIN_CODECS.has(normalized)) return "uncertain";
+  return "lossy";
 }
 
 export interface AudioQualityInput {

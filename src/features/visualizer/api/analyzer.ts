@@ -98,7 +98,11 @@ const EXT_TO_CODEC: Record<string, string> = {
   wave: "WAV",
   aiff: "AIFF",
   aif: "AIFF",
-  m4a: "ALAC",
+  // LIB-51: m4a BUKAN "ALAC" — wadah itu bisa berisi ALAC (lossless)
+  // atau AAC (lossy); klaim ALAC dari ekstensi saja salah. "M4A"
+  // kelasnya tak pasti (lihat codecQualityClass di audioQuality.ts),
+  // sama seperti Kotlin (MediaStoreModule.kt:174: "M4A", "MP4" -> "M4A").
+  m4a: "M4A",
   aac: "AAC",
   ogg: "OGG",
   opus: "OPUS",
@@ -195,17 +199,12 @@ function scoreLossless(params: {
     uncompressedKbps,
   } = params;
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
-  const extLossless = [
-    "flac",
-    "wav",
-    "wave",
-    "aiff",
-    "aif",
-    "alac",
-    "ape",
-    "dsf",
-    "dff",
-  ].includes(ext);
+  // LIB-51: jangan daftar ekstensi kedua yang bisa melenceng dari
+  // isLosslessCodec (dulu daftar ini tanpa WAVPACK/TTA/DSD, dan
+  // "alac" sebagai ekstensi tidak sama dengan codec ALAC) — turunkan
+  // codec dari ekstensi (EXT_TO_CODEC; m4a → "M4A", tak pasti) lalu
+  // pakai predikat kanonik.
+  const extLossless = isLosslessCodec(EXT_TO_CODEC[ext] ?? ext);
 
   let score = 0;
   let weight = 0;
@@ -279,9 +278,9 @@ function collectWarnings(params: {
   const { codec, filename, bitDepth, sampleRate, bitrateKbps, isLossless } =
     params;
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
-  const extLossless = ["flac", "wav", "aiff", "alac", "ape", "dsf"].includes(
-    ext,
-  );
+  // LIB-51: sama seperti skor di atas — predikat kanonik atas codec
+  // turunan ekstensi, bukan daftar kedua (dulu tanpa WAVPACK/TTA/DSD).
+  const extLossless = isLosslessCodec(EXT_TO_CODEC[ext] ?? ext);
   const warnings: string[] = [];
 
   if (isLossless && LOSSY_CODECS.has(codec))

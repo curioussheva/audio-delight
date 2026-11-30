@@ -283,7 +283,10 @@ function _getCodecFromFilename(filename: string): string {
     MP3: "MP3",
     FLAC: "FLAC",
     WAV: "WAV",
-    M4A: "AAC",
+    // LIB-51: M4A BUKAN "AAC" — wadah bisa ALAC atau AAC; samakan
+    // dengan Kotlin (MediaStoreModule.kt:174: "M4A", "MP4" -> "M4A").
+    // "M4A" kelasnya tak pasti (codecQualityClass di audioQuality.ts).
+    M4A: "M4A",
     AAC: "AAC",
     OGG: "OGG",
     OPUS: "OPUS",

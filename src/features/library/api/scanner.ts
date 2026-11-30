@@ -12,6 +12,7 @@ import MetadataExtractor from "@/features/library/api/metadata";
 import {
   isHiRes,
   LOSSLESS_CODECS_SQL_LIST,
+  UNCERTAIN_CODECS_SQL_LIST,
 } from "@/shared/utils/audioQuality";
 import { NativeSong } from "@/features/library/native/MediaStoreModule";
 
@@ -510,7 +511,14 @@ export class LibraryScanner {
         // LIB-36: lossy = komplemen lossless, bukan daftar sendiri —
         // codec lain (mis. OPUS) dulu tidak muncul di filter lossy
         // MAUPUN lossless.
-        conditions.push(`codec NOT IN (${LOSSLESS_CODECS_SQL_LIST})`);
+        // LIB-51: komplemen itu TIDAK mencakup M4A/MP4 — wadah yang
+        // bisa ALAC atau AAC, kelasnya tak pasti (bukan lossy). UPPER
+        // supaya codec yang tersimpan huruf kecil tetap ketemu (SQL
+        // `IN` case-sensitive; lihat getLosslessSongs di playlist
+        // service yang sudah memakai UPPER untuk alasan yang sama).
+        conditions.push(
+          `codec NOT IN (${LOSSLESS_CODECS_SQL_LIST}) AND UPPER(codec) NOT IN (${UNCERTAIN_CODECS_SQL_LIST})`,
+        );
       } else if (filterBy === "hi-res") {
         // HI-RES = lossless DAN (rate > 48 kHz ATAU depth > 16).
         // Dulu tanpa gate codec: AAC 96 kHz ikut terfilter sebagai Hi-Res.

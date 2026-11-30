@@ -123,3 +123,29 @@ describe("LIB-37 — searchField diterjemahkan ke SQL (chip filter Search)", () 
     expect(params.filter((p) => p === "%beat%")).toHaveLength(3);
   });
 });
+
+describe("LIB-51 — filter lossy mengecualikan M4A/MP4 (kelas tak pasti)", () => {
+  beforeEach(() => {
+    executeMock.mockClear();
+    executeMock.mockImplementation(() => ({ rows: { _array: [] } }));
+  });
+
+  const lastCall = () => {
+    const [sql] = executeMock.mock.calls[0] as [string, any[]];
+    return sql;
+  };
+
+  it("lossy: komplemen lossless MINUS wadah tak pasti", async () => {
+    await LibraryScanner.getLibrarySongs({ filterBy: "lossy" });
+    const sql = lastCall();
+    expect(sql).toContain("codec NOT IN (");
+    expect(sql).toContain("UPPER(codec) NOT IN ('M4A', 'MP4')");
+  });
+
+  it("lossless: hanya IN daftar lossless — M4A tidak masuk", async () => {
+    await LibraryScanner.getLibrarySongs({ filterBy: "lossless" });
+    const sql = lastCall();
+    expect(sql).toContain("codec IN ('FLAC'");
+    expect(sql).not.toContain("M4A");
+  });
+});

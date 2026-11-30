@@ -8,9 +8,12 @@
  */
 
 import {
+  codecQualityClass,
   isLosslessCodec,
   isHiRes,
+  isUncertainCodec,
   LOSSLESS_CODECS,
+  UNCERTAIN_CODECS,
 } from "@/shared/utils/audioQuality";
 
 describe("isLosslessCodec", () => {
@@ -119,5 +122,40 @@ describe("isHiRes", () => {
     expect(
       isHiRes({ codec: "flac", sampleRate: 96000, bitDepth: 16 }),
     ).toBe(true);
+  });
+});
+
+describe("LIB-51 — codecQualityClass / isUncertainCodec", () => {
+  it("M4A + MP4 = tak pasti (wadah: bisa ALAC atau AAC)", () => {
+    expect(codecQualityClass("M4A")).toBe("uncertain");
+    expect(codecQualityClass("MP4")).toBe("uncertain");
+    expect(codecQualityClass("m4a")).toBe("uncertain");
+    expect(isUncertainCodec("M4A")).toBe(true);
+    expect(isUncertainCodec("MP4")).toBe(true);
+    expect(isUncertainCodec("m4a")).toBe(true);
+    expect(UNCERTAIN_CODECS.size).toBe(2);
+  });
+
+  it("codec lossless tetap lossless, bukan tak pasti", () => {
+    for (const codec of ["FLAC", "ALAC", "WAV", "DFF", "WAVPACK", "TTA"]) {
+      expect(codecQualityClass(codec)).toBe("lossless");
+      expect(isUncertainCodec(codec)).toBe(false);
+    }
+  });
+
+  it("codec lain = lossy (termasuk yang tidak dikenal — tanpa bukti jangan klaim lossless)", () => {
+    for (const codec of ["MP3", "AAC", "OGG", "OPUS", "XYZ"]) {
+      expect(codecQualityClass(codec)).toBe("lossy");
+      expect(isUncertainCodec(codec)).toBe(false);
+    }
+  });
+
+  it("aman untuk null / undefined / string kosong", () => {
+    expect(codecQualityClass(null)).toBe("lossy");
+    expect(codecQualityClass(undefined)).toBe("lossy");
+    expect(codecQualityClass("")).toBe("lossy");
+    expect(isUncertainCodec(null)).toBe(false);
+    expect(isUncertainCodec(undefined)).toBe(false);
+    expect(isUncertainCodec("")).toBe(false);
   });
 });
