@@ -128,15 +128,6 @@ type LibraryState = ScanStoreState &
       updates: Array<{ trackId: string; metadata?: Partial<MediaTrack> }>,
     ) => void;
     getUnenrichedSongs: () => MediaTrack[];
-
-    // Compatibility Layer
-    readonly scanStatus: {
-      isScanning: boolean;
-      lastScanAt: number | null;
-      autoScanEnabled: boolean;
-    };
-    setScanStatus: (status: any) => void;
-    readonly hasPendingEnrichment: boolean;
   };
 
 // FAV-1: bangun cermin Set favorit dari tracks (urutan = urutan
@@ -441,25 +432,6 @@ export const useLibraryStore = create<LibraryState>()(
           // kecuali kamu benar-benar ingin scan otomatis jalan lagi dari nol.
         }),
 
-      get hasPendingEnrichment() {
-        return (
-          (get().unenrichedCount || 0) > 0 ||
-          (get().enrichmentQueueSize || 0) > 0
-        );
-      },
-
-      get scanStatus() {
-        return {
-          isScanning: get().isAutoScanning || get().isManualScanning,
-          lastScanAt: get().lastScanAt,
-          autoScanEnabled: get().isAutoScanEnabled,
-        };
-      },
-
-      setScanStatus: (status) =>
-        set((state) => ({
-          isAutoScanning: status.isScanning ?? state.isAutoScanning,
-        })),
     }),
     {
       name: "@pristineaudio/library",

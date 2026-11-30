@@ -4,18 +4,6 @@ import NativePlaybackService from "@/specs/NativePlaybackService";
 import { ProcessingModeValue as NativeDSPModuleValue } from "@/specs/NativeDSPModule";
 import { setDspSessionId } from "@/features/equalizer/api/dspSession";
 
-interface AudioEngineConfig {
-  minBufferMs?: number;
-  maxBufferMs?: number;
-  playBufferMs?: number;
-}
-
-const DEFAULT_CONFIG: Required<AudioEngineConfig> = {
-  minBufferMs: 60,
-  maxBufferMs: 120,
-  playBufferMs: 1,
-};
-
 type RepeatModeType = "off" | "all" | "track";
 
 const REPEAT_MODE_MAP: Record<RepeatModeType, number> = {
@@ -33,12 +21,6 @@ const REPEAT_MODE_MAP: Record<RepeatModeType, number> = {
 export class AudioEngine {
   private isInitialized = false;
   private sessionId: number | null = null;
-  private config: Required<AudioEngineConfig>;
-
-  constructor(config: AudioEngineConfig = {}) {
-    this.config = { ...DEFAULT_CONFIG, ...config };
-  }
-
   async initialize(): Promise<void> {
     if (this.isInitialized) return;
 
@@ -197,12 +179,6 @@ export class AudioEngine {
     // 🔥 FASE R (2026-11-11): retune — rasio pitch diteruskan ke native
     // (phase vocoder di PlaybackController). 1.0 = A=440 standar.
     await NativePlaybackService.setPitchRatio(ratio);
-  }
-
-  async getPlaybackState() {
-    return {
-      state: NativePlaybackService.getStatus(),
-    };
   }
 
 }

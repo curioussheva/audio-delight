@@ -12,9 +12,6 @@ jest.mock("@/features/library/api/scanner", () => ({
     getSongByUri: jest.fn(),
     getFileSizeByUri: jest.fn(),
     deleteSongsByUris: jest.fn(),
-    saveToDatabase: jest.fn(),
-    // Jalur tulis batch (opsi B): satu panggilan executeBatch per fase
-    // tulis — ganti loop saveToDatabase per lagu + BEGIN/COMMIT.
     saveSongsBatched: jest.fn(),
   },
 }));

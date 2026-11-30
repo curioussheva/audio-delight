@@ -1,13 +1,14 @@
 /**
  * I3 (G2): editan user di [id].tsx tidak boleh tertimpa rescan.
  *
- * Regresi yang dikunci: `updateExistingSong` dulu menimpa
+ * Regresi yang dikunci: jalur tulis scan dulu menimpa
  * title/artist/album/genre/year/trackNumber/discNumber dari nilai
  * MediaStore setiap quickDiff/full scan — komentarnya mengklaim
  * "PRESERVE user data" padahal yang dipertahankan hanya
  * isFavorite/playCount/dll. Perilaku baru: field yang pernah diedit
  * user (edit manual + terapkan MusicBrainz di [id].tsx) ditandai di
- * kolom `edited_fields` (JSON array) dan dilewati `updateExistingSong`.
+ * kolom `edited_fields` (JSON array) dan dilewati jalur tulis scan
+ * (`saveSongsBatched`).
  * Enrichment TIDAK menandai — field hasil enrichment tetap boleh
  * diperbarui scan berikutnya.
  *
@@ -18,13 +19,17 @@ jest.mock("@/features/library/native/MediaStoreModule", () => ({
   MediaStore: { queryAudioFiles: jest.fn() },
 }));
 jest.mock("@/shared/lib/sqlite", () => ({
-  db: { execute: jest.fn(() => ({ rows: { _array: [] } })) },
+  db: {
+    execute: jest.fn(() => ({ rows: { _array: [] } })),
+    executeBatch: jest.fn(() => ({ rowsAffected: 1 })),
+  },
 }));
 
 import { LibraryScanner } from "@/features/library/api/scanner";
 import { db } from "@/shared/lib/sqlite";
 
 const executeMock = db.execute as jest.Mock;
+const executeBatchMock = db.executeBatch as jest.Mock;
 
 let existingRow: any = null;
 
@@ -39,10 +44,24 @@ const rowFor = (overrides: any = {}) => ({
 });
 
 const lastUpdate = () => {
-  const calls = executeMock.mock.calls.filter(([sql]: [string]) =>
-    sql.startsWith("UPDATE songs SET"),
-  );
-  return calls[calls.length - 1] as [string, any[]] | undefined;
+  // Jalur tulis scan kini batch (saveSongsBatched → db.executeBatch);
+  // updateMetadata tetap lewat db.execute — cek batch dulu, lalu execute.
+  for (const mock of [executeBatchMock, executeMock]) {
+    const calls = mock.mock.calls;
+    for (let i = calls.length - 1; i >= 0; i--) {
+      const arg0 = calls[i][0];
+      const pairs: Array<[string, any[]]> = Array.isArray(arg0)
+        ? arg0
+        : [[arg0, calls[i][1]]];
+      for (let j = pairs.length - 1; j >= 0; j--) {
+        const [sql, params] = pairs[j];
+        if (typeof sql === "string" && sql.startsWith("UPDATE songs SET")) {
+          return [sql, params] as [string, any[]];
+        }
+      }
+    }
+  }
+  return undefined;
 };
 
 describe("I3 — updateMetadata menandai field yang diedit", () => {
@@ -148,11 +167,25 @@ describe("I3 — updateMetadata menandai field yang diedit", () => {
   });
 });
 
-describe("I3 — updateExistingSong melewati field yang ditandai", () => {
+describe("I3 — saveSongsBatched melewati field yang ditandai", () => {
   beforeEach(() => {
     existingRow = null;
     executeMock.mockClear();
+    executeBatchMock.mockClear();
     executeMock.mockImplementation((sql: string) => {
+      if (/SELECT id FROM songs/i.test(sql)) {
+        return { rows: { _array: existingRow ? [{ id: "1" }] : [] } };
+      }
+      if (/FROM songs WHERE id IN/i.test(sql)) {
+        // SELECT ... edited_fields AS editedFields → baris beralias.
+        return {
+          rows: {
+            _array: existingRow
+              ? [{ id: "1", editedFields: existingRow.edited_fields }]
+              : [],
+          },
+        };
+      }
       if (/FROM songs WHERE id/i.test(sql)) {
         return { rows: { _array: existingRow ? [existingRow] : [] } };
       }
@@ -177,7 +210,7 @@ describe("I3 — updateExistingSong melewati field yang ditandai", () => {
   it("REGRESI G2: judul yang diedit user bertahan, field lain tetap ter-update", async () => {
     existingRow = rowFor({ edited_fields: '["title"]' });
 
-    await LibraryScanner.saveToDatabase(scanSong());
+    await LibraryScanner.saveSongsBatched([scanSong()]);
 
     const update = lastUpdate();
     expect(update).toBeDefined();
@@ -193,7 +226,7 @@ describe("I3 — updateExistingSong melewati field yang ditandai", () => {
   it("tanpa penanda: perilaku lama — semua field ter-update dari scan", async () => {
     existingRow = rowFor({});
 
-    await LibraryScanner.saveToDatabase(scanSong());
+    await LibraryScanner.saveSongsBatched([scanSong()]);
 
     const update = lastUpdate();
     expect(update).toBeDefined();

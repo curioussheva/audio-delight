@@ -4,11 +4,8 @@ import { db } from "@/shared/lib/sqlite";
 import { Song } from "@/shared/types/audio";
 import {
   INSERT_SONG_SQL,
-  buildInsertParams,
-  buildUpdateStatement,
   classifyWriteBatch,
 } from "@/features/library/api/scanBatchWriter";
-import MetadataExtractor from "@/features/library/api/metadata";
 import {
   isHiRes,
   LOSSLESS_CODECS_SQL_LIST,
@@ -54,21 +51,6 @@ function parseEditedFields(value: unknown): string[] | undefined {
   } catch {
     return undefined;
   }
-}
-
-export interface ScanProgress {
-  current: number;
-  total: number;
-  phase: "scanning" | "saving" | "complete";
-  currentFile?: string;
-}
-
-export interface ScanResult {
-  added: number;
-  updated: number;
-  deleted: number;
-  total: number;
-  errors: string[];
 }
 
 /**
@@ -190,164 +172,6 @@ export function buildUpdateMetadataStatement(
 
 export class LibraryScanner {
   /**
-   * FULL SCAN dari MediaStore Android
-   */
-  static async fullScan(
-    onProgress?: (progress: ScanProgress) => void,
-  ): Promise<ScanResult> {
-    console.log("[LibraryScanner] Starting full scan...");
-
-    const errors: string[] = [];
-    let added = 0;
-    let updated = 0;
-
-    try {
-      onProgress?.({ current: 0, total: 0, phase: "scanning" });
-
-      const songs = await MetadataExtractor.extractAll((current, total) => {
-        onProgress?.({
-          current,
-          total,
-          phase: "scanning",
-          currentFile: `Scanning ( {current}/ ){total}`,
-        });
-      });
-
-      if (!songs?.length) {
-        console.warn("[LibraryScanner] No songs found");
-        return { added: 0, updated: 0, deleted: 0, total: 0, errors };
-      }
-
-      const existingUris = this.getExistingUris();
-      const currentUris = new Set<string>();
-
-      onProgress?.({ current: 0, total: songs.length, phase: "saving" });
-
-      for (let i = 0; i < songs.length; i++) {
-        const song = songs[i];
-        if (!song?.uri) {
-          errors.push(`Skipped song without URI at index ${i}`);
-          continue;
-        }
-
-        currentUris.add(song.uri);
-        const isExisting = existingUris.has(song.uri);
-
-        try {
-          // Pastikan artwork selalu diproses dengan benar
-          const processedSong = this.normalizeArtwork(song);
-
-          if (isExisting) {
-            await this.updateExistingSong(processedSong);
-            updated++;
-          } else {
-            await this.insertNewSong(processedSong);
-            added++;
-          }
-        } catch (error: any) {
-          errors.push(
-            `Failed to save ${song.filename || "unknown"}: ${error.message}`,
-          );
-        }
-
-        onProgress?.({
-          current: i + 1,
-          total: songs.length,
-          phase: "saving",
-          currentFile: `Saving ( {i + 1}/ ){songs.length}`,
-        });
-      }
-
-      const deleted = await this.markDeletedFiles(currentUris);
-
-      console.log(
-        `[LibraryScanner] Scan complete → +${added} added, ${updated} updated, ${deleted} deleted`,
-      );
-      return { added, updated, deleted, total: songs.length, errors };
-    } catch (error: any) {
-      console.error("[LibraryScanner] Full scan failed:", error);
-      errors.push(error.message);
-      return { added, updated, deleted: 0, total: 0, errors };
-    }
-  }
-
-  /**
-   * Normalisasi Artwork - Ini bagian paling penting
-   */
-  private static normalizeArtwork(
-    song: Partial<Song> | NativeSong,
-  ): Partial<Song> | NativeSong {
-    const artworkSources = [
-      (song as any).artwork, // dari MetadataExtractor
-      (song as any).artworkUri,
-      (song as any).albumArt,
-      (song as any).embeddedArtwork,
-      (song as any).thumbnail, // fallback
-    ].filter(Boolean);
-
-    const finalArtwork = artworkSources[0] || null;
-
-    return {
-      ...song,
-      artwork: finalArtwork,
-    };
-  }
-
-  /**
-   * INSERT new song (initial scan)
-   *
-   * SQL + param dibangun `scanBatchWriter.buildInsertParams` (satu sumber
-   * dengan jalur batch) — jangan kembalikan duplikasi inline di sini.
-   */
-  private static async insertNewSong(
-    song: Partial<Song> | NativeSong,
-  ): Promise<void> {
-    const id = song.id?.toString();
-    if (!id) {
-      console.warn("[LibraryScanner] Cannot insert song without ID");
-      return;
-    }
-
-    const params = buildInsertParams(song);
-    if (!params) return;
-
-    try {
-      db.execute(INSERT_SONG_SQL, params);
-      console.log(`[DB] Inserted new song: ${id}`);
-    } catch (error) {
-      console.error(`[LibraryScanner] Insert failed for ${id}:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * UPDATE existing song - PRESERVE user data
-   *
-   * I3 (G2): komentar di atas dulu menyesatkan — yang dipertahankan
-   * hanya isFavorite/playCount/dll, BUKAN field yang diedit user.
-   * Sekarang field yang ditandai di `edited_fields` (diisi updateMetadata
-   * saat dipanggil dari [id].tsx) DILEWATI; field lain + lastSeenAt tetap
-   * ter-update dari scan seperti sebelumnya.
-   */
-  private static async updateExistingSong(
-    song: Partial<Song> | NativeSong,
-  ): Promise<void> {
-    const id = song.id?.toString();
-    if (!id) return;
-
-    // Statement dibangun `scanBatchWriter.buildUpdateStatement` (satu
-    // sumber dengan jalur batch) — jangan kembalikan duplikasi inline.
-    const stmt = buildUpdateStatement(
-      song,
-      this.getSongById(id)?.editedFields,
-    );
-    if (!stmt) return;
-    const [sql, params] = stmt;
-
-    db.execute(sql, params);
-  }
-
-  /**
    * Simpan banyak lagu dalam SATU panggilan `db.executeBatch` — jalur
    * tulis batch untuk quickDiff / runMediaStoreDiff.
    *
@@ -396,7 +220,7 @@ export class LibraryScanner {
       const chunk = updateIds.slice(i, i + 500);
       const placeholders = chunk.map(() => "?").join(",");
       const result = db.execute(
-        `SELECT id, editedFields FROM songs WHERE id IN (${placeholders})`,
+        `SELECT id, edited_fields AS editedFields FROM songs WHERE id IN (${placeholders})`,
         chunk,
       );
       for (const row of result.rows?._array ?? []) {
@@ -431,24 +255,6 @@ export class LibraryScanner {
         `(rowsAffected=${result.rowsAffected ?? "?"})`,
     );
     return { inserted: inserts.length, updated: updates.length, skipped };
-  }
-
-  /**
-   * Save single song - PUBLIC API
-   */
-  static async saveToDatabase(song: Partial<Song> | NativeSong): Promise<void> {
-    const id = song.id?.toString();
-    if (!id) {
-      console.warn("[LibraryScanner] Cannot save song without ID");
-      return;
-    }
-
-    const existing = this.getSongById(id);
-    if (existing) {
-      await this.updateExistingSong(song);
-    } else {
-      await this.insertNewSong(song);
-    }
   }
 
   /**
@@ -803,31 +609,6 @@ export class LibraryScanner {
   }
 
   /**
-   * Mark files as deleted
-   */
-  static async markDeletedFiles(currentUris: Set<string>): Promise<number> {
-    try {
-      const existingUris = this.getExistingUris();
-      const deletedUris: string[] = [];
-
-      for (const uri of existingUris) {
-        if (!currentUris.has(uri)) {
-          deletedUris.push(uri);
-        }
-      }
-
-      if (deletedUris.length > 0) {
-        await this.deleteSongsByUris(deletedUris);
-      }
-
-      return deletedUris.length;
-    } catch (error) {
-      console.error("[LibraryScanner] Mark deleted files failed:", error);
-      return 0;
-    }
-  }
-
-  /**
    * Clear entire library
    */
   static async clearLibrary(): Promise<void> {
@@ -959,61 +740,6 @@ export class LibraryScanner {
   }
 
   /**
-   * Update enrichment data
-   */
-  static updateEnrichment(uri: string, data: any): void {
-    const song = this.getSongByUri(uri);
-    if (!song) {
-      console.warn(`[LibraryScanner] Cannot find song with URI: ${uri}`);
-      return;
-    }
-
-    const updates: Partial<Song> = { isEnriched: true };
-
-    if (data.genre) updates.genre = data.genre;
-    if (data.year) updates.year = data.year;
-    if (data.mood) updates.mood = data.mood;
-    if (data.tempo) updates.tempo = data.tempo;
-    if (data.artistImageUrl) updates.artistImageUrl = data.artistImageUrl;
-    if (data.artistBio) updates.artistBio = data.artistBio;
-    if (data.artwork) updates.artwork = data.artwork;
-    if (data.title) updates.title = data.title;
-    if (data.artist) updates.artist = data.artist;
-    if (data.album) updates.album = data.album;
-
-    this.updateMetadata(song.id, updates);
-  }
-
-  /**
-   * Get songs that need enrichment
-   */
-  static getUnenrichedTracks(limit = 50): Song[] {
-    try {
-      const result = db.execute(
-        `SELECT * FROM songs 
-         WHERE isEnriched = 0 
-         AND (last_enriched_at IS NULL OR last_enriched_at < ?)
-         LIMIT ?`,
-        [Date.now() - 7 * 24 * 60 * 60 * 1000, limit],
-      );
-
-      const rows = result.rows?._array ?? [];
-      return rows.map((row: any) => this.dbRowToSong(row));
-    } catch (error) {
-      console.error("[LibraryScanner] Get unenriched tracks failed:", error);
-      return [];
-    }
-  }
-
-  /**
-   * Reset enrichment flag
-   */
-  static resetEnrichment(): void {
-    db.execute("UPDATE songs SET isEnriched = 0, last_enriched_at = NULL");
-    console.log("[LibraryScanner] Enrichment reset for all songs");
-  }
-
-  /**
    * Increment play count
    */
   static incrementPlayCount(songId: string, duration?: number): void {
@@ -1090,34 +816,6 @@ export class LibraryScanner {
       ]);
     } catch (error) {
       console.error("[LibraryScanner] Update rating failed:", error);
-    }
-  }
-
-  /**
-   * Debug database - find and fix issues
-   */
-  static async debugDatabase(): Promise<void> {
-    try {
-      const result = db.execute(
-        "SELECT id, title, uri FROM songs WHERE uri IS NULL OR uri = ''",
-      );
-      const invalidRows = result.rows?._array ?? [];
-
-      if (invalidRows.length > 0) {
-        console.warn(
-          `[LibraryScanner] Found ${invalidRows.length} songs with missing URI:`,
-        );
-        invalidRows.forEach((row: any) => {
-          console.warn(`  - ID: ${row.id}, Title: ${row.title}`);
-        });
-
-        db.execute("DELETE FROM songs WHERE uri IS NULL OR uri = ''");
-        console.log(
-          `[LibraryScanner] Deleted ${invalidRows.length} invalid songs`,
-        );
-      }
-    } catch (error) {
-      console.error("[LibraryScanner] Debug failed:", error);
     }
   }
 
