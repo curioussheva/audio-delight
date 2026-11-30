@@ -2,7 +2,7 @@
   "name": "pristineaudio",
   "version": "1.0.0",
   "private": true,
-  "main": "expo-router/entry",
+  "main": "index.js",
   "type": "module",
   "scripts": {
     "start": "expo start",

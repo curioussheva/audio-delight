@@ -11,9 +11,23 @@ import { MetadataEnricher } from "./MetadataEnricher"; // ✅ Import MetadataEnr
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "@/features/player/store/playerStore";
 import { shouldAutoStartEnrichmentWorker } from "./autoEnrichingGuard";
+import { whenHydrated } from "@/shared/utils/whenHydrated";
 
 const TASK_NAME = "PRISTINE_BACKGROUND_SCAN";
 const NOTIF_CHANNEL = "media-scanner";
+
+// LIB-13 — batas waktu rehydrate persist di task latar: store dibaca
+// dari AsyncStorage, dan di proses headless `getState()` masih
+// mengembalikan nilai default bila tidak ditunggu — gerbang auto-scan
+// bisa salah baca (default OFF → task meng-unregister diri padahal user
+// menghidupkannya; log "[BackgroundTask] Auto-scan is DISABLED" saat
+// setting ON adalah gejala race ini).
+const REHYDRATE_TIMEOUT_MS = 10_000;
+// LIB-13 — deadline eksekusi task latar: kerja dihentikan paksa via
+// AbortSignal supaya task tidak menggantung melewati jendela background
+// OS. Full diff ~1000 lagu biasanya selesai dalam hitungan detik;
+// 120 dtk adalah pagar, bukan target.
+const TASK_DEADLINE_MS = 120_000;
 
 let isTaskRunning = false;
 
@@ -27,30 +41,61 @@ TaskManager.defineTask(TASK_NAME, async () => {
   // Guard 1: Jangan double run
   if (isTaskRunning) return BackgroundTask.BackgroundTaskResult.Success;
 
-  // Guard 2: Cek apakah user mengizinkan Auto Discovery di store
-  // (scan-split: `isAutoScanEnabled` kini eksplisit gerbang idle —
-  // resume quickDiff, autoScan, dan task ini).
-  const { isAutoScanEnabled } = useLibraryStore.getState();
-  if (!isAutoScanEnabled) {
-    console.log(
-      "[BackgroundTask] Auto-scan is DISABLED by user. Unregistering task...",
-    );
-    await BackgroundTask.unregisterTaskAsync(TASK_NAME).catch(() => {});
-    return BackgroundTask.BackgroundTaskResult.Success;
-  }
+  // LIB-13 — deadline: AbortSignal diteruskan ke runMediaStoreDiff
+  // (sudah menerima `signal`) dan dicek sebelum langkah lanjutan, supaya
+  // task yang macet berhenti sendiri, bukan digantung OS. Timer
+  // dibersihkan di finally di bawah.
+  const abortController = new AbortController();
+  const deadlineTimer = setTimeout(
+    () => abortController.abort(),
+    TASK_DEADLINE_MS,
+  );
 
   isTaskRunning = true;
 
   try {
+    // LIB-13: di proses headless, persist zustand BELUM ter-rehydrate
+    // saat callback jalan — tunggu SEBELUM membaca gerbang auto-scan.
+    // Timeout: bila storage lambat, lanjut dengan default + peringatan
+    // (whenHydrated tidak pernah reject).
+    await whenHydrated([useLibraryStore], REHYDRATE_TIMEOUT_MS);
+
+    // Guard 2: Cek apakah user mengizinkan Auto Discovery di store
+    // (scan-split: `isAutoScanEnabled` kini eksplisit gerbang idle —
+    // resume quickDiff, autoScan, dan task ini).
+    const { isAutoScanEnabled } = useLibraryStore.getState();
+    if (!isAutoScanEnabled) {
+      console.log(
+        "[BackgroundTask] Auto-scan is DISABLED by user. Unregistering task...",
+      );
+      await BackgroundTask.unregisterTaskAsync(TASK_NAME).catch(() => {});
+      return BackgroundTask.BackgroundTaskResult.Success;
+    }
+
     const shouldProceed = await _checkConditions();
     if (!shouldProceed) return BackgroundTask.BackgroundTaskResult.Success;
 
-    // 1. Jalankan Full Diff
-    const result = await ScanDiffEngine.runMediaStoreDiff();
+    // 1. Jalankan Full Diff (signal: batal bila deadline tercapai —
+    // query bridge yang sudah jalan tidak bisa dibatalkan, tapi diff /
+    // tulis / hapus sesudahnya berhenti di checkpoint-nya).
+    const result = await ScanDiffEngine.runMediaStoreDiff(
+      undefined,
+      abortController.signal,
+    );
 
     if (result.newCount === 0 && result.deletedCount === 0) {
       console.log("[BackgroundTask] No changes detected.");
       return BackgroundTask.BackgroundTaskResult.Success;
+    }
+
+    // Deadline tercapai di tengah diff: jangan antre/notifikasi atas
+    // hasil yang mungkin setengah jalan — kembalikan Failed supaya OS
+    // boleh menjadwalkan ulang.
+    if (abortController.signal.aborted) {
+      console.warn(
+        "[BackgroundTask] Deadline tercapai sesudah diff — batal sebelum antre/notifikasi.",
+      );
+      return BackgroundTask.BackgroundTaskResult.Failed;
     }
 
     // 2. ✅ PENTING: Antrekan lagu baru untuk ekstraksi artwork/metadata
@@ -104,6 +149,7 @@ TaskManager.defineTask(TASK_NAME, async () => {
     console.error("[BackgroundTask] Task execution failed:", error);
     return BackgroundTask.BackgroundTaskResult.Failed;
   } finally {
+    clearTimeout(deadlineTimer);
     isTaskRunning = false;
   }
 });
