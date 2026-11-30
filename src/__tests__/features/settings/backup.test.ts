@@ -7,11 +7,15 @@ import {
   PRESET_FILE_KIND,
   backupFileName,
   buildBackup,
+  buildPlaylistBackup,
   buildPresetFile,
   mergePresets,
   parseImportFile,
+  parsePlaylistBackupFile,
+  playlistBackupFileName,
   presetFileName,
   resolveImportedPreset,
+  resolvePlaylistSongKeys,
   sanitizePreset,
   type BackupSettings,
   type PresetShareFile,
@@ -424,5 +428,132 @@ describe("buildBackup tidak mengubah settings masukan", () => {
     const snapshot = JSON.stringify(settings);
     buildBackup(settings, "1.0.37");
     expect(JSON.stringify(settings)).toBe(snapshot);
+  });
+});
+
+describe("BK-1: cadangan playlist + favorit + rating", () => {
+  const key = (over: Record<string, unknown> = {}) => ({
+    uri: "content://media/external/audio/media/1",
+    filename: "lagu-a.flac",
+    title: "Lagu A",
+    fileSize: 123456,
+    ...over,
+  });
+
+  it("buildPlaylistBackup: kind + versi + isi apa adanya", () => {
+    const b = buildPlaylistBackup(
+      {
+        playlists: [{ name: "Santuy", songs: [key()] }],
+        favorites: [key({ uri: "content://media/external/audio/media/2" })],
+        ratings: [{ ...key(), rating: 5 }],
+      },
+      "1.2.3",
+      new Date("2026-11-30T10:00:00Z"),
+    );
+    expect(b.kind).toBe("pristine-audio-playlist-backup");
+    expect(b.formatVersion).toBe(1);
+    expect(b.appVersion).toBe("1.2.3");
+    expect(b.playlists).toHaveLength(1);
+    expect(b.favorites).toHaveLength(1);
+    expect(b.ratings[0].rating).toBe(5);
+  });
+
+  it("playlistBackupFileName: pola nama + tanggal", () => {
+    expect(playlistBackupFileName(new Date("2026-11-30T10:05:00"))).toBe(
+      "PristineAudio-Playlist-2026-11-30-1005.json",
+    );
+  });
+
+  it("parsePlaylistBackupFile: round-trip build → parse", () => {
+    const built = buildPlaylistBackup(
+      {
+        playlists: [
+          { name: "Santuy", description: "d", songs: [key()] },
+          { name: "Kosong", songs: [] },
+        ],
+        favorites: [key()],
+        ratings: [{ ...key(), rating: 4 }],
+      },
+      "1.2.3",
+    );
+    const parsed = parsePlaylistBackupFile(JSON.stringify(built));
+    expect(parsed.ok).toBe(true);
+    if (parsed.kind === "playlist-backup") {
+      expect(parsed.backup.playlists).toHaveLength(2);
+      expect(parsed.backup.playlists[0].description).toBe("d");
+      expect(parsed.backup.favorites).toHaveLength(1);
+      expect(parsed.backup.ratings[0].rating).toBe(4);
+      expect(parsed.warnings).toEqual([]);
+    }
+  });
+
+  it("parsePlaylistBackupFile menolak: bukan JSON / kind salah / versi baru", () => {
+    expect(parsePlaylistBackupFile("bukan json").ok).toBe(false);
+    expect(
+      parsePlaylistBackupFile(JSON.stringify({ kind: "pristine-audio-backup", formatVersion: 1 })),
+    ).toMatchObject({ ok: false, kind: "error" });
+    const newer = buildPlaylistBackup(
+      { playlists: [], favorites: [], ratings: [] },
+      "9.9.9",
+    );
+    (newer as { formatVersion: number }).formatVersion = 99;
+    const parsed = parsePlaylistBackupFile(JSON.stringify(newer));
+    expect(parsed.ok).toBe(false);
+    if (parsed.kind === "error") expect(parsed.error).toMatch(/lebih baru/);
+  });
+
+  it("parsePlaylistBackupFile: entri rusak dilewati + peringatan, yang sah tetap jalan", () => {
+    const parsed = parsePlaylistBackupFile(
+      JSON.stringify({
+        kind: "pristine-audio-playlist-backup",
+        formatVersion: 1,
+        appVersion: "1.0",
+        exportedAt: "",
+        playlists: [
+          { name: "  ", songs: [key()] },
+          { name: "OK", songs: [key(), { uri: "", filename: "" }, key({ uri: "content://media/external/audio/media/9" })] },
+        ],
+        favorites: [{ filename: "tanpa-uri.flac" }],
+        ratings: [
+          { ...key(), rating: 9 },
+          { ...key(), rating: 0 },
+          { ...key(), rating: "lima" },
+        ],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.kind === "playlist-backup") {
+      // Playlist tanpa nama dibuang; kunci rusak di playlist OK dibuang.
+      expect(parsed.backup.playlists.map((p) => p.name)).toEqual(["OK"]);
+      expect(parsed.backup.playlists[0].songs).toHaveLength(2);
+      expect(parsed.backup.favorites).toHaveLength(0);
+      // Rating 9 di-clamp ke 5 (bukan dibuang); 0 dan "lima" dibuang.
+      expect(parsed.backup.ratings).toHaveLength(1);
+      expect(parsed.backup.ratings[0].rating).toBe(5);
+      expect(parsed.warnings.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("resolvePlaylistSongKeys: uri → originalUri → filename+ukuran → filename", () => {
+    const rows = [
+      { id: "s1", uri: "content://media/external/audio/media/1", originalUri: "/storage/a.flac", filename: "a.flac", fileSize: 100 },
+      { id: "s2", uri: "content://media/external/audio/media/2", originalUri: null, filename: "b.flac", fileSize: 200 },
+      { id: "s3", uri: "content://media/external/audio/media/3", originalUri: null, filename: "dup.flac", fileSize: 300 },
+      { id: "s4", uri: "content://media/external/audio/media/4", originalUri: null, filename: "dup.flac", fileSize: 400 },
+    ];
+    const out = resolvePlaylistSongKeys(
+      [
+        key({ uri: "content://media/external/audio/media/1" }),
+        key({ uri: "content://media/external/audio/media/999", originalUri: "/storage/a.flac" }),
+        // filename+ukuran membedakan dua file bernama sama.
+        key({ uri: "content://media/xxx/9", filename: "dup.flac", fileSize: 400 }),
+        // Tanpa ukuran: fallback filename (first-wins = s3).
+        key({ uri: "content://media/xxx/8", filename: "dup.flac", fileSize: 0 }),
+        // Tidak ada yang cocok.
+        key({ uri: "content://media/xxx/7", filename: "tidak-ada.flac", fileSize: 1 }),
+      ],
+      rows,
+    );
+    expect(out).toEqual(["s1", "s1", "s4", "s3", null]);
   });
 });

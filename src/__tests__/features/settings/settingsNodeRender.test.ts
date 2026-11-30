@@ -86,4 +86,21 @@ describe("settings node render", () => {
     expect(handler).toContain("isManualScanning");
     expect(handler).toContain("isAutoScanning");
   });
+
+  test("BK-1: label cadangan jujur + ekspor/impor playlist terpisah", () => {
+    const src = stripComments(read("../../../app/(drawer)/settings.tsx"));
+    // Label jujur: cadangan pengaturan TIDAK mencakup playlist/favorit.
+    expect(src).toContain(
+      "Tidak mencakup playlist,\n              favorit, rating, dan riwayat putar.",
+    );
+    expect(src).toContain(
+      "Cadangan pengaturan\n              tidak berisi playlist, favorit, atau rating.",
+    );
+    // Baris + handler ekspor/impor playlist terpisah.
+    expect(src).toContain("Ekspor Playlist & Favorit");
+    expect(src).toContain("Impor Playlist & Favorit");
+    expect(src).toContain("exportPlaylistBackup()");
+    expect(src).toContain("importPlaylistBackupFile()");
+    expect(src).toContain("showPlaylistImportConfirm");
+  });
 });

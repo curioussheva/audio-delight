@@ -36,6 +36,9 @@ import { usePlayerStore } from "@/features/player/store/playerStore";
 import { useLibraryStore } from "@/features/library/store/libraryStore";
 import { useArtworkDisplayStore } from "@/features/player/store/artworkDisplayStore";
 import { BackgroundScanTask } from "@/features/library/services/BackgroundScanTask";
+import PlaylistService from "@/features/playlist/api/service";
+import { LibraryScanner } from "@/features/library/api/scanner";
+import { db } from "@/shared/lib/sqlite";
 import type {
   EqualizerBand,
   EqualizerStore,
@@ -45,15 +48,23 @@ import {
   BACKUP_FORMAT_VERSION,
   backupFileName,
   buildBackup,
+  buildPlaylistBackup,
   buildPresetFile,
   mergeHeadphoneProfiles,
   mergePresets,
   parseImportFile,
+  parsePlaylistBackupFile,
+  playlistBackupFileName,
   presetFileName,
   resolveImportedPreset,
+  resolvePlaylistSongKeys,
   sanitizePreset,
   type BackupSettings,
+  type PlaylistBackup,
+  type PlaylistBackupEntry,
+  type PlaylistSongKey,
   type SettingsBackup,
+  type SongRowForResolve,
 } from "./backup";
 
 // Versi dibaca dari app.json seperti Settings → Tentang.
@@ -251,6 +262,263 @@ export async function sharePresetFile(input: {
     presetFileName(preset.name),
     `Bagikan preset "${preset.name}"`,
   );
+}
+
+// ─── Ekspor/impor playlist + favorit + rating (BK-1) ─────────────────────
+//
+// Terpisah dari cadangan pengaturan (yang TIDAK mencakup ketiganya).
+// Kunci lagu diambil langsung dari DB (JOIN playlist_songs → songs):
+// mapRowToSong PlaylistService TIDAK memetakan originalUri/fileSize,
+// jadi kunci dari objek Song hasil getAllPlaylists tidak lengkap.
+
+type PlaylistSongRow = {
+  playlist_id: string;
+  uri: string;
+  originalUri: string | null;
+  filename: string;
+  title: string;
+  fileSize: number | null;
+};
+
+function songKeyFromRow(row: {
+  uri?: unknown;
+  originalUri?: unknown;
+  filename?: unknown;
+  title?: unknown;
+  fileSize?: unknown;
+}): PlaylistSongKey | null {
+  const uri = typeof row.uri === "string" ? row.uri : "";
+  const filename = typeof row.filename === "string" ? row.filename : "";
+  if (!uri || !filename) return null;
+  const key: PlaylistSongKey = {
+    uri,
+    filename,
+    title: typeof row.title === "string" ? row.title : filename,
+    fileSize:
+      typeof row.fileSize === "number" && Number.isFinite(row.fileSize)
+        ? Math.max(0, Math.floor(row.fileSize))
+        : 0,
+  };
+  if (typeof row.originalUri === "string" && row.originalUri) {
+    key.originalUri = row.originalUri;
+  }
+  return key;
+}
+
+/** Kumpulkan playlist buatan + favorit + rating untuk diekspor. */
+export async function collectPlaylistBackup(): Promise<{
+  playlists: PlaylistBackupEntry[];
+  favorites: PlaylistSongKey[];
+  ratings: Array<PlaylistSongKey & { rating: number }>;
+}> {
+  const playlistsMeta = await PlaylistService.getAllPlaylists();
+  // Satu JOIN untuk SEMUA lagu playlist (urut posisi) — bukan satu
+  // query per playlist.
+  const playlistRows = (db.execute(
+    `SELECT ps.playlist_id, s.uri, s.originalUri, s.filename, s.title, s.fileSize
+     FROM playlist_songs ps
+     JOIN songs s ON s.id = ps.song_id
+     ORDER BY ps.playlist_id, ps.position`,
+  ).rows?._array ?? []) as PlaylistSongRow[];
+  const songsByPlaylist = new Map<string, PlaylistSongKey[]>();
+  for (const row of playlistRows) {
+    const key = songKeyFromRow(row);
+    if (!key) continue;
+    const list = songsByPlaylist.get(row.playlist_id) ?? [];
+    list.push(key);
+    songsByPlaylist.set(row.playlist_id, list);
+  }
+  const playlists: PlaylistBackupEntry[] = playlistsMeta.map((p) => {
+    const entry: PlaylistBackupEntry = {
+      name: p.name,
+      songs: songsByPlaylist.get(p.id) ?? [],
+    };
+    if (p.description) entry.description = p.description;
+    return entry;
+  });
+  const favRows = (db.execute(
+    `SELECT uri, originalUri, filename, title, fileSize FROM songs WHERE isFavorite = 1`,
+  ).rows?._array ?? []) as Array<Record<string, unknown>>;
+  const favorites: PlaylistSongKey[] = [];
+  for (const row of favRows) {
+    const key = songKeyFromRow(row);
+    if (key) favorites.push(key);
+  }
+  const ratingRows = (db.execute(
+    `SELECT uri, originalUri, filename, title, fileSize, rating FROM songs WHERE rating > 0`,
+  ).rows?._array ?? []) as Array<Record<string, unknown>>;
+  const ratings: Array<PlaylistSongKey & { rating: number }> = [];
+  for (const row of ratingRows) {
+    const key = songKeyFromRow(row);
+    const rating =
+      typeof row.rating === "number" && Number.isFinite(row.rating)
+        ? Math.min(5, Math.max(0, Math.round(row.rating)))
+        : 0;
+    if (key && rating > 0) ratings.push({ ...key, rating });
+  }
+  return { playlists, favorites, ratings };
+}
+
+/** Ekspor playlist + favorit + rating ke satu file JSON, lalu share sheet. */
+export async function exportPlaylistBackup(): Promise<ExportResult> {
+  try {
+    const data = await collectPlaylistBackup();
+    const backup = buildPlaylistBackup(data, getAppVersion());
+    return writeAndShare(
+      JSON.stringify(backup, null, 2),
+      playlistBackupFileName(),
+      "Bagikan cadangan playlist PristineAudio",
+    );
+  } catch (e) {
+    console.warn("[Backup] ekspor playlist gagal:", e);
+    return {
+      ok: false,
+      kind: "error",
+      error: `Gagal membuat cadangan playlist: ${errorMessage(e)}`,
+    };
+  }
+}
+
+export interface PlaylistImportReport {
+  playlistsCreated: number;
+  playlistsMerged: number;
+  playlistSongsAdded: number;
+  favoritesApplied: number;
+  ratingsApplied: number;
+  skippedSongs: number;
+  warnings: string[];
+}
+
+export type PlaylistImportResult =
+  | { ok: true; kind: "playlist-backup"; report: PlaylistImportReport }
+  | { ok: false; kind: "canceled" }
+  | { ok: false; kind: "error"; error: string };
+
+/**
+ * Terapkan file cadangan playlist: playlist digabung berdasarkan nama
+ * persis (yang sudah ada ditambah lagunya, yang belum dibuat baru —
+ * impor tidak pernah menghapus playlist lokal); favorit/rating
+ * diterapkan ke lagu yang cocok. Lagu yang tidak ditemukan di library
+ * dilewati dan dihitung (skippedSongs) — bukan gagal.
+ */
+async function applyPlaylistBackup(
+  backup: PlaylistBackup,
+): Promise<PlaylistImportReport> {
+  const warnings: string[] = [];
+  // Satu SELECT untuk semua pencocokan kunci (lihat resolvePlaylistSongKeys).
+  const rows = (db.execute(
+    `SELECT id, uri, originalUri, filename, fileSize FROM songs`,
+  ).rows?._array ?? []) as SongRowForResolve[];
+  let skippedSongs = 0;
+  const resolveCounted = (keys: PlaylistSongKey[]): string[] => {
+    const ids = resolvePlaylistSongKeys(keys, rows);
+    const out: string[] = [];
+    for (const id of ids) {
+      if (id) out.push(id);
+      else skippedSongs++;
+    }
+    return out;
+  };
+
+  const existing = await PlaylistService.getAllPlaylists();
+  const byName = new Map(existing.map((p) => [p.name, p]));
+  let playlistsCreated = 0;
+  let playlistsMerged = 0;
+  let playlistSongsAdded = 0;
+  for (const entry of backup.playlists) {
+    const ids = resolveCounted(entry.songs);
+    if (ids.length === 0) continue;
+    const target = byName.get(entry.name);
+    if (target) {
+      const before = target.songs.length;
+      await PlaylistService.addToPlaylist(target.id, ids);
+      // INSERT OR IGNORE: duplikat tidak menambah — hitung ulang
+      // dari isi sebenarnya, bukan dari jumlah yang dikirim.
+      const after =
+        (await PlaylistService.getPlaylist(target.id))?.songs.length ??
+        before;
+      playlistSongsAdded += Math.max(0, after - before);
+      playlistsMerged++;
+    } else {
+      const created = await PlaylistService.createPlaylist({
+        name: entry.name,
+        description: entry.description,
+        songIds: ids,
+      });
+      byName.set(entry.name, created);
+      playlistSongsAdded += ids.length;
+      playlistsCreated++;
+    }
+  }
+
+  let favoritesApplied = 0;
+  for (const id of resolveCounted(backup.favorites)) {
+    // setFavorite = penulis tunggal kolom isFavorite (scanner.ts).
+    if (LibraryScanner.setFavorite(id, true)) favoritesApplied++;
+  }
+
+  let ratingsApplied = 0;
+  const ratingIds = resolvePlaylistSongKeys(backup.ratings, rows);
+  backup.ratings.forEach((item, i) => {
+    const id = ratingIds[i];
+    if (!id) {
+      skippedSongs++;
+      return;
+    }
+    LibraryScanner.updateRating(id, item.rating);
+    ratingsApplied++;
+  });
+
+  return {
+    playlistsCreated,
+    playlistsMerged,
+    playlistSongsAdded,
+    favoritesApplied,
+    ratingsApplied,
+    skippedSongs,
+    warnings,
+  };
+}
+
+/**
+ * Pilih file (.json) → validasi → terapkan cadangan playlist. Pola
+ * pemilih file sama dengan importSettingsFile (tipe mime longgar karena
+ * sebagian file manager melaporkan .json sebagai octet-stream;
+ * gerbangnya validasi isi, bukan filter picker).
+ */
+export async function importPlaylistBackupFile(): Promise<PlaylistImportResult> {
+  try {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: "*/*",
+      copyToCacheDirectory: true,
+    });
+    if (result.canceled || !result.assets || result.assets.length === 0) {
+      return { ok: false, kind: "canceled" };
+    }
+    const text = await FileSystem.readAsStringAsync(result.assets[0].uri, {
+      encoding: FileSystem.EncodingType.UTF8,
+    });
+    const parsed = parsePlaylistBackupFile(text);
+    if (parsed.kind === "error") {
+      return { ok: false, kind: "error", error: parsed.error };
+    }
+    const report = await applyPlaylistBackup(parsed.backup);
+    return {
+      ok: true,
+      kind: "playlist-backup",
+      report: {
+        ...report,
+        warnings: [...parsed.warnings, ...report.warnings],
+      },
+    };
+  } catch (e) {
+    console.warn("[Backup] impor playlist gagal:", e);
+    return {
+      ok: false,
+      kind: "error",
+      error: `Gagal membaca file: ${errorMessage(e)}`,
+    };
+  }
 }
 
 // ─── Terapkan cadangan ─────────────────────────────────────────────────────

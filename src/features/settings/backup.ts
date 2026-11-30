@@ -232,6 +232,305 @@ export function presetFileName(name: string, now = new Date()): string {
   return `PristineAudio-Preset-${slug}-${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}.json`;
 }
 
+export function playlistBackupFileName(now = new Date()): string {
+  return `PristineAudio-Playlist-${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}.json`;
+}
+
+// ─── Cadangan playlist + favorit + rating (BK-1) ──────────────────────────
+//
+// File TERPISAH dari cadangan pengaturan: cadangan pengaturan
+// (buildBackup) TIDAK mencakup playlist/favorit/rating/riwayat — label
+// UI wajib jujur soal itu. File ini mengekspor ketiganya, dengan lagu
+// dikunci jalur/nama/ukuran supaya impor di perangkat lain (atau
+// sesudah install ulang — id DB berubah) tetap bisa mencocokkan lagu:
+//   1. uri (content:// MediaStore) — kunci utama;
+//   2. originalUri (path filesystem asli, bila tersimpan);
+//   3. filename + fileSize (dua file bernama sama tapi beda ukuran
+//      tidak tertukar);
+//   4. filename saja (fallback terakhir).
+// Riwayat putar (recent_plays) TIDAK ikut — itu log, bukan data user
+// yang dipulihkan; playCount juga tidak (dihitung ulang dari pemutaran
+// sesudah STAT-2, bukan disalin). Smart playlist TIDAK ikut —
+// definisinya ada di kode, bukan data.
+
+export const PLAYLIST_BACKUP_KIND = "pristine-audio-playlist-backup";
+export const PLAYLIST_BACKUP_FORMAT_VERSION = 1;
+
+/** Satu lagu di file cadangan — kunci pencocokan, bukan id DB. */
+export interface PlaylistSongKey {
+  /** URI MediaStore (content://...) — kunci utama. */
+  uri: string;
+  /** Path filesystem asli bila ada (kunci kedua). */
+  originalUri?: string;
+  /** Nama file — kunci fallback. */
+  filename: string;
+  /** Judul (info saja, bukan kunci). */
+  title: string;
+  /** Ukuran file byte — penguat kunci nama. */
+  fileSize: number;
+}
+
+export interface PlaylistBackupEntry {
+  name: string;
+  description?: string;
+  songs: PlaylistSongKey[];
+}
+
+export interface PlaylistBackup {
+  kind: typeof PLAYLIST_BACKUP_KIND;
+  formatVersion: 1;
+  appVersion: string;
+  exportedAt: string;
+  playlists: PlaylistBackupEntry[];
+  favorites: PlaylistSongKey[];
+  ratings: Array<PlaylistSongKey & { rating: number }>;
+}
+
+export type ParsePlaylistBackupResult =
+  | {
+      ok: true;
+      kind: "playlist-backup";
+      backup: PlaylistBackup;
+      warnings: string[];
+    }
+  | { ok: false; kind: "error"; error: string };
+
+export function buildPlaylistBackup(
+  data: {
+    playlists: PlaylistBackupEntry[];
+    favorites: PlaylistSongKey[];
+    ratings: Array<PlaylistSongKey & { rating: number }>;
+  },
+  appVersion: string,
+  exportedAt = new Date(),
+): PlaylistBackup {
+  return {
+    kind: PLAYLIST_BACKUP_KIND,
+    formatVersion: PLAYLIST_BACKUP_FORMAT_VERSION,
+    appVersion,
+    exportedAt: exportedAt.toISOString(),
+    playlists: data.playlists,
+    favorites: data.favorites,
+    ratings: data.ratings,
+  };
+}
+
+/** Satu kunci lagu dari data mentah file — null bila tidak bisa dipakai. */
+export function sanitizePlaylistSongKey(
+  raw: unknown,
+): PlaylistSongKey | null {
+  if (!isRecord(raw)) return null;
+  const uri = typeof raw.uri === "string" ? raw.uri.trim() : "";
+  const filename =
+    typeof raw.filename === "string" ? raw.filename.trim() : "";
+  if (!uri || !filename) return null;
+  const fileSize =
+    typeof raw.fileSize === "number" && Number.isFinite(raw.fileSize)
+      ? Math.max(0, Math.floor(raw.fileSize))
+      : 0;
+  const key: PlaylistSongKey = {
+    uri,
+    filename,
+    title: typeof raw.title === "string" ? raw.title : filename,
+    fileSize,
+  };
+  if (typeof raw.originalUri === "string" && raw.originalUri.trim()) {
+    key.originalUri = raw.originalUri.trim();
+  }
+  return key;
+}
+
+function sanitizePlaylistSongKeys(
+  raw: unknown,
+  warnings: string[],
+  where: string,
+): PlaylistSongKey[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PlaylistSongKey[] = [];
+  let dropped = 0;
+  for (const item of raw) {
+    const key = sanitizePlaylistSongKey(item);
+    if (key) out.push(key);
+    else dropped++;
+  }
+  if (dropped > 0) {
+    warnings.push(
+      `${dropped} lagu di ${where} dilewati (kunci jalur/nama tidak lengkap).`,
+    );
+  }
+  return out;
+}
+
+/**
+ * Parse file cadangan playlist+favorit. Aturan versi sama dengan
+ * parseImportFile: versi lebih baru ditolak (minta update aplikasi),
+ * versi lebih lama ditolak (tidak dikenal). Entri rusak dilewati
+ * dengan peringatan, bukan menolak seluruh file.
+ */
+export function parsePlaylistBackupFile(
+  text: string,
+): ParsePlaylistBackupResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, kind: "error", error: "File bukan JSON yang valid." };
+  }
+  if (!isRecord(parsed)) {
+    return { ok: false, kind: "error", error: "Isi file bukan objek JSON." };
+  }
+  if (parsed.kind !== PLAYLIST_BACKUP_KIND) {
+    return {
+      ok: false,
+      kind: "error",
+      error:
+        "File ini bukan cadangan playlist PristineAudio (jenis file tidak dikenal).",
+    };
+  }
+  const version = parsed.formatVersion;
+  if (typeof version !== "number" || !Number.isInteger(version)) {
+    return {
+      ok: false,
+      kind: "error",
+      error: "File tidak punya nomor versi format yang valid.",
+    };
+  }
+  if (version > PLAYLIST_BACKUP_FORMAT_VERSION) {
+    return {
+      ok: false,
+      kind: "error",
+      error:
+        `File dibuat oleh PristineAudio yang lebih baru (format v${version}, ` +
+        `aplikasi ini hanya kenal v${PLAYLIST_BACKUP_FORMAT_VERSION}). Perbarui aplikasi dulu, lalu impor lagi.`,
+    };
+  }
+  if (version < PLAYLIST_BACKUP_FORMAT_VERSION) {
+    return {
+      ok: false,
+      kind: "error",
+      error: `Nomor versi format tidak dikenal (v${version}).`,
+    };
+  }
+  const warnings: string[] = [];
+  const playlists: PlaylistBackupEntry[] = [];
+  if (Array.isArray(parsed.playlists)) {
+    for (const raw of parsed.playlists) {
+      if (!isRecord(raw)) continue;
+      const name =
+        typeof raw.name === "string" ? raw.name.trim() : "";
+      if (!name) {
+        warnings.push("Satu playlist dilewati (tanpa nama).");
+        continue;
+      }
+      const entry: PlaylistBackupEntry = {
+        name,
+        songs: sanitizePlaylistSongKeys(raw.songs, warnings, `playlist "${name}"`),
+      };
+      if (typeof raw.description === "string" && raw.description.trim()) {
+        entry.description = raw.description;
+      }
+      playlists.push(entry);
+    }
+  }
+  const favorites = sanitizePlaylistSongKeys(
+    parsed.favorites,
+    warnings,
+    "favorit",
+  );
+  const ratings: Array<PlaylistSongKey & { rating: number }> = [];
+  if (Array.isArray(parsed.ratings)) {
+    let dropped = 0;
+    for (const raw of parsed.ratings) {
+      const key = sanitizePlaylistSongKey(raw);
+      const rating =
+        isRecord(raw) &&
+        typeof raw.rating === "number" &&
+        Number.isFinite(raw.rating)
+          ? Math.min(5, Math.max(0, Math.round(raw.rating)))
+          : -1;
+      if (!key || rating < 1) {
+        dropped++;
+        continue;
+      }
+      ratings.push({ ...key, rating });
+    }
+    if (dropped > 0) {
+      warnings.push(`${dropped} rating dilewati (kunci/rating tidak valid).`);
+    }
+  }
+  const appVersion: unknown = parsed.appVersion;
+  const exportedAt: unknown = parsed.exportedAt;
+  return {
+    ok: true,
+    kind: "playlist-backup",
+    backup: {
+      kind: PLAYLIST_BACKUP_KIND,
+      formatVersion: PLAYLIST_BACKUP_FORMAT_VERSION,
+      appVersion: typeof appVersion === "string" ? appVersion : "?",
+      exportedAt: typeof exportedAt === "string" ? exportedAt : "",
+      playlists,
+      favorites,
+      ratings,
+    },
+    warnings,
+  };
+}
+
+/** Satu baris songs yang cukup untuk pencocokan kunci (satu SELECT). */
+export interface SongRowForResolve {
+  id: string;
+  uri: string | null;
+  originalUri: string | null;
+  filename: string | null;
+  fileSize: number | null;
+}
+
+/**
+ * Cocokkan banyak kunci lagu ke id DB sekaligus — SATU set map, bukan
+ * satu query per lagu (pola resolveSongIds LIB-56, ditambah kunci
+ * filename+fileSize). Urutan per kunci: uri → originalUri →
+ * filename+fileSize → filename. First-wins per kunci. Tidak cocok →
+ * null di posisi yang sama (pemanggil menghitung yang dilewati).
+ */
+export function resolvePlaylistSongKeys(
+  keys: PlaylistSongKey[],
+  rows: SongRowForResolve[],
+): Array<string | null> {
+  const byUri = new Map<string, string>();
+  const byOriginalUri = new Map<string, string>();
+  const byFilenameSize = new Map<string, string>();
+  const byFilename = new Map<string, string>();
+  for (const row of rows) {
+    if (!row.id) continue;
+    if (row.uri && !byUri.has(row.uri)) byUri.set(row.uri, row.id);
+    if (row.originalUri && !byOriginalUri.has(row.originalUri)) {
+      byOriginalUri.set(row.originalUri, row.id);
+    }
+    if (row.filename) {
+      if (
+        row.fileSize !== null &&
+        row.fileSize !== undefined &&
+        !byFilenameSize.has(`${row.filename}|${row.fileSize}`)
+      ) {
+        byFilenameSize.set(`${row.filename}|${row.fileSize}`, row.id);
+      }
+      if (!byFilename.has(row.filename)) {
+        byFilename.set(row.filename, row.id);
+      }
+    }
+  }
+  return keys.map((key) => {
+    const byKey =
+      byUri.get(key.uri) ??
+      (key.originalUri ? byOriginalUri.get(key.originalUri) : undefined) ??
+      (key.fileSize > 0
+        ? byFilenameSize.get(`${key.filename}|${key.fileSize}`)
+        : undefined) ??
+      byFilename.get(key.filename);
+    return byKey ?? null;
+  });
+}
+
 // ─── Gabung (merge by id — impor tidak pernah menghapus data lokal) ───────
 
 /** Preset custom: id yang sama ditimpa, id baru ditambahkan. */

@@ -103,8 +103,12 @@ import {
 } from "@/features/outputprofile/outputProfile";
 // Cadangan & berbagi (2026-11-20, item 8 deep-insight): ekspor/impor
 // pengaturan + preset EQ sebagai file JSON (lihat backup.ts/backupIO.ts).
+// BK-1: ekspor/impor playlist + favorit + rating adalah file TERPISAH
+// (cadangan pengaturan TIDAK mencakup ketiganya — label UI wajib jujur).
 import {
+  exportPlaylistBackup,
   exportSettingsBackup,
+  importPlaylistBackupFile,
   importSettingsFile,
 } from "@/features/settings/backupIO";
 
@@ -434,6 +438,8 @@ export default function SettingsScreen() {
   const [showBitPerfectConfirm, setShowBitPerfectConfirm] = useState(false);
   // Cadangan & berbagi: konfirmasi impor + kunci tap ganda.
   const [showImportConfirm, setShowImportConfirm] = useState(false);
+  const [showPlaylistImportConfirm, setShowPlaylistImportConfirm] =
+    useState(false);
   const [isBackupBusy, setIsBackupBusy] = useState(false);
 
   // Jalur output audio yang sebenarnya: SEMUA perangkat (speaker, jack, USB
@@ -704,6 +710,78 @@ export default function SettingsScreen() {
           : "File valid, tapi tidak ada pengaturan yang dipulihkan.",
         "success",
       );
+    } finally {
+      setIsBackupBusy(false);
+    }
+  };
+
+  // ─── Cadangan playlist + favorit + rating (BK-1) ───────────────────────
+  //
+  // File TERPISAH dari cadangan pengaturan (lihat label jujur di
+  // renderBackup): playlist buatan + favorit + rating, dicocokkan saat
+  // impor lewat jalur/nama/ukuran file. Impor MENGGABUNG (playlist yang
+  // sudah ada ditambah lagunya berdasarkan nama; favorit/rating
+  // diterapkan) — tidak pernah menghapus data lokal. Lagu yang tidak
+  // ditemukan di library dilewati dan dihitung di toast.
+  const handleExportPlaylistBackup = async () => {
+    if (isBackupBusy) return;
+    setIsBackupBusy(true);
+    try {
+      const result = await exportPlaylistBackup();
+      if (result.kind === "exported") {
+        showToast("File cadangan playlist siap dibagikan.", "success");
+      } else {
+        showToast(result.error, "error");
+      }
+    } finally {
+      setIsBackupBusy(false);
+    }
+  };
+
+  const handleImportPlaylistBackup = () => {
+    if (isBackupBusy) return;
+    setShowPlaylistImportConfirm(true);
+  };
+
+  const doImportPlaylistBackup = async () => {
+    setShowPlaylistImportConfirm(false);
+    if (isBackupBusy) return;
+    setIsBackupBusy(true);
+    try {
+      const result = await importPlaylistBackupFile();
+      if (result.kind === "canceled") return;
+      if (result.kind === "error") {
+        showToast(result.error, "error");
+        return;
+      }
+      const r = result.report;
+      if (r.warnings.length > 0) {
+        console.warn("[Settings] Impor playlist dengan peringatan:", r.warnings);
+      }
+      const parts: string[] = [];
+      if (r.playlistsCreated > 0) parts.push(`${r.playlistsCreated} playlist baru`);
+      if (r.playlistsMerged > 0) parts.push(`${r.playlistsMerged} playlist digabung`);
+      if (r.favoritesApplied > 0) parts.push(`${r.favoritesApplied} favorit`);
+      if (r.ratingsApplied > 0) parts.push(`${r.ratingsApplied} rating`);
+      showToast(
+        parts.length > 0
+          ? `Playlist dipulihkan (${parts.join(", ")}).` +
+              (r.skippedSongs > 0
+                ? ` ${r.skippedSongs} lagu dilewati (tidak ditemukan).`
+                : "") +
+              (r.warnings.length > 0 ? " Ada catatan — lihat log." : "")
+          : "File valid, tapi tidak ada playlist/favorit/rating yang dipulihkan.",
+        "success",
+      );
+      // Dua bump, dua arti (lihat refreshPolicy: satu bump satu arti):
+      // "playlist-change" untuk daftar playlist, "manual-scan" untuk
+      // daftar lagu (favorit/rating). Dijeda satu macrotask supaya
+      // React tidak me-batch keduanya jadi satu render — efek
+      // subscriber hanya membaca lastReason, jadi bump kedua dalam
+      // tick yang sama akan menelan alasan bump pertama.
+      useRefreshStore.getState().bumpRefreshKey("playlist-change", "settings");
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      useRefreshStore.getState().bumpRefreshKey("manual-scan", "settings");
     } finally {
       setIsBackupBusy(false);
     }
@@ -2542,7 +2620,8 @@ export default function SettingsScreen() {
               }}
             >
               Simpan semua pengaturan + preset EQ ke satu file JSON — untuk
-              cadangan atau pindah perangkat.
+              cadangan atau pindah perangkat. Tidak mencakup playlist,
+              favorit, rating, dan riwayat putar.
             </Text>
           </View>
           <PristineButton
@@ -2569,12 +2648,67 @@ export default function SettingsScreen() {
             >
               Pulihkan dari file cadangan (.json). Yang tidak ada di file
               dibiarkan; preset digabung, bukan ditimpa. File preset EQ
-              tunggal juga bisa diimpor dari sini.
+              tunggal juga bisa diimpor dari sini. Cadangan pengaturan
+              tidak berisi playlist, favorit, atau rating.
             </Text>
           </View>
           <PristineButton
             label="Impor"
             onPress={handleImportBackup}
+            variant="secondary"
+            surface={colors.background.secondary}
+            disabled={isBackupBusy}
+            icon={<Upload size={16} color={accentOnSecondary} />}
+          />
+        </SettingRow>
+
+        <SettingRow colors={colors} spacing={spacing} bordered={false}>
+          <View style={{ flex: 1, marginRight: spacing.md }}>
+            <Text style={{ color: colors.text.primary, fontFamily: FONT_FAMILY.semiBold }}>
+              Ekspor Playlist & Favorit
+            </Text>
+            <Text
+              style={{
+                color: colors.text.secondary,
+                fontSize: 11,
+                marginTop: 2,
+              }}
+            >
+              Playlist buatanmu, favorit, dan rating ke satu file JSON.
+              Lagu dicocokkan saat impor lewat jalur, nama, dan ukuran
+              file — lagu yang belum di-scan dilewati.
+            </Text>
+          </View>
+          <PristineButton
+            label="Ekspor"
+            onPress={handleExportPlaylistBackup}
+            variant="secondary"
+            surface={colors.background.secondary}
+            disabled={isBackupBusy}
+            icon={<Download size={16} color={accentOnSecondary} />}
+          />
+        </SettingRow>
+
+        <SettingRow colors={colors} spacing={spacing} bordered={false}>
+          <View style={{ flex: 1, marginRight: spacing.md }}>
+            <Text style={{ color: colors.text.primary, fontFamily: FONT_FAMILY.semiBold }}>
+              Impor Playlist & Favorit
+            </Text>
+            <Text
+              style={{
+                color: colors.text.secondary,
+                fontSize: 11,
+                marginTop: 2,
+              }}
+            >
+              Pulihkan dari file ekspor playlist (.json). Playlist
+              digabung berdasarkan nama; lagu yang tidak ditemukan
+              dilewati.
+            </Text>
+          </View>
+          <PristineButton
+            label="Impor"
+            onPress={handleImportPlaylistBackup}
             variant="secondary"
             surface={colors.background.secondary}
             disabled={isBackupBusy}
@@ -2725,10 +2859,18 @@ export default function SettingsScreen() {
       <ConfirmDialog
         visible={showImportConfirm}
         title="Impor Pengaturan?"
-        message="Pengaturan saat ini akan diganti dengan isi file cadangan. Preset EQ dan profil headphone digabung (yang sama ditimpa, yang lain dipertahankan). Lanjutkan?"
+        message="Pengaturan saat ini akan diganti dengan isi file cadangan. Preset EQ dan profil headphone digabung (yang sama ditimpa, yang lain dipertahankan). File ini tidak berisi playlist, favorit, atau rating. Lanjutkan?"
         confirmLabel="Impor"
         onConfirm={() => void doImportBackup()}
         onCancel={() => setShowImportConfirm(false)}
+      />
+      <ConfirmDialog
+        visible={showPlaylistImportConfirm}
+        title="Impor Playlist & Favorit?"
+        message="Playlist digabung berdasarkan nama (yang sudah ada ditambah lagunya, yang belum dibuat baru); favorit dan rating diterapkan ke lagu yang cocok. Lagu yang tidak ditemukan di library dilewati. Lanjutkan?"
+        confirmLabel="Impor"
+        onConfirm={() => void doImportPlaylistBackup()}
+        onCancel={() => setShowPlaylistImportConfirm(false)}
       />
       <ConfirmDialog
         visible={showBitPerfectConfirm}
