@@ -8,12 +8,16 @@
 
 /**
  * LAYOUT-V3 — tinggi kanvas visualizer (dp). Dulu 120: visualizer jatuh
- * di bawah lipatan di portrait POCO M6. Sekarang 64 — ruang TETAP yang
- * dihitung dalam anggaran vertikal, supaya visualizer selalu terlihat
- * tanpa scroll. Dipakai kanvas ParametricSpectrumView + kolom skala dBFS
- * (keduanya harus sama tinggi).
+ * di bawah lipatan di portrait POCO M6. 64 sejak LAYOUT-V3 — ruang TETAP
+ * yang dihitung dalam anggaran vertikal, supaya visualizer selalu terlihat
+ * tanpa scroll. 2026-11-30 (fix visualizer mentok): 64 → 96 — bar tengah
+ * tidak lagi rata di langit-langit (sensitivity player 2.0 → 1.5).
+ * Harga: chrome +32 (568 → 600); sampul POCO M6 119 → 96 (lantai) dan
+ * kasus terburuk (judul 2 baris + chip direservasi) kelebihan 9dp —
+ * ScrollView jadi pengaman scroll. Dipakai kanvas ParametricSpectrumView
+ * + kolom skala dBFS (keduanya harus sama tinggi).
  */
-export const VISUALIZER_CANVAS_HEIGHT = 64;
+export const VISUALIZER_CANVAS_HEIGHT = 96;
 
 /**
  * LAYOUT-V3 — chrome vertikal tetap layar Player (dp, TANPA insets dan
@@ -24,14 +28,19 @@ export const VISUALIZER_CANVAS_HEIGHT = 64;
  *     + marginBottom 8)
  * + blok judul 128 (mt 8 + panel 112: pad 16 + judul 20px 2 baris 56
  *     + mb 6 + artis 14px 17 + info file mt 4 + 11px 13, + mb 8)
- * + visualizer 96 (panel 88: pad 24 + kanvas 64, + mb 8)
+ * + visualizer 128 (panel 120: pad 24 + kanvas 96, + mb 8)
  * + kontrol 158 (panel 142: pad 24 + baris tombol 56 + slider 44 +
  *     baris waktu 18, + mb 16)
  * + utilitas 86 (mt 8 + paddingVertical 24 + isi 54: padding tombol
  *     20 + ikon 20 + label mt 2 + 12)
  * + gap bawah 8 (playerBottomPadding = insets.bottom + 8)
  * + marginBottom sampul 8
- * = 568.
+ * = 600.
+ *
+ * 2026-11-30 (fix visualizer mentok): chrome 568 → 600 (+32, kanvas
+ * visualizer 64 → 96). Sampul POCO M6 119 → 96 (lantai) dan kasus
+ * terburuk (judul 2 baris + chip direservasi) kelebihan 9dp — ScrollView
+ * jadi pengaman scroll; judul 1 baris menyisakan 24dp sehingga tetap muat.
  *
  * LAYOUT-V4 (redesain Gemini, 2026-11-29): 552 → 568 (+16). Slider 40 →
  * 44 (+4, #6); baris waktu marginTop -8 → +4, kontribusinya 6 → 18 (+12,
@@ -46,7 +55,7 @@ export const VISUALIZER_CANVAS_HEIGHT = 64;
  * memakai gesture nav (insets.bottom ~16–20), selisihnya jadi ruang
  * ekstra untuk sampul (artworkSize membesar sendiri).
  */
-export const PLAYER_CHROME_DP = 568;
+export const PLAYER_CHROME_DP = 600;
 
 /** Tinggi bar chip speed/tuning (isi 21 + marginBottom 20). LAYOUT-V4:
 // ruang ini SELALU direservasi (baris chip selalu dirender, kosong saat
@@ -72,6 +81,9 @@ export const PLAYER_ARTWORK_MIN_DP = 96;
  * LAYOUT-V4 (2026-11-29): chrome 552 → 568, dan layar SELALU
  * mereservasi ruang chip — 360×800 (24/48): 119; 393×873 (24/48): 192.
  * Tanpa chip (hanya dipakai util/test): 160 / 233.
+ * 2026-11-30 (fix visualizer mentok): chrome 568 → 600 (kanvas 64 → 96)
+ * — 360×800 (24/48): 96 (lantai); 393×873 (24/48): 160. Tanpa chip:
+ * 128 / 201.
  */
 export function artworkSize(
   windowWidth: number,

@@ -558,11 +558,13 @@ export default function PlayerScreen() {
   ].join(" · ");
 
   // LAYOUT-V3: ukuran sampul dari anggaran vertikal (playerLayout.ts) —
-  // tinggi layar − insets − chrome tetap 568 (−41 ruang chip, SELALU
+  // tinggi layar − insets − chrome tetap 600 (−41 ruang chip, SELALU
   // direservasi — LAYOUT-V4 #8), supaya header + judul + sampul +
   // visualizer + kontrol + utilitas muat 1 layar tanpa scroll di portrait
-  // POCO M6 (360×800: 119, 393×873: 192). Dibatasi lebar (layar − 100)
-  // dan lantai 96.
+  // POCO M6 (360×800: 96, 393×873: 160). Dibatasi lebar (layar − 100)
+  // dan lantai 96. 2026-11-30: chrome 568 → 600 (kanvas visualizer
+  // 64 → 96, fix bar mentok); kasus terburuk judul 2 baris di 360×800
+  // kelebihan 9dp — ScrollView jadi pengaman scroll.
   const artSize = artworkSize(
     windowWidth,
     windowHeight,
@@ -904,7 +906,7 @@ export default function PlayerScreen() {
             isPlaying={isPlaying}
             audioSessionId={audioSessionId}
             barCount={48}
-            sensitivity={2.0}
+            sensitivity={1.5}
           />
         </View>
 
@@ -1331,7 +1333,7 @@ const styles = StyleSheet.create({
   },
   // P2: panel visualizer — skala dBFS di kiri (kolom 28px, tinggi sama
   // dengan kanvas; 0 di atas = 0 dB, −80 di bawah = lantai).
-  // LAYOUT-V3: kanvas 120 → VISUALIZER_CANVAS_HEIGHT (64) + marginBottom
+  // LAYOUT-V3: kanvas 120 → VISUALIZER_CANVAS_HEIGHT (96) + marginBottom
   // 20 → 12 — visualizer mendapat ruang TETAP yang dihitung dalam
   // anggaran vertikal (bukan lagi konten yang jatuh di bawah lipatan).
   // 2026-11-20 (rapatkan): 12 → 8 (spacing.sm) — chrome 586 → 552.

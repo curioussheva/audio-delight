@@ -9,29 +9,31 @@ import {
 } from "@/features/player/utils/playerLayout";
 
 describe("playerLayout — artworkSize (LAYOUT-V3: anggaran vertikal)", () => {
-  it("POCO M6 360x800 muat 1 layar: 800 - 24 - 48 - 568 = 160", () => {
-    expect(artworkSize(360, 800)).toBe(160);
+  it("POCO M6 360x800 muat 1 layar: 800 - 24 - 48 - 600 = 128", () => {
+    expect(artworkSize(360, 800)).toBe(128);
   });
 
-  it("POCO M6 393x873 muat 1 layar: 873 - 24 - 48 - 568 = 233", () => {
-    expect(artworkSize(393, 873)).toBe(233);
+  it("POCO M6 393x873 muat 1 layar: 873 - 24 - 48 - 600 = 201", () => {
+    expect(artworkSize(393, 873)).toBe(201);
   });
 
   it("chip speed/tuning tampil: sampul mengecil 41dp supaya tetap muat", () => {
-    expect(artworkSize(360, 800, 24, 48, true)).toBe(119);
-    expect(artworkSize(393, 873, 24, 48, true)).toBe(192);
+    // 360x800: 128 - 41 = 87 -> lantai 96 (2026-11-30: kanvas 64 -> 96).
+    expect(artworkSize(360, 800, 24, 48, true)).toBe(96);
+    expect(artworkSize(393, 873, 24, 48, true)).toBe(160);
   });
 
-  it("LAYOUT-V4: layar selalu mereservasi ruang chip — sampul yang tampil selalu 119/192", () => {
+  it("LAYOUT-V4: layar selalu mereservasi ruang chip — sampul yang tampil selalu 96/160", () => {
     // Layar memanggil artworkSize(..., true) tanpa syarat (baris chip
-    // selalu dirender); angka tanpa chip (160/233) hanya perilaku util.
-    expect(artworkSize(360, 800, 24, 48, true)).toBe(119);
-    expect(artworkSize(393, 873, 24, 48, true)).toBe(192);
+    // selalu dirender); angka tanpa chip (128/201) hanya perilaku util.
+    // 2026-11-30: 119/192 -> 96/160 (chrome 568 -> 600, kanvas 64 -> 96).
+    expect(artworkSize(360, 800, 24, 48, true)).toBe(96);
+    expect(artworkSize(393, 873, 24, 48, true)).toBe(160);
   });
 
   it("gesture nav (insets.bottom kecil): selisihnya jadi ruang sampul", () => {
-    // insets.bottom 20 (bukan 48): 800 - 24 - 20 - 568 = 188.
-    expect(artworkSize(360, 800, 24, 20)).toBe(188);
+    // insets.bottom 20 (bukan 48): 800 - 24 - 20 - 600 = 156.
+    expect(artworkSize(360, 800, 24, 20)).toBe(156);
   });
 
   it("dibatasi lebar: tidak lebih dari lebar layar - 100", () => {
@@ -46,10 +48,12 @@ describe("playerLayout — artworkSize (LAYOUT-V3: anggaran vertikal)", () => {
   });
 
   it("konstanta anggaran terdokumentasi (bila style berubah, ubah ini)", () => {
-    expect(PLAYER_CHROME_DP).toBe(568);
+    // 2026-11-30: chrome 568 -> 600, kanvas 64 -> 96 (fix visualizer
+    // mentok — bar tengah tidak lagi rata di langit-langit).
+    expect(PLAYER_CHROME_DP).toBe(600);
     expect(PLAYER_CHIPS_DP).toBe(41);
     expect(PLAYER_ARTWORK_MIN_DP).toBe(96);
-    expect(VISUALIZER_CANVAS_HEIGHT).toBe(64);
+    expect(VISUALIZER_CANVAS_HEIGHT).toBe(96);
   });
 });
 
