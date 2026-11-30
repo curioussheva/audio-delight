@@ -32,10 +32,23 @@
 // - Gain efektif akhir = userGain × rgLinear, di-clamp ke rentang master
 //   gain (±12 dB → 0,251..3,98 linear). Native juga men-clamp 0..4
 //   (AudioState), jadi ini pertahanan berlapis, bukan satu-satunya.
-// - Bit-perfect: GainNode tidak ada di jalur bit-perfect
-//   (processBitPerfect() no-op) dan dorongan JS di-gate isEQEnabled, jadi
-//   ReplayGain otomatis tidak berlaku di mode Bit-Perfect — tanpa kode
-//   khusus di sini.
+// - Bit-perfect: ReplayGain TIDAK PERNAH berlaku di mode Bit-Perfect
+//   (keputusan EQ-11, 2026-11-30). Empat lapis: (1) gate eksplisit di
+//   getEffectiveMasterGain (replayGainStore.ts, ditulis DSP Guard di
+//   _layout dari audioMode); (2) dorongan JS di-gate isEQEnabled —
+//   DSP Guard mematikan EQ saat masuk bit-perfect; (3) GainNode tidak
+//   ada di jalur bit-perfect (processBitPerfect() no-op).
+// - POSISI (terbuka, butuh native — EQ-11): RG saat ini masih dilipat
+//   ke master gain → GainNode di DSPChain (sesudah HRTF, sebelum
+//   Limiter), BUKAN pre-gain di luar rantai DSP. Artinya RG hanya hidup
+//   bila EQ menyala (DSPChain::process early-return bila
+//   mConfig.enabled false) — di DSP mode dengan EQ mati pun RG diam.
+//   Pre-gain sejati butuh stage native sebelum DSPChain yang di-gate
+//   hanya pada "bukan bit-perfect" (mis. metode spec baru + stage di
+//   AudioPipeline/AudioCallback) — belum ada; TIDAK ada entry point
+//   gain lain di spec (NativePlaybackService tanpa volume/gain).
+//   Sampai stage itu ada, gate eksplisit di atas adalah bagian JS
+//   dari EQ-11.
 
 export interface ReplayGainTags {
   /** ReplayGain track gain, dB (mis. -6,23). */

@@ -55,6 +55,7 @@ import {
 } from "@/features/player/api/externalAudioUrl";
 import type { Song } from "@/shared/types/audio";
 import { useEqualizerStore } from "@/features/equalizer/store/equalizerStore";
+import { setReplayGainBitPerfectGate } from "@/features/replaygain/store/replayGainStore";
 import { useForegroundRefreshCoordinator } from "@/features/library/hooks/useForegroundRefreshCoordinator";
 import { useHrtfGate } from "@/features/hrtf/hooks/useHrtfGate";
 import { useHeadphoneCorrection } from "@/features/headphone/hooks/useHeadphoneCorrection";
@@ -368,6 +369,9 @@ export default function RootLayout() {
       // jalan di tiap set() playerStore (termasuk tick posisi),
       // memeriksa + menulis store EQ berulang kali.
       if (state.audioMode === prevState.audioMode) return;
+      // EQ-11: gate ReplayGain eksplisit mengikuti mode — bit-perfect
+      // wajib tanpa pemrosesan apa pun (lihat replayGainStore).
+      setReplayGainBitPerfectGate(state.audioMode === "bit-perfect");
       const eqStore = useEqualizerStore.getState();
       if (state.audioMode === "bit-perfect") {
         if (eqStore.isEQEnabled) {
@@ -392,6 +396,12 @@ export default function RootLayout() {
         }
       }
     });
+    // EQ-11: inisialisasi gate sekali dari mode saat ini — restart di
+    // mode bit-perfect tidak memicu change di atas, jadi tanpa ini gate
+    // akan tertinggal OFF sampai ganti mode pertama.
+    setReplayGainBitPerfectGate(
+      usePlayerStore.getState().audioMode === "bit-perfect",
+    );
     return unsub;
   }, []);
 

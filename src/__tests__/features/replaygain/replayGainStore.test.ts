@@ -24,6 +24,22 @@ const loadStore = () => {
   );
 };
 
+// Baca sumber _layout (DSP Guard) untuk asersi wiring gate — pola yang
+// sama dengan test node-render lain (fs-read, tanpa testing-library).
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { readFileSync } = require("fs");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { resolve } = require("path");
+const stripLayout = (): string => {
+  const src = readFileSync(
+    resolve(__dirname, "../../../app/_layout.tsx"),
+    "utf8",
+  ) as string;
+  return src
+    .replace(/\/\/.*$/gm, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+};
+
 const makeSong = (over: Record<string, unknown> = {}) =>
   ({
     id: "s1",
@@ -112,5 +128,38 @@ describe("replayGainStore", () => {
         makeSong({ replaygainTrackGainDb: -6, replaygainAlbumPeak: 0.8 }),
       ),
     ).toEqual({ trackGainDb: -6, albumPeak: 0.8 });
+  });
+
+  it("EQ-11: gate bit-perfect mematikan faktor RG walau RG nyala + tag ada", () => {
+    const {
+      useReplayGainStore,
+      getEffectiveMasterGain,
+      setReplayGainBitPerfectGate,
+    } = loadStore();
+    useReplayGainStore.getState().setReplayGainEnabled(true);
+    useReplayGainStore.setState({
+      currentSongId: "s1",
+      currentTags: { trackGainDb: -6 },
+    });
+    // Gate mati (DSP/immersive): faktor RG berlaku.
+    expect(getEffectiveMasterGain(1.0)).toBeCloseTo(Math.pow(10, -6 / 20));
+    // Gate nyala (bit-perfect): gain user apa adanya.
+    setReplayGainBitPerfectGate(true);
+    expect(getEffectiveMasterGain(1.0)).toBe(1.0);
+    expect(getEffectiveMasterGain(2.0)).toBe(2.0);
+    // Gate dimatikan lagi (kembali ke DSP): faktor RG pulih.
+    setReplayGainBitPerfectGate(false);
+    expect(getEffectiveMasterGain(1.0)).toBeCloseTo(Math.pow(10, -6 / 20));
+  });
+
+  it("EQ-11: DSP Guard _layout menulis gate dari audioMode", () => {
+    const src = stripLayout();
+    expect(src).toContain("setReplayGainBitPerfectGate(");
+    expect(src).toContain(
+      'setReplayGainBitPerfectGate(state.audioMode === "bit-perfect");',
+    );
+    expect(src).toContain(
+      "usePlayerStore.getState().audioMode === \"bit-perfect\"",
+    );
   });
 });

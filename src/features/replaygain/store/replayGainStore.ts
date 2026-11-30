@@ -109,6 +109,29 @@ export const useReplayGainStore = create<ReplayGainStore>()(
   ),
 );
 
+// EQ-11 (2026-11-30): gate bit-perfect EKSPLISIT — ReplayGain TIDAK
+// pernah berlaku di mode bit-perfect ("bit-perfect wajib tanpa
+// pemrosesan apa pun", keputusan csheva). Sebelumnya pengecualian ini
+// hanya implisit, tiga lapis: DSP Guard di _layout mematikan
+// isEQEnabled saat masuk bit-perfect; ketiga jalur dorong di
+// equalizerStore di-gate isEQEnabled; GainNode memang tidak ada di
+// jalur bit-perfect native (processBitPerfect() no-op). Ketiga lapis itu
+// tetap jalan — gate ini lapis keempat yang berdiri sendiri di titik
+// choke getEffectiveMasterGain, supaya faktor RG tidak bisa bocor ke
+// native walau isEQEnabled suatu saat berubah di mode bit-perfect.
+// Ditulis HANYA oleh DSP Guard di _layout (satu-satunya yang melanggan
+// audioMode); flag runtime, tidak dipersist — boot selalu dihitung ulang
+// dari mode saat ini. Default OFF (DSP/immersive).
+let _bitPerfectGateActive = false;
+
+/**
+ * Aktifkan/matikan gate bit-perfect ReplayGain — dipanggil DSP Guard
+ * di _layout saat audioMode berganti (+ sekali saat guard dipasang).
+ */
+export function setReplayGainBitPerfectGate(active: boolean): void {
+  _bitPerfectGateActive = active;
+}
+
 /**
  * Gain linear efektif untuk master gain user — dipakai equalizerStore di
  * SEMUA jalur dorong ke native (slider, applyAllEffectsToNative, restore),
@@ -121,7 +144,9 @@ export function getEffectiveMasterGain(userGainLinear: number): number {
   return computeEffectiveMasterGain(
     userGainLinear,
     currentTags,
-    isReplayGainEnabled,
+    // EQ-11: gate bit-perfect mematikan faktor RG di sini — gain user
+    // apa adanya, tanpa peduli tag lagu aktif.
+    isReplayGainEnabled && !_bitPerfectGateActive,
     replayGainMode,
   );
 }
