@@ -66,18 +66,17 @@ import { startJsLagMonitor } from "@/shared/utils/jsLagMonitor";
 import { startJsLagStats } from "@/shared/utils/jsLagStats";
 import { isDragActive } from "@/features/equalizer/api/dragState";
 
-// 🔥 DIAGNOSTICS
-import {
-  startAudioDiagnostics,
-  getAudioSnapshot,
-  printDiagnosticReport,
-  type AudioDiagnosticsHandle,
-} from "@/features/player/api/diagnostics";
-import { runAudioTestMatrix } from "@/features/player/api/testMatrix";
-// [BRIDGE-PROBE] diagnostik sementara (logcat #8) — lihat bridgeProbe.ts.
-import { startBridgeProbe } from "@/features/player/api/bridgeProbe";
-// [DIAG-GATE] sakelar diagnostik sementara (logcat #8) — lihat diagGate.ts.
-import { setTempDiagEnabled } from "@/shared/utils/diagGate";
+// 🔥 DIAGNOSTICS (LY-8): modul diagnostik TIDAK diimpor statis di sini —
+// diagnostics/testMatrix/bridgeProbe (~662 baris) + diagGate hanya
+// dipakai efek dev-only di bawah, dan impor statisnya menarik mereka ke
+// graf startup termasuk release, yang tidak pernah memakai efek itu.
+// Mereka diimpor malas (dynamic import) di dalam efek. Yang tersisa di
+// sini hanya import TYPE (dihapus saat kompilasi, nol biaya runtime)
+// untuk diagRef, plus dua impor yang memang sudah ada di graf statis
+// lewat modul lain (NativeDSPModule via engine/store, useCrossfadeStore
+// via equalizerStore) sehingga mempertahankannya tidak menambah beban
+// boot.
+import type { AudioDiagnosticsHandle } from "@/features/player/api/diagnostics";
 import { useCrossfadeStore } from "@/features/crossfade/store/crossfadeStore";
 import NativeDSPModule from "@/specs/NativeDSPModule";
  
@@ -727,59 +726,94 @@ const performInitialization = useCallback(async () => {
     if (!__DEV__) return;
     if (appState !== "ready") return;
 
-    console.log("[DIAG] 🔍 Starting audio diagnostics monitor...");
-    const diag = startAudioDiagnostics({
-      intervalMs: DIAGNOSTIC_INTERVAL_MS,
-      verbose: true,
-      speedLowThreshold: 0.5,
-      speedHighThreshold: 1.5,
+    // LY-8: modul diagnostik diimpor MALAS di sini (bukan static import
+    // di atas) — release tidak pernah mengevaluasi mereka saat boot.
+    // `cancelled` menutup balapan unmount-sebelum-import-selesai: bila
+    // efek di-cleanup duluan, modul yang baru selesai diimpor tidak
+    // di-start (dan cleanup yang sudah jalan tidak punya apa pun untuk
+    // di-stop).
+    let cancelled = false;
+    let diag: AudioDiagnosticsHandle | null = null;
+    let probe: { stop: () => void } | null = null;
+    let setTempDiagEnabledFn: ((enabled: boolean) => void) | null = null;
+
+    const start = async () => {
+      const [
+        { startAudioDiagnostics, getAudioSnapshot, printDiagnosticReport },
+        { runAudioTestMatrix },
+        { startBridgeProbe },
+        { setTempDiagEnabled },
+      ] = await Promise.all([
+        import("@/features/player/api/diagnostics"),
+        import("@/features/player/api/testMatrix"),
+        import("@/features/player/api/bridgeProbe"),
+        import("@/shared/utils/diagGate"),
+      ]);
+      if (cancelled) return;
+      setTempDiagEnabledFn = setTempDiagEnabled;
+
+      console.log("[DIAG] 🔍 Starting audio diagnostics monitor...");
+      const startedDiag = startAudioDiagnostics({
+        intervalMs: DIAGNOSTIC_INTERVAL_MS,
+        verbose: true,
+        speedLowThreshold: 0.5,
+        speedHighThreshold: 1.5,
+      });
+      diag = startedDiag;
+
+      diagRef.current = startedDiag;
+
+      // 🔥 Expose ke global untuk trigger manual dari console
+      (global as any).__audioDiag = startedDiag;
+      (global as any).__audioSnapshot = getAudioSnapshot;
+      (global as any).__audioReport = () =>
+        printDiagnosticReport(startedDiag);
+      (global as any).__audioTestMatrix = runAudioTestMatrix;
+
+      console.log("[DIAG] ✅ Diagnostics started");
+      console.log(
+        "[DIAG] Available: __audioSnapshot(), __audioReport(), __audioTestMatrix()",
+      );
+
+      // [BRIDGE-PROBE] (diagnostik SEMENTARA, logcat #8): sampler round-trip
+      // bridge 1/detik — jalan di efek dev-only yang sama dengan monitor di
+      // atas. Cabut start/stop ini + modul bridgeProbe.ts bila sudah terjawab.
+      //
+      // KONTROL TRACE 3 selesai 21 Nov 2026 (log #13): probe kembali ON.
+      const BRIDGE_PROBE_ENABLED = true;
+
+      probe = BRIDGE_PROBE_ENABLED
+        ? startBridgeProbe({
+            getAudioMode: () => usePlayerStore.getState().audioMode,
+            getCrossfadeSeconds: () =>
+              useCrossfadeStore.getState().crossfadeSeconds,
+            // Panggilan native diinjeksikan di sini (composition root) supaya
+            // modul probe tetap logika murni tanpa impor spec TurboModule.
+            callNative: (seconds, sessionId) =>
+              NativeDSPModule.setCrossfadeSeconds(seconds, sessionId),
+            createSession: async () => {
+              const r = await NativeDSPModule.createAudioSession();
+              return r?.sessionId ?? 0;
+            },
+          })
+        : null;
+
+      // [DIAG-GATE] nyalakan semua log diagnostik sementara (event-lag,
+      // drag-diag, fling-diag, mode-switch) — jalan di efek dev-only yang
+      // sama dengan monitor + probe di atas; mati di cleanup di bawah.
+      setTempDiagEnabled(true);
+    };
+
+    start().catch((error) => {
+      console.warn("[DIAG] Gagal memuat modul diagnostik:", error);
     });
 
-    diagRef.current = diag;
-
-    // 🔥 Expose ke global untuk trigger manual dari console
-    (global as any).__audioDiag = diag;
-    (global as any).__audioSnapshot = getAudioSnapshot;
-    (global as any).__audioReport = () => printDiagnosticReport(diag);
-    (global as any).__audioTestMatrix = runAudioTestMatrix;
-
-    console.log("[DIAG] ✅ Diagnostics started");
-    console.log(
-      "[DIAG] Available: __audioSnapshot(), __audioReport(), __audioTestMatrix()",
-    );
-
-    // [BRIDGE-PROBE] (diagnostik SEMENTARA, logcat #8): sampler round-trip
-    // bridge 1/detik — jalan di efek dev-only yang sama dengan monitor di
-    // atas. Cabut start/stop ini + modul bridgeProbe.ts bila sudah terjawab.
-    //
-    // KONTROL TRACE 3 selesai 21 Nov 2026 (log #13): probe kembali ON.
-    const BRIDGE_PROBE_ENABLED = true;
-
-    const probe = BRIDGE_PROBE_ENABLED ? startBridgeProbe({
-      getAudioMode: () => usePlayerStore.getState().audioMode,
-      getCrossfadeSeconds: () =>
-        useCrossfadeStore.getState().crossfadeSeconds,
-      // Panggilan native diinjeksikan di sini (composition root) supaya
-      // modul probe tetap logika murni tanpa impor spec TurboModule.
-      callNative: (seconds, sessionId) =>
-        NativeDSPModule.setCrossfadeSeconds(seconds, sessionId),
-      createSession: async () => {
-        const r = await NativeDSPModule.createAudioSession();
-        return r?.sessionId ?? 0;
-      },
-    })
-      : null;
-
-    // [DIAG-GATE] nyalakan semua log diagnostik sementara (event-lag,
-    // drag-diag, fling-diag, mode-switch) — jalan di efek dev-only yang
-    // sama dengan monitor + probe di atas; mati di cleanup di bawah.
-    setTempDiagEnabled(true);
-
     return () => {
+      cancelled = true;
       console.log("[DIAG] 🛑 Stopping diagnostics monitor");
       probe?.stop();
-      setTempDiagEnabled(false);
-      diag.stop();
+      setTempDiagEnabledFn?.(false);
+      diag?.stop();
       diagRef.current = null;
       delete (global as any).__audioDiag;
       delete (global as any).__audioSnapshot;
