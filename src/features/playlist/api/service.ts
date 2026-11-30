@@ -2,7 +2,6 @@ import { db } from "@/shared/lib/sqlite";
 import {
   Playlist,
   CreatePlaylistDTO,
-  UpdatePlaylistDTO,
   SmartPlaylistSummary,
 } from "@/features/playlist/types";
 import { Song } from "@/shared/types/audio";
@@ -12,8 +11,6 @@ import {
   SmartPlaylistId,
 } from "@/features/playlist/utils/smartPlaylists";
 import {
-  isLosslessCodec,
-  isUncertainCodec,
   LOSSLESS_CODECS_SQL_LIST,
 } from "@/shared/utils/audioQuality";
 
@@ -195,117 +192,7 @@ class PlaylistService {
     db.execute("DELETE FROM playlists WHERE id = ?", [id]);
   }
 
-  async updatePlaylist(id: string, dto: UpdatePlaylistDTO) {
-    await this.ensureInitialized();
-
-    const updates: string[] = [];
-    const values: any[] = [];
-
-    if (dto.name) {
-      updates.push("name = ?");
-      values.push(dto.name);
-    }
-    if (dto.description !== undefined) {
-      updates.push("description = ?");
-      values.push(dto.description);
-    }
-
-    updates.push("updatedAt = ?");
-    values.push(Date.now());
-    values.push(id);
-
-    if (updates.length > 1) {
-      db.execute(
-        `UPDATE playlists SET ${updates.join(", ")} WHERE id = ?`,
-        values,
-      );
-    }
-  }
-
   // ===== METHOD UNTUK SONG (Mendukung Struktur Flat & Fallback) =====
-
-  async addSong(song: Song): Promise<void> {
-    db.execute(
-      `INSERT OR REPLACE INTO songs (
-        id, title, artist, album, duration, uri, artwork,
-        codec, sampleRate, bitDepth, bitrate, isHiRes,
-        dateAdded, dateModified, year, genre, folder, filename, 
-        trackNumber, discNumber, rating, playCount, lastPlayed
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        song.id,
-        song.title,
-        song.artist || "Unknown Artist",
-        song.album || "Unknown Album",
-        song.duration,
-        song.uri,
-        song.artwork || null,
-        song.codec,
-        song.sampleRate,
-        song.bitDepth || null,
-        song.bitrate || null,
-        song.isHiRes ? 1 : 0,
-        song.dateAdded || Date.now(),
-        song.dateModified || null,
-        song.year || null,
-        song.genre || "Unknown",
-        song.folder || "Unknown",
-        song.filename || "Unknown",
-        song.trackNumber || null,
-        song.discNumber || null,
-        song.rating || 0,
-        song.playCount || 0,
-        song.lastPlayed || null,
-      ],
-    );
-  }
-
-  async addSongs(songs: Song[]): Promise<void> {
-    // B1: await transaction (lihat createPlaylist).
-    await db.transaction((tx) => {
-      for (const song of songs) {
-        tx.execute(
-          `INSERT OR REPLACE INTO songs (
-            id, title, artist, album, duration, uri, artwork,
-            codec, sampleRate, bitDepth, bitrate, isHiRes,
-            dateAdded, dateModified, year, genre, folder, filename,
-            trackNumber, discNumber, rating, playCount, lastPlayed
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            song.id,
-            song.title,
-            song.artist || "Unknown Artist",
-            song.album || "Unknown Album",
-            song.duration,
-            song.uri,
-            song.artwork || null,
-            song.codec,
-            song.sampleRate,
-            song.bitDepth || null,
-            song.bitrate || null,
-            song.isHiRes ? 1 : 0,
-            song.dateAdded || Date.now(),
-            song.dateModified || null,
-            song.year || null,
-            song.genre || "Unknown",
-            song.folder || "Unknown",
-            song.filename || "Unknown",
-            song.trackNumber || null,
-            song.discNumber || null,
-            song.rating || 0,
-            song.playCount || 0,
-            song.lastPlayed || null,
-          ],
-        );
-      }
-    });
-  }
-
-  async getAllSongs(): Promise<Song[]> {
-    const result = db.execute("SELECT * FROM songs ORDER BY title");
-    const rows = result.rows?._array || [];
-    return rows.map((row) => this.mapRowToSong(row));
-  }
 
   async getSongByUri(uri: string): Promise<Song | null> {
     const result = db.execute("SELECT * FROM songs WHERE uri = ?", [uri]);
@@ -404,23 +291,6 @@ class PlaylistService {
     return songIds;
   }
 
-  async getSongById(id: string): Promise<Song | null> {
-    const result = db.execute("SELECT * FROM songs WHERE id = ?", [id]);
-    const row = result.rows?._array[0];
-    return row ? this.mapRowToSong(row) : null;
-  }
-
-  async updatePlayCount(songId: string): Promise<void> {
-    db.execute(
-      `UPDATE songs SET playCount = playCount + 1, lastPlayed = ? WHERE id = ?`,
-      [Date.now(), songId],
-    );
-  }
-
-  async updateRating(songId: string, rating: number): Promise<void> {
-    db.execute("UPDATE songs SET rating = ? WHERE id = ?", [rating, songId]);
-  }
-
   private mapRowToSong(row: any): Song {
     return {
       id: row.id,
@@ -513,97 +383,7 @@ class PlaylistService {
     return m3uContent;
   }
 
-  // ===== SMART PLAYLIST =====
-  // LEGACY (2026-11-20): createSmartPlaylist di bawah membuat SNAPSHOT
-  // statis sekali jalan (playlist DB biasa) — isinya basi begitu library
-  // berubah. JANGAN dipakai untuk auto-playlist baru; yang live adalah
-  // getSmartPlaylist/getSmartPlaylistSummaries di seksi STATISTIK.
-  // Method ini dipertahankan supaya perilaku lama tidak berubah.
-
-  async createSmartPlaylist(
-    name: string,
-    criteria: {
-      minBitrate?: number;
-      isLossless?: boolean;
-      minDynamicRange?: number;
-      artist?: string;
-      genre?: string;
-      minRating?: number;
-      minPlayCount?: number;
-      fromYear?: number;
-      toYear?: number;
-    },
-  ) {
-    const allSongs = await this.getAllSongs();
-    let filtered = allSongs;
-
-    if (criteria.minBitrate) {
-      filtered = filtered.filter(
-        (s) => (s.bitrate || 0) >= criteria.minBitrate!,
-      );
-    }
-
-    if (criteria.isLossless !== undefined) {
-      // LIB-51 (ala LIB-54): predikat kanonik isLosslessCodec — dulu
-      // heuristik `(bitrate > 800 || FLAC || ALAC)` yang melewatkan
-      // WAV/AIFF/APE/dll DAN melabeli MP3 ber-bitrate tinggi sebagai
-      // "lossless" (bitrate bukan bukti codec; lihat audioQuality.ts).
-      // Nilai kriteria kini dihormati (dulu diabaikan: isLossless=false
-      // tetap mengembalikan lagu lossless-like) — true → lossless,
-      // false → lossy DENGAN M4A/MP4 dikecualikan (kelas tak pasti,
-      // bukan lossy). Method ini deprecated tanpa pemanggil live, jadi
-      // perubahan perilaku di sini tidak menyentuh jalur live.
-      filtered = filtered.filter((s) =>
-        criteria.isLossless
-          ? isLosslessCodec(s.codec)
-          : !isLosslessCodec(s.codec) && !isUncertainCodec(s.codec),
-      );
-    }
-
-    if (criteria.minRating) {
-      filtered = filtered.filter((s) => (s.rating || 0) >= criteria.minRating!);
-    }
-
-    if (criteria.minPlayCount) {
-      filtered = filtered.filter(
-        (s) => (s.playCount || 0) >= criteria.minPlayCount!,
-      );
-    }
-
-    if (criteria.fromYear) {
-      filtered = filtered.filter((s) => (s.year || 0) >= criteria.fromYear!);
-    }
-
-    if (criteria.toYear) {
-      filtered = filtered.filter((s) => (s.year || 0) <= criteria.toYear!);
-    }
-
-    if (criteria.artist) {
-      filtered = filtered.filter((s) => s.artist === criteria.artist);
-    }
-
-    if (criteria.genre) {
-      filtered = filtered.filter((s) => s.genre === criteria.genre);
-    }
-
-    return this.createPlaylist({
-      name,
-      description: "Smart playlist based on quality criteria",
-      songIds: filtered.map((s) => s.id),
-    });
-  }
-
   // ===== STATISTIK =====
-
-  async getTotalSongs(): Promise<number> {
-    const result = db.execute("SELECT COUNT(*) as count FROM songs");
-    return result.rows?._array[0]?.count || 0;
-  }
-
-  async getTotalDuration(): Promise<number> {
-    const result = db.execute("SELECT SUM(duration) as total FROM songs");
-    return result.rows?._array[0]?.total || 0;
-  }
 
   // Smart playlist LIVE (virtual — bukan baris `playlists`): tiap
   // pemanggilan membaca SQLite saat itu juga, jadi isi selalu segar
