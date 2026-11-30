@@ -252,6 +252,37 @@ describe("VisualizerService (multi-subscriber)", () => {
     expect(visualizerService.getStatus().isStarted).toBe(true);
   });
 
+  test("item 28: subscribe lalu start dalam satu tick -> SATU startVisualizer (guard in-flight)", async () => {
+    // Urutan efek komponen (#28): arm playerStore (start tanpa
+    // subscriber -> pending), lalu subscribe (maybeStartForSubscribers
+    // -> doStart #1) lalu start() langsung (doStart #2) — dua
+    // "Started" 1 ms apart. Dengan guard, start() kedua menunggu
+    // janji yang sama.
+    let resolveStart!: (v: boolean) => void;
+    const startPromise = new Promise<boolean>((r) => {
+      resolveStart = r;
+    });
+    mockStartVisualizer.mockImplementationOnce(() => startPromise);
+
+    const queued = await visualizerService.start(777);
+    expect(queued).toBe(false); // belum ada subscriber, sesi di-queue
+
+    const sv = { value: [] as number[] };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    visualizerService.subscribeSharedValue(sv as any, {
+      pollingIntervalMs: 10,
+    });
+    const p2 = visualizerService.start(777);
+
+    // Native baru dipanggil SEKALI walau dua jalur start bersamaan.
+    expect(mockStartVisualizer).toHaveBeenCalledTimes(1);
+
+    resolveStart(true);
+    await expect(p2).resolves.toBe(true);
+    expect(visualizerService.getStatus().isStarted).toBe(true);
+    expect(mockStartVisualizer).toHaveBeenCalledTimes(1);
+  });
+
   test("subscriber SharedValue ikut menerima data", async () => {
     const sv = { value: [] as number[] };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

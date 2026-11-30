@@ -85,6 +85,15 @@ class VisualizerService {
   private retryCount: number = 0;
   private readonly maxRetries = 3;
 
+  // Item 28 (2026-12-01): guard in-flight — `isStarted` baru true
+  // SESUDAH `await startVisualizer()`, jadi dua pemanggil yang datang
+  // dalam satu tick (efek komponen: subscribeSharedValue lalu start())
+  // masing-masing lolos dan masuk `doStart` — dua "Started" 1 ms apart
+  // (#28). Satu janji in-flight per sesi: pemanggil kedua menunggu
+  // janji yang sama, bukan `doStart` kedua.
+  private startingSessionId: number = 0;
+  private startFlight: Promise<boolean> | null = null;
+
   /**
    * Berapa kali berturut-turut pembacaan data gagal.
    *
@@ -288,6 +297,28 @@ class VisualizerService {
   }
 
   /**
+   * Satu-satunya pintu ke doStart — dipakai start(),
+   * maybeStartForSubscribers(), dan resume(). Bila satu start untuk
+   * sesi yang sama sudah meluncur, kembalikan janji yang sama.
+   */
+  private ensureStarted(sessionId: number): Promise<boolean> {
+    if (this.isStarted && this.lastSessionId === sessionId) {
+      return Promise.resolve(true);
+    }
+    if (this.startFlight && this.startingSessionId === sessionId) {
+      return this.startFlight;
+    }
+    this.startingSessionId = sessionId;
+    this.startFlight = this.doStart(sessionId).finally(() => {
+      if (this.startingSessionId === sessionId) {
+        this.startingSessionId = 0;
+        this.startFlight = null;
+      }
+    });
+    return this.startFlight;
+  }
+
+  /**
    * Mulai polling untuk subscriber yang baru mendaftar, bila ada sesi yang
    * tertunda dari start() yang dipanggil sebelum ada subscriber. (Hanya
    * pending — sesi yang sudah berjalan dihidupkan lagi lewat start().)
@@ -297,7 +328,7 @@ class VisualizerService {
     if (this.pendingSessionId <= 0) return;
     const sid = this.pendingSessionId;
     this.pendingSessionId = 0;
-    this.doStart(sid).catch(() => {});
+    this.ensureStarted(sid).catch(() => {});
   }
 
   /**
@@ -364,7 +395,7 @@ class VisualizerService {
       return false;
     }
 
-    return this.doStart(sessionId);
+    return this.ensureStarted(sessionId);
   }
 
   private async doStart(sessionId: number): Promise<boolean> {
@@ -480,7 +511,9 @@ class VisualizerService {
       return false;
     }
 
-    const success = await this.doStart(this.lastSessionId);
+    // Item 28: resume juga lewat guard in-flight — resume pasca-
+    // background tidak boleh balapan dengan efek komponen.
+    const success = await this.ensureStarted(this.lastSessionId);
     if (success) {
       this.isPaused = false;
     }
@@ -500,6 +533,12 @@ class VisualizerService {
 
     this.isStarted = false;
     this.isPaused = false;
+    // Item 28: kill-switch juga membersihkan janji in-flight — start
+    // berikutnya untuk sesi yang sama harus `doStart` baru, bukan
+    // janji lama yang sudah selesai (yang akan melaporkan true tanpa
+    // pernah menyalakan polling).
+    this.startingSessionId = 0;
+    this.startFlight = null;
     // VS-1: kill-switch global juga mencabut tahanan suspend — stop()
     // berarti "tidak ada sesi lagi", bukan "tahan sementara".
     const wasSuspended = this.isSuspended;
