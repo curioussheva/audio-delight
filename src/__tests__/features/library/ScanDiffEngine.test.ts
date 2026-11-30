@@ -13,6 +13,8 @@ jest.mock("@/features/library/api/scanner", () => ({
     getFileSizeByUri: jest.fn(),
     deleteSongsByUris: jest.fn(),
     saveSongsBatched: jest.fn(),
+    // SEL-2: backfill album info — default: tidak ada yang kurang.
+    getIdsMissingAlbumInfo: jest.fn(() => new Set()),
   },
 }));
 jest.mock("@/features/library/api/metadata", () => ({}));
@@ -160,12 +162,16 @@ describe("quickDiff — J3-1: tidak bisa menggantikan refresh library", () => {
   const getExistingUris = LibraryScanner.getExistingUris as jest.Mock;
   const getFileSizeByUri = LibraryScanner.getFileSizeByUri as jest.Mock;
   const saveSongsBatched = LibraryScanner.saveSongsBatched as jest.Mock;
+  const getIdsMissingAlbumInfo =
+    LibraryScanner.getIdsMissingAlbumInfo as jest.Mock;
 
   beforeEach(() => {
     jest.clearAllMocks();
     // J2-2: ukuran file dibaca satu query; default: tidak ada ukuran
     // tercatat (lagu yang sudah ada tidak ditandai berubah).
     getFileSizeByUri.mockReturnValue(new Map());
+    // SEL-2: default tidak ada baris yang butuh backfill album.
+    getIdsMissingAlbumInfo.mockReturnValue(new Set());
     // Jalur tulis batch: default sukses (0 tulis bila tidak ada perubahan
     // — pemanggil hanya peduli tidak throw).
     saveSongsBatched.mockResolvedValue({
@@ -274,6 +280,62 @@ describe("quickDiff — J3-1: tidak bisa menggantikan refresh library", () => {
     expect(result.updatedSongs.map((s) => s.uri)).toEqual(["lama"]);
     expect(getFileSizeByUri).toHaveBeenCalledTimes(1);
     expect(getSongByUri).not.toHaveBeenCalled();
+  });
+
+  it("SEL-2: lagu lama yang albumId-nya NULL ikut ditulis (backfill) walau file tak berubah", async () => {
+    getState.mockReturnValue({ isAutoScanEnabled: true });
+    // "lama" ada di DB, ukuran file sama -> computeDiff TIDAK
+    // menandainya updated; tapi albumId-nya masih NULL (pra-v8).
+    const native = {
+      id: "lama",
+      uri: "lama",
+      fileSize: 1000,
+      albumId: 55,
+      albumArtist: "Various Artists",
+      artist: "Artis A",
+      album: "Kompilasi Hits",
+    } as NativeSong;
+    queryAudioFiles.mockResolvedValue([native]);
+    getExistingUris.mockReturnValue(new Set(["lama"]));
+    getFileSizeByUri.mockReturnValue(new Map([["lama", 1000]]));
+    getIdsMissingAlbumInfo.mockReturnValue(new Set(["lama"]));
+
+    const result = await ScanDiffEngine.quickDiff();
+
+    // Bukan "updated" (file tak berubah) — tapi tetap ditulis.
+    expect(result.updatedCount).toBe(0);
+    expect(saveSongsBatched).toHaveBeenCalledTimes(1);
+    const written = saveSongsBatched.mock.calls[0][0] as Record<
+      string,
+      any
+    >[];
+    expect(written.length).toBe(1);
+    expect(written[0].albumId).toBe(55);
+    expect(written[0].albumArtist).toBe("Various Artists");
+  });
+
+  it("SEL-2: backfill tidak menggandakan lagu yang sudah baru/di-update", async () => {
+    getState.mockReturnValue({ isAutoScanEnabled: true });
+    const native = {
+      id: "lama",
+      uri: "lama",
+      fileSize: 2000,
+      albumId: 55,
+      albumArtist: "Various Artists",
+    } as NativeSong;
+    queryAudioFiles.mockResolvedValue([native]);
+    getExistingUris.mockReturnValue(new Set(["lama"]));
+    getFileSizeByUri.mockReturnValue(new Map([["lama", 1000]]));
+    // Sudah ditandai updated karena ukuran berubah DAN masuk daftar backfill.
+    getIdsMissingAlbumInfo.mockReturnValue(new Set(["lama"]));
+
+    await ScanDiffEngine.quickDiff();
+
+    const written = saveSongsBatched.mock.calls[0][0] as Record<
+      string,
+      any
+    >[];
+    expect(written.length).toBe(1);
   });
 
   it("LIB-47: resume jatuh tempo -> naik tingkat jadi full diff (hasil dipetakan ke QuickDiffResult, tanpa totalAfter)", async () => {

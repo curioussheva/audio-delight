@@ -92,6 +92,13 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     add(MediaStore.Audio.Media.GENRE)
                 }
+                // SEL-2: ALBUM_ARTIST tersedia di API 30+ (R) — kunci
+                // pengelompokan kompilasi. Di bawah R kolom tidak ada:
+                // jangan sertakan ke projection (query gagal) dan
+                // albumArtist dibiarkan null di bawah.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    add(MediaStore.Audio.Media.ALBUM_ARTIST)
+                }
             }.toTypedArray()
 
             val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
@@ -139,6 +146,8 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                     c.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH) else -1
                 val genreCol    = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
                     c.getColumnIndex(MediaStore.Audio.Media.GENRE) else -1
+                val albumArtistCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                    c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
 
                 while (c.moveToNext()) {
                     val id      = c.getLong(idCol)
@@ -163,6 +172,16 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                             it.isNotBlank() && it != "<unknown>"
                         } ?: "Unknown Genre"
                     } else "Unknown Genre"
+
+                    // SEL-2: album artist dari MediaStore (API 30+).
+                    // null di bawah R atau bila ROM tidak menyediakannya
+                    // — JS memperlakukannya sebagai "tidak diketahui",
+                    // bukan sebagai bukti album biasa.
+                    val albumArtist = if (albumArtistCol >= 0) {
+                        c.getString(albumArtistCol)?.takeIf {
+                            it.isNotBlank() && it != "<unknown>"
+                        }
+                    } else null
 
                     // ── Fix codec: prioritaskan extension filename ──────────
                     val filename = c.getString(nameCol) ?: ""
@@ -204,6 +223,11 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                         putString("album",      c.getString(albumCol)?.takeIf {
                             it.isNotBlank() && it != "<unknown>"
                         } ?: "Unknown Album")
+                        // SEL-2: ALBUM_ID di-query sejak dulu tapi tidak
+                        // pernah dikirim ke JS (NativeSong.albumId selalu
+                        // undefined) — kini dikirim, bersama ALBUM_ARTIST.
+                        putLong("albumId", albumId)
+                        putString("albumArtist", albumArtist)
                         putString("artworkUri", artworkUri)
                         putString("folder",     folder)
                         putString("genre",      genre)

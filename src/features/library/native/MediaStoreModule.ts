@@ -9,6 +9,9 @@ export interface NativeSong {
   artist: string;
   album: string;
   albumId: number;
+  // SEL-2: dari MediaStore ALBUM_ARTIST (API 30+). null/undefined =
+  // perangkat/ROM tidak menyediakannya — bukan bukti album biasa.
+  albumArtist?: string | null;
   artwork: string;
   artworkUri: string;
   folder: string;

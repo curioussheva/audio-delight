@@ -335,6 +335,12 @@ function buildBasicSongInfo(song: NativeSong): Record<string, any> | null {
     title: song.title || song.filename || "Unknown Title",
     artist: song.artist || "Unknown Artist",
     album: song.album || "Unknown Album",
+    // SEL-2: identitas album diteruskan ke penulis batch (dulu hilang
+    // di sini — NativeSong.albumId tidak pernah dikirim Kotlin, dan
+    // albumArtist tidak pernah ada). compilation diturunkan penulis
+    // batch dari albumArtist vs artist (lihat deriveCompilation).
+    albumId: song.albumId || 0,
+    albumArtist: song.albumArtist || undefined,
     genre: song.genre || "Unknown Genre",
     folder: song.folder || _extractFolder(finalUri),
     artwork: artworkUri, // ✅ TAMBAHKAN INI
@@ -354,6 +360,47 @@ function buildBasicSongInfos(songs: NativeSong[]): Record<string, any>[] {
   for (const song of songs) {
     const basic = buildBasicSongInfo(song);
     if (basic) out.push(basic);
+  }
+  return out;
+}
+
+/**
+ * SEL-2: backfill identitas album untuk lagu LAMA.
+ *
+ * Baris pra-v8 punya albumId NULL; computeDiff tidak pernah menandai
+ * lagu yang filenya tak berubah sebagai `updated`, jadi tanpa ini
+ * kolom baru tidak akan pernah terisi. Di tiap diff, ambil id yang
+ * masih NULL (satu SELECT murah — lihat
+ * `LibraryScanner.getIdsMissingAlbumInfo`) lalu tarik lagu-lagu itu
+ * dari hasil scan saat ini ke dalam tulis batch. Sudah ter-backfill =
+ * tidak masuk daftar lagi, jadi pekerjaan ini berhenti sendiri.
+ *
+ * Lagu yang sudah ada di `alreadyQueued` (baru/di-update) tidak
+ * digandakan — satu baris ditulis sekali per batch. Galat baca daftar
+ * ditelan jadi [] di scanner (bukan dilempar): backfill boleh gagal
+ * diam-diam, scan tidak boleh gagal karenanya.
+ */
+function collectAlbumBackfill(
+  nativeSongs: NativeSong[],
+  alreadyQueued: Set<string>,
+): NativeSong[] {
+  const missing = LibraryScanner.getIdsMissingAlbumInfo();
+  if (missing.size === 0) return [];
+  const byId = new Map<string, NativeSong>();
+  for (const song of nativeSongs) {
+    if (song?.id != null) byId.set(String(song.id), song);
+  }
+  const out: NativeSong[] = [];
+  for (const id of missing) {
+    if (alreadyQueued.has(id)) continue;
+    const song = byId.get(id);
+    if (song) out.push(song);
+  }
+  if (out.length > 0) {
+    console.log(
+      `[ScanDiffEngine] Backfill album info: ${out.length} lagu lama ` +
+        `(albumId NULL) ikut ditulis di scan ini.`,
+    );
   }
   return out;
 }
@@ -403,6 +450,15 @@ async function processQuickDiff(
   // Gagal/abort sebelum batch = tidak ada yang tertulis, sama seperti
   // rollback sebelumnya.
   const toWrite = [...newSongs, ...updatedSongs];
+  // SEL-2: lagu lama yang albumId-nya masih NULL ikut ditulis (backfill)
+  // — tanpa menunggu file berubah. Tidak dihitung sebagai `updated`
+  // di hasil (updatedCount tetap = perubahan file), tapi ikut batch.
+  toWrite.push(
+    ...collectAlbumBackfill(
+      nativeSongs,
+      new Set(toWrite.map((s) => String(s.id))),
+    ),
+  );
   if (toWrite.length > 0) {
     throwIfAborted(signal);
     await LibraryScanner.saveSongsBatched(buildBasicSongInfos(toWrite), {
@@ -565,6 +621,14 @@ export const ScanDiffEngine = {
       const finalDeleted = bolehHapus ? deletedUris : [];
 
       const allChanges = [...newSongs, ...updatedSongs];
+      // SEL-2: backfill lagu lama (albumId NULL) — sama seperti jalur
+      // quickDiff di atas; tidak dihitung sebagai `updated`.
+      allChanges.push(
+        ...collectAlbumBackfill(
+          nativeSongs,
+          new Set(allChanges.map((s) => String(s.id))),
+        ),
+      );
 
       // Tulis batch — SATU panggilan executeBatch (satu transaksi
       // native, all-or-nothing). Dulunya loop saveToDatabase per lagu

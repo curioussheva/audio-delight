@@ -517,7 +517,8 @@ export class LibraryScanner {
   static getNativeSongsFromDb(): NativeSong[] {
     try {
       const result = db.execute(
-        `SELECT id, uri, filename, title, artist, album, genre, folder,
+        `SELECT id, uri, filename, title, artist, album, albumId,
+                albumArtist, genre, folder,
                 artwork, duration, sampleRate, bitDepth, codec, bitrate,
                 fileSize, channels, year, trackNumber, discNumber,
                 dateAdded, playCount, isEnriched, isFavorite
@@ -534,7 +535,10 @@ export class LibraryScanner {
             title: r.title || "",
             artist: r.artist || "",
             album: r.album || "",
-            albumId: 0,
+            // SEL-2: dulu hardcode 0 — warm cache enrichment (dan
+            // backfill) tidak pernah melihat albumId asli. Kini dari DB.
+            albumId: Number(r.albumId) || 0,
+            albumArtist: r.albumArtist || undefined,
             artwork: r.artwork || "",
             artworkUri: r.artwork || "",
             folder: r.folder || "",
@@ -561,6 +565,40 @@ export class LibraryScanner {
         error,
       );
       return [];
+    }
+  }
+
+  /**
+   * SEL-2: id lagu yang kolom albumId-nya masih NULL — yaitu baris yang
+   * ditulis sebelum migrasi v8 dan belum pernah di-backfill. Dipakai
+   * ScanDiffEngine untuk menarik lagu-lagu itu ke dalam tulis batch
+   * scan berikutnya (tanpa menunggu file berubah: computeDiff hanya
+   * melihat ukuran file, jadi lagu lama yang tak berubah tidak akan
+   * pernah masuk `updatedSongs` dengan sendirinya).
+   *
+   * Mengembalikan SET KOSONG bila query gagal — backfill dilewati untuk
+   * scan itu (bukan digagalkan): lagu lama tetap bisa diputar, dan scan
+   * berikutnya mencoba lagi. NULL yang membedakan "belum di-backfill"
+   * dari 0 ("MediaStore tidak tahu albumnya"): UPDATE selalu menulis
+   * id atau 0, jadi baris yang sudah di-backfill tidak pernah masuk
+   * lagi ke sini — backfill berhenti sendiri.
+   */
+  static getIdsMissingAlbumInfo(): Set<string> {
+    try {
+      const result = db.execute(
+        "SELECT id FROM songs WHERE albumId IS NULL",
+      );
+      const ids = new Set<string>();
+      for (const row of result.rows?._array ?? []) {
+        if (row?.id != null) ids.add(String(row.id));
+      }
+      return ids;
+    } catch (error) {
+      console.error(
+        "[LibraryScanner] Get ids missing album info failed:",
+        error,
+      );
+      return new Set();
     }
   }
 
@@ -860,7 +898,12 @@ export class LibraryScanner {
       isHiRes: isHiRes(row),
 
       // Additional fields
+      // SEL-2: albumId akhirnya terisi (dulu membaca kolom yang tak
+      // pernah ada → selalu undefined); albumArtist + compilation baru
+      // dipetakan — keduanya dibaca dari kolom v8.
       albumId: Number(row.albumId) || undefined,
+      albumArtist: row.albumArtist || undefined,
+      compilation: Boolean(row.compilation),
       label: row.label || undefined,
       publisher: row.publisher || undefined,
       mood: row.mood || undefined,

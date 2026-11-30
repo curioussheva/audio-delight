@@ -43,22 +43,43 @@ import type { NativeSong } from "@/features/library/native/MediaStoreModule";
 export type BatchSongInput = Partial<Song> | NativeSong;
 
 /**
- * INSERT lagu baru — 26 kolom, SAMA PERSIS seperti `insertNewSong`
+ * SEL-2: kompilasi per lagu — heuristik dari identitas album, BUKAN dari
+ * tag file (MediaStore tidak mengekspos kolom compilation). 1 bila ada
+ * album artist dan berbeda dari artis lagu ("Various Artists" vs artis
+ * tiap lagu; termasuk lagu featuring di album satu artis). 0 bila album
+ * artist kosong (API <30 / ROM tidak menyediakannya) atau sama dengan
+ * artis — konservatif: album biasa tidak pernah salah diklaim kompilasi
+ * hanya karena datanya tidak ada. Mengaktifkan kolom `compilation` yang
+ * sejak awal ada di skema tapi tidak pernah ditulis siapa pun.
+ */
+export function deriveCompilation(song: BatchSongInput): 0 | 1 {
+  const albumArtist = (song as any).albumArtist;
+  if (!albumArtist) return 0;
+  if ((song as any).compilation) return 1;
+  return albumArtist !== song.artist ? 1 : 0;
+}
+
+/**
+ * INSERT lagu baru — 29 kolom, SAMA PERSIS seperti `insertNewSong`
  * (dipindah ke sini supaya satu sumber; jangan ubah satu sisi saja).
+ * SEL-2: + albumId / albumArtist / compilation. albumId NULL = belum
+ * diketahui (di-backfill scan berikutnya); 0 = MediaStore sendiri
+ * tidak tahu albumnya.
  */
 export const INSERT_SONG_SQL = `
   INSERT INTO songs (
-    id, title, artist, album, genre, folder, filename,
+    id, title, artist, album, albumId, albumArtist, compilation,
+    genre, folder, filename,
     uri, originalUri, artwork, duration, sampleRate, bitDepth,
     codec, bitrate, fileSize, channels,
     year, trackNumber, discNumber,
     isEnriched, isFavorite, playCount, rating,
     dateAdded, lastSeenAt
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 /**
- * Bangun 26 param INSERT dari satu lagu — cerminan `insertNewSong`.
+ * Bangun 29 param INSERT dari satu lagu — cerminan `insertNewSong`.
  * `null` = lagu tak bisa ditulis (tanpa id) — dilewati pemanggil, sama
  * seperti early return di `insertNewSong` / `saveBasicSongInfo`.
  */
@@ -74,6 +95,9 @@ export function buildInsertParams(song: BatchSongInput): any[] | null {
     song.title || "Unknown Title",
     song.artist || "Unknown Artist",
     song.album || "Unknown Album",
+    (song as any).albumId ? Number((song as any).albumId) : null,
+    (song as any).albumArtist || null,
+    deriveCompilation(song),
     song.genre || "Unknown Genre",
     (song as any).folder || "Music",
     (song as any).filename || "Unknown File",
@@ -111,6 +135,14 @@ const UPDATE_ASSIGNMENTS: Array<
   ["title", (s) => s.title || "Unknown Title"],
   ["artist", (s) => s.artist || "Unknown Artist"],
   ["album", (s) => s.album || "Unknown Album"],
+  // SEL-2: identitas album selalu ditulis ulang saat rescan — ketiganya
+  // bukan field yang bisa diedit user (tidak ada di kosakata
+  // editedFields), jadi tidak ada risiko menimpa edit manual. Inilah
+  // yang mengisi kembali (backfill) lagu lama: scan berikutnya menulis
+  // albumId/albumArtist untuk baris yang masih NULL.
+  ["albumId", (s) => ((s as any).albumId ? Number((s as any).albumId) : 0)],
+  ["albumArtist", (s) => (s as any).albumArtist || null],
+  ["compilation", (s) => deriveCompilation(s)],
   ["genre", (s) => s.genre || "Unknown Genre"],
   ["folder", (s) => (s as any).folder || "Music"],
   ["filename", (s) => (s as any).filename || "Unknown File"],

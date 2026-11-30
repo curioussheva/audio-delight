@@ -18,6 +18,11 @@ export interface MediaTrack {
   title: string;
   artist: string;
   album: string;
+  // SEL-2: identitas album (lihat Song) — dibawa store supaya AlbumGrid
+  // bisa mengelompokkan kompilasi; diisi dbRowToSong dari kolom DB.
+  albumId?: number;
+  albumArtist?: string;
+  compilation?: boolean;
   genre: string;
   duration: number;
   fileSize?: number;

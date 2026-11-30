@@ -32,6 +32,14 @@ const SQLiteService = {
           title               TEXT,
           artist              TEXT,
           album               TEXT,
+          -- SEL-2: identitas album dari MediaStore. albumId = kunci
+          // pengelompokan kompilasi (satu album, banyak artis, satu
+          // ALBUM_ID); albumArtist = "Various Artists" dkk. (API 30+,
+          // null bila ROM tidak menyediakannya). NULL = lagu lama yang
+          // belum di-backfill (lihat migrasi v8 + backfill di
+          // ScanDiffEngine); 0 = MediaStore sendiri tidak tahu albumnya.
+          albumId             INTEGER,
+          albumArtist         TEXT,
           genre               TEXT,
           composer            TEXT,
           lyricist            TEXT,
@@ -311,6 +319,16 @@ const runMigrations = () => {
     `ALTER TABLE songs ADD COLUMN replaygain_album_gain REAL;`,
     `ALTER TABLE songs ADD COLUMN replaygain_track_peak REAL;`,
     `ALTER TABLE songs ADD COLUMN replaygain_album_peak REAL;`,
+
+    // v8: SEL-2 — identitas album (kompilasi). DB lama: kolom tidak ada
+    // → ALTER menambahkan dengan NULL (= belum di-backfill; backfill
+    // jalan di scan berikutnya via ScanDiffEngine, bukan di sini —
+    // migrasi tidak bisa query MediaStore). DB baru: kolom sudah ada
+    // di CREATE TABLE di atas → ALTER gagal diam-diam (silent ignore),
+    // itu normal. Tanpa DEFAULT: NULL membedakan "belum diisi" dari
+    // 0 ("MediaStore tidak tahu albumnya").
+    `ALTER TABLE songs ADD COLUMN albumId INTEGER;`,
+    `ALTER TABLE songs ADD COLUMN albumArtist TEXT;`,
   ];
 
   for (const sql of migrations) {

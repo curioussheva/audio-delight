@@ -31,6 +31,16 @@ import {
   buildAlphabetIndex,
   resolveLetterTarget,
 } from "@/features/library/utils/alphabetIndex";
+// SEL-2: pengelompokan album (kunci albumId/albumArtist) tinggal di
+// util bersama — dulu duplikasi logika di sini dengan kunci
+// `${album}__${artist}` yang memecah kompilasi. selectAlbums
+// (selectors.ts) sudah dihapus SEL-3, jadi ini satu-satunya
+// pengelompokan album yang tersisa.
+import {
+  getAlbumKey,
+  getGroupedAlbums,
+  type Album,
+} from "@/features/library/utils/albumGrouping";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const COLS = 2;
@@ -39,15 +49,6 @@ const TILE_GAP = 16;
 const TILE_SIZE = (SCREEN_WIDTH - H_PAD * 2 - TILE_GAP) / COLS;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-interface Album {
-  id: string;
-  name: string;
-  artist: string;
-  artwork?: string | null;
-  count: number;
-  duration: number;
-}
 
 interface AlbumGridProps {
   tracks: MediaTrack[];
@@ -58,35 +59,6 @@ interface AlbumGridProps {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const getGroupedAlbums = (tracks: MediaTrack[]): Album[] => {
-  if (!tracks?.length) return [];
-
-  const map = new Map<string, Album>();
-
-  tracks.forEach((track) => {
-    const key = `${track.album || "Unknown Album"}__${track.artist || "Unknown Artist"}`;
-
-    if (!map.has(key)) {
-      map.set(key, {
-        id: key,
-        name: track.album || "Unknown Album",
-        artist: track.artist || "Unknown Artist",
-        artwork: track.artwork || null,
-        count: 1,
-        duration: track.duration || 0,
-      });
-    } else {
-      const entry = map.get(key)!;
-      entry.count += 1;
-      entry.duration += track.duration || 0;
-      // Ambil artwork dari track lain dalam album jika belum ada
-      if (!entry.artwork && track.artwork) entry.artwork = track.artwork;
-    }
-  });
-
-  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-};
 
 const shuffleArray = <T,>(arr: T[]): T[] => {
   const result = [...arr];
@@ -256,12 +228,11 @@ export const AlbumGrid = memo(function AlbumGrid({
 
   const filteredSongs = useMemo(() => {
     if (!selectedAlbum) return [];
+    // SEL-2: filter dengan kunci pengelompokan yang SAMA (albumId bila
+    // ada) — filter lama (album + artist) hanya menampilkan satu artis
+    // dari kompilasi yang baru saja disatukan tile-nya.
     return tracks
-      .filter(
-        (t) =>
-          (t.album || "Unknown Album") === selectedAlbum.name &&
-          (t.artist || "Unknown Artist") === selectedAlbum.artist,
-      )
+      .filter((t) => getAlbumKey(t) === selectedAlbum.key)
       .sort((a, b) => (a.trackNumber || 0) - (b.trackNumber || 0));
   }, [tracks, selectedAlbum]);
 
