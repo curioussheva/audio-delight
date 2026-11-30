@@ -23,11 +23,7 @@ import { useRouter } from "expo-router";
 // Icons
 import {
   ArrowLeft,
-  ChevronLeft,
   ChevronRight,
-  Music2,
-  Plus,
-  Trash2,
   Search,
   ScanText,
   SearchX,
@@ -74,7 +70,6 @@ import { ScreenLoading } from "@/shared/components/ui/ScreenLoading";
 import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { ErrorState } from "@/shared/components/ui/ErrorState";
 import { SearchInput } from "@/shared/components/ui/SearchInput";
-import { ConfirmDialog } from "@/shared/components/ui/ConfirmDialog";
 import { useToastStore } from "@/shared/store/toastStore";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import { parseHex } from "@/shared/utils/contrast";
@@ -94,18 +89,13 @@ import {
   exactLetterTarget,
   resolveLetterTarget,
 } from "@/features/library/utils/alphabetIndex";
-import { PlaylistList, PlaylistItem } from "@/features/library/components/PlaylistList";
-import { usePlaylists } from "@/features/playlist/hooks/usePlaylists";
-import { useImportM3U } from "@/features/playlist/hooks/useImportM3U";
-import { CreatePlaylistModal } from "@/features/playlist/components/CreatePlaylistModal";
-import { AddSongsModal } from "@/features/playlist/components/AddSongsModal";
-import { formatTime } from "@/shared/utils/time";
+import { PlaylistTab } from "@/features/library/components/PlaylistTab";
+import {
+  usePlaylistTab,
+  isReadOnlyPlaylistId,
+} from "@/features/library/hooks/usePlaylistTab";
 import { isLosslessCodec } from "@/shared/utils/audioQuality";
 import type { Song } from "@/shared/types/audio";
-import {
-  isSmartPlaylistId,
-  SmartPlaylistId,
-} from "@/features/playlist/utils/smartPlaylists";
 import {
   FLOATING_PLAYER_CLEARANCE,
 } from "@/features/player/layout";
@@ -124,12 +114,6 @@ const hexToRGBA = (hex: string, opacity: number): string => {
   if (!rgb) return hex;
   return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${opacity})`;
 };
-
-// Playlist virtual (bukan baris DB): "Lagu Disukai" + smart playlist —
-// tidak ada tambah/hapus lagu, tidak bisa dihapus. Dipakai semua guard
-// CRUD di detail view (tombol +, tong sampah, × per lagu).
-const isReadOnlyPlaylistId = (id: string): boolean =>
-  id === "favorites" || isSmartPlaylistId(id);
 
 // Lazyload-fix (butir 2): keyExtractor stabil level modul — dulu inline di
 // JSX tiap FlashList, jadi identitasnya baru tiap render layar dan FlashList
@@ -522,38 +506,9 @@ export default function LibraryScreen() {
     useFavorites();
 
   // ── Playlist (tab playlist) ──────────────────────────────────────────────
-  // Wiring F: tab playlist dulu stub (playlists={[]}, handler no-op).
-  // Data + aksi dari usePlaylists — hook/service yang sama dengan layar
-  // drawer Playlist (src/app/(drawer)/playlist.tsx).
-  const {
-    playlists,
-    smartPlaylists,
-    loadSmartPlaylist,
-    refreshSmartPlaylists,
-    createPlaylist,
-    deletePlaylist,
-    addToPlaylist,
-    removeFromPlaylist,
-    importM3UPaths,
-  } = usePlaylists();
-  const [selectedPlaylist, setSelectedPlaylist] =
-    useState<PlaylistItem | null>(null);
-  // B2 (ronde 9): dialog nama playlist lintas-platform — dulu
-  // Alert.prompt (iOS-only, no-op di Android).
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  // Fase 3 Library: hapus playlist lewat ConfirmDialog (satu-satunya
-  // mekanisme konfirmasi), bukan Alert.alert.
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  // Item CRUD playlist di detail view: modal tambah lagu (pola B1 yang
-  // sama dengan layar drawer Playlist).
-  const [showAddModal, setShowAddModal] = useState(false);
-  // Smart playlist: lagunya dibaca dari SQLite saat baris ditekan
-  // (bukan dari daftar playlist manual) — lihat efek di bawah.
-  const [smartSongs, setSmartSongs] = useState<Song[]>([]);
-  const [smartLoading, setSmartLoading] = useState(false);
-
-  // U-P1-18: detail view (Album/Artist/Genre/Folder/Format) menerima
-  // favoriteIds sebagai Set. FAV-1: baca Set store LANGSUNG (cermin
+  // LIB-55: state + memo + efek + handler playlist tinggal di
+  // usePlaylistTab (hook) + PlaylistTab (komponen).
+  const playlistTab = usePlaylistTab({ favoriteSongs, activeTab });
   // tracks.isFavorite) — dulu dibuat ulang dari array favoriteIds
   // tiap daftar berubah.
   const favoriteIdSet = useLibraryStore((s) => s.favoriteIdSet);
@@ -705,92 +660,7 @@ export default function LibraryScreen() {
     [activeTab, debouncedFilteredSource],
   );
 
-  // F: PlaylistList mengharapkan `count`, Playlist pakai `songCount`.
-  const playlistItems: PlaylistItem[] = useMemo(
-    () =>
-      playlists.map((p) => ({
-        id: p.id,
-        name: p.name,
-        count: p.songCount,
-      })),
-    [playlists],
-  );
 
-  // Smart playlist (virtual) untuk seksi "Playlist Otomatis".
-  const smartItems: PlaylistItem[] = useMemo(
-    () =>
-      smartPlaylists.map((p) => ({
-        id: p.id,
-        name: p.name,
-        count: p.count,
-        isSmart: true,
-      })),
-    [smartPlaylists],
-  );
-
-  // F: playlist lengkap (dengan `songs`) untuk detail view; "favorites"
-  // bukan playlist DB — lagunya dari favoriteSongs.
-  const selectedFull = useMemo(
-    () =>
-      selectedPlaylist && selectedPlaylist.id !== "favorites"
-        ? playlists.find((p) => p.id === selectedPlaylist.id)
-        : undefined,
-    [playlists, selectedPlaylist],
-  );
-  const selectedSongs: Song[] = useMemo(
-    () =>
-      selectedPlaylist?.id === "favorites"
-        ? favoriteSongs
-        : isSmartPlaylistId(selectedPlaylist?.id)
-          ? smartSongs
-          : (selectedFull?.songs ?? []),
-    [selectedPlaylist, favoriteSongs, selectedFull, smartSongs],
-  );
-  // Durasi detail: playlist manual dari selectedFull; smart playlist
-  // dihitung dari lagunya (selectedFull undefined untuk virtual).
-  const selectedDuration = useMemo(
-    () =>
-      selectedPlaylist && isSmartPlaylistId(selectedPlaylist.id)
-        ? smartSongs.reduce((sum, s) => sum + (s.duration || 0), 0)
-        : (selectedFull?.duration ?? 0),
-    [selectedPlaylist, selectedFull, smartSongs],
-  );
-
-  // Smart playlist: baca ulang hitungan saat tab playlist dibuka —
-  // playCount berubah saat lagu diputar tanpa bump refreshKey, jadi
-  // masuk tab = momen yang tepat untuk membaca angka terbaru dari DB.
-  // (Isi detail selalu segar: dibaca saat baris ditekan, efek bawah.)
-  useEffect(() => {
-    if (activeTab !== "playlist") return;
-    void refreshSmartPlaylists();
-  }, [activeTab, refreshSmartPlaylists]);
-
-  // Smart playlist: isi dibaca dari SQLite saat baris ditekan.
-  // Cancel guard supaya tap cepat berurutan tidak menimpa hasil tap
-  // terakhir dengan hasil tap sebelumnya yang datang belakangan.
-  useEffect(() => {
-    if (!selectedPlaylist || !isSmartPlaylistId(selectedPlaylist.id)) {
-      setSmartSongs([]);
-      setSmartLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setSmartLoading(true);
-    void loadSmartPlaylist(selectedPlaylist.id as SmartPlaylistId)
-      .then((pl) => {
-        if (!cancelled) setSmartSongs(pl.songs);
-      })
-      .catch((err) => {
-        console.error("[Library] Gagal memuat smart playlist:", err);
-        if (!cancelled) setSmartSongs([]);
-      })
-      .finally(() => {
-        if (!cancelled) setSmartLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedPlaylist, loadSmartPlaylist]);
 
   // ── CORE LOGIC: Reactive Filtering + URI Safety ───────────────────────────
   // U-P2-03: dulu ada memo `validSongs` yang mem-filter filteredSource
@@ -874,8 +744,8 @@ export default function LibraryScreen() {
       setShowSearch(false);
       setSearchQuery("");
     }
-    // F: tutup detail playlist saat pindah tab.
-    setSelectedPlaylist(null);
+    // LIB-55: tutup detail playlist saat pindah tab tinggal di
+    // usePlaylistTab (efek atas activeTab).
   }, [activeTab]);
 
   // ── Handlers ───────────────────────────────────────────────────────────────
@@ -927,109 +797,7 @@ export default function LibraryScreen() {
 
   // ── Playlist handlers (F) ────────────────────────────────────────────────
   // Pola yang sama dengan layar drawer Playlist
-  // (src/app/(drawer)/playlist.tsx): modal lintas-platform untuk nama,
-  // impor M3U lewat hook useImportM3U (LIB-57), Alert konfirmasi untuk
-  // hapus.
-  // B2 (ronde 9): tap "Buat Playlist Baru" → buka modal; submit nama →
-  // createPlaylist → tutup modal. Alert.prompt dihapus — iOS-only,
-  // di Android no-op tanpa warning.
-  const handleCreatePlaylist = useCallback(() => {
-    setShowCreateModal(true);
-  }, []);
 
-  const handleCreatePlaylistSubmit = useCallback(
-    async (name: string) => {
-      // FASE 4: "Playlist dibuat" kini punya rumah — toast sukses.
-      // Gagal buat (mis. nama duplikat di service) tetap di modal
-      // supaya user bisa perbaiki namanya, bukan ditutup diam-diam.
-      try {
-        await createPlaylist({ name, songIds: [] });
-        setShowCreateModal(false);
-        showToast(`Playlist "${name}" dibuat.`, "success");
-      } catch (error) {
-        console.error("[Library] Gagal membuat playlist:", error);
-        showToast("Gagal membuat playlist. Coba lagi.", "error");
-      }
-    },
-    [createPlaylist, showToast],
-  );
-
-  // LIB-57: impor M3U/M3U8 tinggal di hook useImportM3U (satu
-  // implementasi untuk layar ini + layar Playlist).
-  const handleImportM3U = useImportM3U(importM3UPaths);
-
-  const handlePlaylistPress = useCallback((playlist: PlaylistItem) => {
-    setSelectedPlaylist(playlist);
-  }, []);
-
-  const handleDeletePlaylist = useCallback(() => {
-    if (!selectedPlaylist || isReadOnlyPlaylistId(selectedPlaylist.id))
-      return;
-    setShowDeleteDialog(true);
-  }, [selectedPlaylist]);
-
-  const handleConfirmDeletePlaylist = useCallback(async () => {
-    if (!selectedPlaylist) return;
-    // FASE 4: hapus tetap lewat ConfirmDialog (destruktif tidak boleh
-    // toast saja) — toast ini hanya umpan balik SESUDAH konfirmasi.
-    // N7: deletePlaylist kini melempar bila tulis DB gagal — jangan tutup
-    // detail + jangan toast "dihapus" saat playlist sebenarnya masih ada.
-    const name = selectedPlaylist.name;
-    try {
-      await deletePlaylist(selectedPlaylist.id);
-    } catch (error) {
-      console.error("[Library] Gagal menghapus playlist:", error);
-      showToast("Gagal menghapus playlist. Coba lagi.", "error");
-      return;
-    }
-    setSelectedPlaylist(null);
-    setShowDeleteDialog(false);
-    showToast(`Playlist "${name}" dihapus.`, "info");
-  }, [selectedPlaylist, deletePlaylist, showToast]);
-
-  // Item CRUD playlist di detail view (pola yang sama dengan layar drawer
-  // Playlist): hapus lagu dari playlist — LANGSUNG + toast, tanpa dialog
-  // konfirmasi. Lagunya tetap ada di Library, jadi ini bukan destruktif
-  // permanen (aturan Fase 2: dialog hanya untuk destruktif). "Lagu
-  // Disukai" bukan playlist DB — tidak ada hapus item di sana (onRemove
-  // tidak diteruskan, lihat renderPlaylistSongItem).
-  const handleRemoveSong = useCallback(
-    async (song: Song) => {
-      if (!selectedPlaylist || isReadOnlyPlaylistId(selectedPlaylist.id))
-        return;
-      // N7: removeFromPlaylist kini melempar bila tulis DB gagal.
-      try {
-        await removeFromPlaylist(selectedPlaylist.id, song.id);
-      } catch (error) {
-        console.error("[Library] Gagal menghapus lagu dari playlist:", error);
-        showToast("Gagal menghapus lagu dari playlist.", "error");
-        return;
-      }
-      showToast(`"${song.title}" dihapus dari playlist.`, "info");
-    },
-    [selectedPlaylist, removeFromPlaylist, showToast],
-  );
-
-  // Item CRUD playlist di detail view (entry B1): tiap lagu yang ditekan
-  // di modal langsung ditambahkan + toast; modal tetap terbuka sampai
-  // "Selesai" supaya bisa tambah beberapa lagu sekaligus. Hook me-reload
-  // daftar setelah tulis, jadi barisnya langsung berubah jadi centang.
-  const handleAddSong = useCallback(
-    async (song: Song) => {
-      if (!selectedPlaylist || isReadOnlyPlaylistId(selectedPlaylist.id))
-        return;
-      // N7: addToPlaylist kini melempar bila tulis DB gagal.
-      try {
-        await addToPlaylist(selectedPlaylist.id, [song]);
-      } catch (error) {
-        console.error("[Library] Gagal menambah lagu ke playlist:", error);
-        showToast("Gagal menambah lagu ke playlist.", "error");
-        return;
-      }
-      showToast(`"${song.title}" ditambahkan ke playlist.`, "success");
-    },
-    [selectedPlaylist, addToPlaylist, showToast],
-  );
 
   // useCallback: diteruskan ke LibraryHeader (memo) — identitas hanya
   // berubah saat showSearch berubah (saat itulah header memang harus
@@ -1141,102 +909,16 @@ export default function LibraryScreen() {
     // daftar lagunya di dalam tab (pola yang sama dengan layar drawer
     // Playlist); "favorites" menampilkan lagu favorit. Dicek paling
     // dulu supaya detail tetap tampil walau ada teks pencarian.
-    if (selectedPlaylist) {
+    if (playlistTab.selectedPlaylist) {
       return (
-        <View style={{ flex: 1 }}>
-          <View style={s.detailHeader}>
-            <TouchableOpacity
-              onPress={() => setSelectedPlaylist(null)}
-              style={s.backBtn}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Kembali ke daftar playlist"
-            >
-              <ChevronLeft size={28} color={colors.text.primary} />
-            </TouchableOpacity>
-            <View style={s.detailTitleWrap}>
-              <Text
-                style={[s.detailTitle, { color: colors.text.primary }]}
-                numberOfLines={1}
-              >
-                {selectedPlaylist.name}
-              </Text>
-              <Text
-                style={[s.detailSubtitle, { color: colors.text.secondary }]}
-              >
-                {selectedSongs.length} track
-                {selectedDuration
-                  ? ` • ${formatTime(selectedDuration)}`
-                  : ""}
-                {selectedPlaylist &&
-                isSmartPlaylistId(selectedPlaylist.id)
-                  ? " • Otomatis"
-                  : ""}
-              </Text>
-            </View>
-            {/* Ronde 9 (fix 3): sembunyikan tombol hapus untuk
-                "Lagu Disukai" — pola yang sama dengan layar drawer
-                Playlist. Tombol "+" (tambah lagu, entry B1) ikut
-                disembunyikan: "Lagu Disukai" bukan playlist DB.
-                Smart playlist ikut disembunyikan (virtual, read-only). */}
-            {!isReadOnlyPlaylistId(selectedPlaylist.id) && (
-              <>
-                <TouchableOpacity
-                  onPress={() => setShowAddModal(true)}
-                  style={s.backBtn}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Tambah lagu ke playlist"
-                >
-                  <Plus size={22} color={colors.text.primary} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={handleDeletePlaylist}
-                  style={s.backBtn}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Hapus playlist"
-                >
-                  <Trash2 size={20} color={colors.status.error} />
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
-
-          {selectedPlaylist &&
-          isSmartPlaylistId(selectedPlaylist.id) &&
-          smartLoading ? (
-            <View style={s.center}>
-              <ScreenLoading message="Memuat playlist otomatis..." />
-            </View>
-          ) : selectedSongs.length === 0 ? (
-            <View style={s.center}>
-              <EmptyState
-                title="Belum ada lagu di playlist ini."
-                icon={<Music2 size={40} color={colors.text.tertiary} />}
-              />
-            </View>
-          ) : (
-            <FlashList
-              data={selectedSongs}
-              keyExtractor={songKeyExtractor}
-              contentContainerStyle={listContentStyle}
-              renderItem={renderPlaylistSongItem}
-              extraData={currentSongId}
-              // Fling-blank fix: buffer render tiap sisi viewport
-              // (lihat LIBRARY_DRAW_DISTANCE_DP).
-              drawDistance={LIBRARY_DRAW_DISTANCE_DP}
-              // [FLING] diagnostik sementara (drawDistance 100): satu
-              // baris per fling (mulai/selesai momentum), bukan per scroll.
-              onMomentumScrollBegin={(e) =>
-                noteFlingStart("playlist", e.nativeEvent.contentOffset.y)
-              }
-              onMomentumScrollEnd={(e) =>
-                noteFlingEnd("playlist", e.nativeEvent.contentOffset.y)
-              }
-            />
-          )}
-        </View>
+      <PlaylistTab
+        tab={playlistTab}
+        favoriteCount={favoriteIds.length}
+        renderSongItem={renderPlaylistSongItem}
+        listContentStyle={listContentStyle}
+        currentSongId={currentSongId}
+        drawDistance={LIBRARY_DRAW_DISTANCE_DP}
+      />
       );
     }
 
@@ -1398,19 +1080,14 @@ export default function LibraryScreen() {
         );
       case "playlist":
         return (
-          <PlaylistList
-            playlists={playlistItems}
-            smartPlaylists={smartItems}
-            // FAV-3: favoriteIds SUDAH diturunkan dari tracks (useFavorites)
-            // — panjangnya identik dengan tracks.filter(isFavorite).length,
-            // jadi ini murni hemat O(n)→O(1) per render, BUKAN hitungan
-            // yang lebih benar: favorit di luar halaman termuat tetap
-            // tidak terhitung (itu butuh COUNT dari DB, di luar butir ini).
-            favoriteCount={favoriteIds.length}
-            onPlaylistPress={handlePlaylistPress}
-            onCreateNew={handleCreatePlaylist}
-            onImportM3U={handleImportM3U}
-          />
+      <PlaylistTab
+        tab={playlistTab}
+        favoriteCount={favoriteIds.length}
+        renderSongItem={renderPlaylistSongItem}
+        listContentStyle={listContentStyle}
+        currentSongId={currentSongId}
+        drawDistance={LIBRARY_DRAW_DISTANCE_DP}
+      />
         );
       default:
         return null;
@@ -1436,8 +1113,8 @@ export default function LibraryScreen() {
   // TERBARU lewat ref.
   const filteredSourceRef = useRef(filteredSource);
   filteredSourceRef.current = filteredSource;
-  const selectedSongsRef = useRef(selectedSongs);
-  selectedSongsRef.current = selectedSongs;
+  const selectedSongsRef = useRef(playlistTab.selectedSongs);
+  selectedSongsRef.current = playlistTab.selectedSongs;
   const onSongPress = useCallback(
     (song: Song) => handleSongPress(song, filteredSourceRef.current),
     [handleSongPress],
@@ -1533,8 +1210,9 @@ export default function LibraryScreen() {
         // closure lama akan tertinggal saat ganti playlist dengan lagu
         // yang sama, tombol × menghapus dari playlist yang salah.)
         onRemove={
-          selectedPlaylist && !isReadOnlyPlaylistId(selectedPlaylist.id)
-            ? handleRemoveSong
+          playlistTab.selectedPlaylist &&
+          !isReadOnlyPlaylistId(playlistTab.selectedPlaylist.id)
+            ? playlistTab.handleRemoveSong
             : undefined
         }
       />
@@ -1546,8 +1224,8 @@ export default function LibraryScreen() {
       onPlaylistSongPress,
       handleSongLongPress,
       toggleFavorite,
-      selectedPlaylist,
-      handleRemoveSong,
+      playlistTab.selectedPlaylist,
+      playlistTab.handleRemoveSong,
     ],
   );
 
@@ -1689,38 +1367,7 @@ export default function LibraryScreen() {
         onClose={() => setShowEnrichModal(false)}
       />
 
-      {/* B2 (ronde 9): dialog buat playlist lintas-platform. */}
-      <CreatePlaylistModal
-        visible={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        onSubmit={handleCreatePlaylistSubmit}
-      />
 
-      {/* Fase 3 Library: hapus playlist lewat ConfirmDialog. */}
-      <ConfirmDialog
-        visible={showDeleteDialog}
-        title="Hapus Playlist"
-        message={
-          selectedPlaylist
-            ? `Hapus playlist "${selectedPlaylist.name}"?`
-            : undefined
-        }
-        confirmLabel="Hapus"
-        onConfirm={handleConfirmDeletePlaylist}
-        onCancel={() => setShowDeleteDialog(false)}
-      />
-
-      {/* Item CRUD playlist di detail view (entry B1): modal pilih lagu
-          dari Library — komponen yang sama dengan layar drawer Playlist. */}
-      {selectedPlaylist && (
-        <AddSongsModal
-          visible={showAddModal}
-          playlistName={selectedPlaylist.name}
-          existingSongIds={selectedFull?.songIds ?? []}
-          onAdd={(song) => void handleAddSong(song)}
-          onClose={() => setShowAddModal(false)}
-        />
-      )}
     </View>
   );
 }

@@ -181,14 +181,20 @@ describe("LIST-3 — reset imgError saat uri berubah + recyclingKey", () => {
 
 describe("detail playlist — onRemove stabil supaya komparator SongListItem hidup", () => {
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+  // LIB-55: handler playlist pindah ke usePlaylistTab — wiring di
+  // layar kini lewat `playlistTab`, definisi tetap di hook.
+  const hook = readSource(
+    "../../../features/library/hooks/usePlaylistTab.ts",
+  );
 
   it("onRemove meneruskan handleRemoveSong langsung (bukan arrow inline)", () => {
-    expect(library).toContain("? handleRemoveSong");
+    expect(library).toContain("? playlistTab.handleRemoveSong");
     expect(library).not.toContain("() => void handleRemoveSong(item)");
+    expect(hook).not.toContain("() => void handleRemoveSong(item)");
   });
 
   it("handleRemoveSong tetap useCallback (stabil selama playlist tidak berganti)", () => {
-    expect(library).toContain("const handleRemoveSong = useCallback(");
+    expect(hook).toContain("const handleRemoveSong = useCallback(");
   });
 
   it("SongListItem: komparator masih membandingkan onRemove (closure basi tertangkap)", () => {

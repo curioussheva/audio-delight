@@ -64,17 +64,25 @@ describe("playlist node render", () => {
     expect(hook).toContain("DocumentPicker.getDocumentAsync");
     expect(hook).toContain("parseM3U(file.uri)");
     expect(hook).toContain("importM3UPaths(");
+    // LIB-55: panggilan useImportM3U di sisi Library pindah ke
+    // usePlaylistTab (layar memakai hasilnya via playlistTab).
+    expect(
+      read("../../../features/library/hooks/usePlaylistTab.ts"),
+    ).toContain("useImportM3U(importM3UPaths)");
     for (const rel of [
       "../../../app/(drawer)/(tabs)/library.tsx",
       "../../../app/(drawer)/playlist.tsx",
     ]) {
       const src = stripComments(read(rel));
-      expect(src).toContain("useImportM3U(importM3UPaths)");
       // Tidak ada lagi handler inline duplikat di layar.
       expect(src).not.toContain("DocumentPicker.getDocumentAsync");
       expect(src).not.toContain("parseM3U(file.uri)");
       expect(src).not.toContain('import * as DocumentPicker');
       expect(src).not.toContain('import { parseM3U }');
     }
+    // Layar Playlist tetap memanggil hook-nya langsung.
+    expect(
+      stripComments(read("../../../app/(drawer)/playlist.tsx")),
+    ).toContain("useImportM3U(importM3UPaths)");
   });
 });

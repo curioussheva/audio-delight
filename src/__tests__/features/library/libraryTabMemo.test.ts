@@ -88,13 +88,17 @@ describe("identitas colors — objek tema statis ALL_THEMES (caveat audit terver
 
 describe("props tab dari library.tsx — stabil untuk komparator default memo", () => {
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+  // LIB-55: turunan + handler playlist pindah ke usePlaylistTab.
+  const hook = readSource(
+    "../../../features/library/hooks/usePlaylistTab.ts",
+  );
 
   it("daftar + turunan di-useMemo, callback di-useCallback", () => {
     expect(library).toContain("const filteredSource = useMemo(");
     expect(library).toContain("const artists = useMemo(");
-    expect(library).toContain("const playlistItems: PlaylistItem[] = useMemo(");
+    expect(hook).toContain("const playlistItems: PlaylistItem[] = useMemo(");
     expect(library).toContain("const handleSongPress = useCallback(");
-    expect(library).toContain("const handlePlaylistPress = useCallback(");
+    expect(hook).toContain("const handlePlaylistPress = useCallback(");
     // FAV-1: favoriteIdSet dibaca langsung dari store (cermin Set) —
     // bukan lagi useMemo dari array favoriteIds.
     expect(library).toContain("useLibraryStore((s) => s.favoriteIdSet)");
