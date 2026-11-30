@@ -173,10 +173,14 @@ const SQLiteService = {
       // DIDENGARKAN per hari kalender lokal ('YYYY-MM-DD').
       //
       // Kenapa tabel baru, bukan kolom recent_plays.play_duration?
-      // play_duration selalu ditulis 0 oleh semua pemanggil
-      // incrementPlayCount (playSong + syncFromNative mengoper 0) —
-      // satu baris recent_plays = satu lagu MULAI diputar, bukan satu
-      // lagu selesai didengarkan. Mengisi play_duration dari posisi
+      // Sebelum STAT-2 (2026-11-30), play_duration selalu ditulis 0
+      // oleh semua pemanggil incrementPlayCount (playSong +
+      // syncFromNative mengoper 0) — satu baris recent_plays = satu
+      // lagu MULAI diputar, bukan satu lagu selesai didengarkan.
+      // Sejak STAT-2, play_duration berisi detik dengar sebenarnya
+      // (ambang min(30 dtk, 50% durasi)) — tapi baris LAMA tetap 0 dan
+      // jam historis tidak bisa direkonstruksi, jadi akumulasi jam
+      // tetap lewat tabel ini. Mengisi play_duration dari posisi
       // akan tetap salah (posisi saat ganti trek ≠ durasi didengar
       // kalau user seek). Jadi jam didengarkan diakumulasi terpisah
       // dari delta posisi (lihat StatsService.notePlaybackPosition) —

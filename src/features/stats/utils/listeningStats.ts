@@ -15,11 +15,26 @@
 //   Jam didengarkan HANYA terhitung sejak versi ini; putaran lama hanya
 //   menyumbang jumlah putaran / top list / streak, bukan jam.
 //
+// CATATAN STAT-2 (2026-11-30): dua baris di atas SUDAH KEDALUWARSA.
+// Sejak STAT-2, playCount + recent_plays ditulis statsService SETELAH
+// ambang dengar (min(30 dtk, 50% durasi), wall-clock) — bukan lagi saat
+// lagu mulai diputar — dan play_duration berisi durasi dengar
+// sebenarnya. Komentar lama di atas dipertahankan sebagai jejak
+// verifikasi 2026-11-20; aturan yang berlaku adalah blok "Aturan yang
+// dipakai" di bawah.
+//
 // ── Aturan yang dipakai (dinyatakan eksplisit, bukan tersirat) ──
-// - Satu "pemutaran" = satu baris recent_plays = satu kali lagu mulai
-//   diputar. playCount TIDAK diubah (mengubahnya akan mengubah smart
-//   playlist "Paling Sering Diputar" juga) — skip 1 detik pun tercatat,
-//   itu perilaku lama yang dipertahankan.
+// - Satu "pemutaran" = satu baris recent_plays = satu kali lagu DIDENGAR
+//   sampai ambang (STAT-2, 2026-11-30, keputusan csheva): ambang =
+//   min(30 dtk, 50% durasi lagu), dihitung dari WALL-CLOCK selama
+//   posisi berjalan maju — seek tidak menambah hitungan (anti
+//   seek-gaming). playCount naik BERSAMAAN dengan baris recent_plays
+//   (satu penulisan di SongQueries.incrementPlayCount) dan play_duration
+//   kini berisi durasi dengar sebenarnya (detik), bukan 0. Skip sebelum
+//   ambang tidak tercatat. Perilaku lama "mulai = 1 putaran" (skip 1
+//   detik pun tercatat) DIGANTI — dampaknya totalPlays/distinctDays/
+//   streakDays, top artis & lagu, dan smart playlist "Paling Sering
+//   Diputar" + "Belum Pernah Diputar".
 // - Satu "hari aktif" = satu hari kalender lokal dengan ≥1 baris
 //   recent_plays. Streak = hari aktif berturut-turut; bila hari ini
 //   belum ada putaran, streak dihitung dari kemarin (belum putus).
@@ -78,6 +93,19 @@ export const EMPTY_STATS: (range: StatsRange) => ListeningStats = (range) => ({
   topArtists: [],
   topTracks: [],
 });
+
+/**
+ * STAT-2: ambang satu "putaran" (detik wall-clock yang harus didengar
+ * sebelum lagu dihitung). Ambang = yang lebih kecil dari 30 detik dan
+ * setengah durasi lagu; lagu yang durasinya tidak diketahui (0 /
+ * negatif / bukan angka) memakai 30 detik. Lagu 60 dtk → 30 dtk; lagu
+ * 20 dtk → 10 dtk; lagu 4 dtk → 2 dtk — selalu terjangkau dalam satu
+ * kali putar penuh.
+ */
+export function playThresholdSeconds(durationSeconds: number): number {
+  if (!Number.isFinite(durationSeconds) || !(durationSeconds > 0)) return 30;
+  return Math.min(30, durationSeconds * 0.5);
+}
 
 // ── Tanggal (waktu lokal perangkat — sama dengan kolom `day` di
 // daily_listening dan date(..., 'localtime') di query streak) ─────────────

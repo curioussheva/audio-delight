@@ -9,7 +9,7 @@ import {
   songLyricsToLines,
   loadLyricsForSong,
 } from "@/features/library/services/lyricsSource";
-import { SongQueries, db } from "@/shared/lib/sqlite";
+import { db } from "@/shared/lib/sqlite";
 import {
   flushListenedSeconds,
   notePlaybackPosition,
@@ -672,7 +672,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         // (Save posisi + flush statistik + sync MediaSession saat pause
         // sudah ditangani setIsPlaying(false) — bukan tugas tick ini.)
         if (!s.isPlaying) {
-          notePlaybackPosition(s.currentSong.id, get().position);
+          notePlaybackPosition(s.currentSong.id, get().position, get().duration);
           return;
         }
 
@@ -686,10 +686,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           const newPos = posMs / 1000;
 
           // Statistik (item 10): catat posisi untuk akumulasi detik
-          // didengarkan (daily_listening). Murah (beberapa perbandingan
-          // per tick; tulis DB hanya tiap ≥30 dtk) dan tidak pernah
-          // melempar — lihat notePlaybackPosition.
-          notePlaybackPosition(s.currentSong?.id ?? null, newPos);
+          // didengarkan (daily_listening) + penghitung putaran STAT-2
+          // (ambang dengar min(30 dtk, 50% durasi)). Murah (beberapa
+          // perbandingan per tick; tulis DB hanya tiap ≥30 dtk / saat
+          // ambang tercapai) dan tidak pernah melempar — lihat
+          // notePlaybackPosition.
+          notePlaybackPosition(s.currentSong?.id ?? null, newPos, get().duration);
 
           // Sync posisi ke Zustand (throttle: hanya update kalau berubah >0.1s)
           if (Math.abs(newPos - get().position) > 0.1) {
@@ -1028,7 +1030,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         ).catch(() => {});
         AsyncStorage.setItem(KEYS.LAST_POSITION, "0").catch(() => {});
 
-        SongQueries.incrementPlayCount?.(playableSong.id, 0);
+        // STAT-2: playCount + recent_plays TIDAK dicatat di sini lagi —
+        // pencatatan pindah ke statsService (ambang dengar lewat watcher).
 
         const totalMs = Date.now() - t0;
         console.log(`[PERF] playSong TOTAL: ${totalMs}ms`);
@@ -1185,16 +1188,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       // tidak lock screen tetap menampilkan lagu lama.
       const cur = get().currentSong;
 
-      // Catat pemutaran saat trek berganti (auto-advance / next / prev dari
-      // notifikasi / lock screen). Sebelumnya hanya playSong eksplisit yang
-      // mencatat playCount + recent_plays + LAST_SONG_ID, jadi lagu yang
-      // diputar lewat auto-advance tidak pernah tercatat (ronde 2/3 emulator).
-      // Guard id berbeda mencegah hitung ganda dari sync berulang lagu sama.
+      // Trek berganti (auto-advance / next / prev dari notifikasi /
+      // lock screen). STAT-2: playCount + recent_plays TIDAK lagi
+      // dicatat di sini — pencatatan pindah ke statsService, dihitung
+      // setelah ambang dengar lewat watcher posisi; di sini hanya tutup
+      // sesi dengar lagu lama (jam), simpan LAST_SONG_ID, dan terapkan
+      // ReplayGain lagu baru. Guard id berbeda mencegah kerja ganda
+      // dari sync berulang lagu sama.
       if (cur && prevSong && cur.id !== prevSong.id) {
         // Statistik (item 10): tutup sesi dengar lagu lama (auto-advance
-        // / next / prev dari notifikasi) sebelum mencatat lagu baru.
+        // / next / prev dari notifikasi).
         flushListenedSeconds();
-        SongQueries.incrementPlayCount?.(cur.id, 0);
         AsyncStorage.setItem(KEYS.LAST_SONG_ID, cur.id).catch(() => {});
         // ReplayGain (2026-11-20): auto-advance / next / prev dari
         // notifikasi juga ganti lagu — terapkan tag lagu baru seperti di

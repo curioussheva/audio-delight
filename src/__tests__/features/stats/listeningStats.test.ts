@@ -7,6 +7,7 @@ import {
   dayKeyFromMs,
   EMPTY_STATS,
   formatListeningDuration,
+  playThresholdSeconds,
   prevDayKey,
   rangeStartDayKey,
   rangeStartMs,
@@ -171,5 +172,26 @@ describe("buildShareText", () => {
     expect(text).toContain("0 dtk");
     expect(text).not.toContain("Artis Teratas");
     expect(text).not.toContain("Lagu Teratas");
+  });
+});
+
+describe("STAT-2: playThresholdSeconds — ambang satu putaran", () => {
+  it("lagu panjang: ambang 30 dtk (bukan 50%)", () => {
+    expect(playThresholdSeconds(240)).toBe(30);
+    expect(playThresholdSeconds(60)).toBe(30);
+    expect(playThresholdSeconds(61)).toBe(30);
+  });
+
+  it("lagu pendek: ambang 50% durasi", () => {
+    expect(playThresholdSeconds(20)).toBe(10);
+    expect(playThresholdSeconds(40)).toBe(20);
+    expect(playThresholdSeconds(4)).toBe(2);
+  });
+
+  it("durasi tak diketahui (0 / negatif / NaN) -> 30 dtk", () => {
+    expect(playThresholdSeconds(0)).toBe(30);
+    expect(playThresholdSeconds(-5)).toBe(30);
+    expect(playThresholdSeconds(NaN)).toBe(30);
+    expect(playThresholdSeconds(Infinity)).toBe(30);
   });
 });

@@ -13,9 +13,9 @@
 // - dateAdded: kolom songs.dateAdded, diisi scanner dari MediaStore
 //   (fallback Date.now() saat insert) — "Baru Ditambahkan" bisa dihitung.
 // - playCount + lastPlayedAt: kolom songs, playCount+1 + lastPlayedAt
-//   ditulis tiap ganti trek (SongQueries/LibraryScanner.incrementPlayCount,
-//   dipanggil playSong + syncFromNative) + tabel recent_plays —
-//   "Paling Sering Diputar" dan "Belum Pernah Diputar" bisa dihitung.
+//   ditulis statsService SETELAH ambang dengar (STAT-2: min(30 dtk, 50%
+//   durasi), wall-clock) + tabel recent_plays — "Paling Sering Diputar"
+//   dan "Belum Pernah Diputar" bisa dihitung.
 //   CATATAN: PlaylistService.getMostPlayed lama mengurutkan pakai kolom
 //   `lastPlayed` yang TIDAK ADA di skema (kolomnya `lastPlayedAt`) —
 //   diperbaiki di service bersamaan dengan fitur ini.

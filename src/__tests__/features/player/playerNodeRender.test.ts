@@ -75,17 +75,43 @@ describe("player node render", () => {
     // jangkar statistik — dan cabang ini harus datang SEBELUM
     // getPosition dipanggil.
     expect(watcher).toContain(
-      "if (!s.isPlaying) {\n          notePlaybackPosition(s.currentSong.id, get().position);",
+      "if (!s.isPlaying) {\n          notePlaybackPosition(s.currentSong.id, get().position, get().duration);",
     );
     expect(
       watcher.indexOf("if (!s.isPlaying)"),
     ).toBeLessThan(watcher.indexOf("NativePlaybackService.getPosition()"));
-    // STAT-3: interval tetap 500 ms → gate ±2 dtk tetap cukup (delta
-    // nominal ~1 dtk di 2x); jangan naikkan MAX tanpa mengubah interval.
+    // STAT-1: MAX 10 dtk — penutup gap beku JS (stall 7 dtk release
+    // #24), bukan toleransi jeda tick. Aman karena bucket menambah
+    // wallDelta, bukan delta posisi: seek maju ≤10 dtk hanya
+    // menghitung ~0,5 dtk waktu nyata. Interval tetap 500 ms.
     const stats = stripComments(
       read("../../../features/stats/api/statsService.ts"),
     );
-    expect(stats).toContain("const MAX_COUNTED_DELTA_SECONDS = 2;");
+    expect(stats).toContain("const MAX_COUNTED_DELTA_SECONDS = 10;");
+  });
+
+  test("STAT-2: putaran dicatat statsService sesudah ambang — bukan di playSong/syncFromNative", () => {
+    const player = stripComments(
+      read("../../../features/player/store/playerStore.ts"),
+    );
+    // Tidak ada lagi increment di awal pemutaran (akan terhitung 2×
+    // dan skip sebelum ambang ikut tercatat).
+    expect(player).not.toContain("SongQueries.incrementPlayCount");
+    // Watcher mengirim durasi (detik) untuk ambang min(30, 50%).
+    expect(player).toContain(
+      "notePlaybackPosition(s.currentSong?.id ?? null, newPos, get().duration);",
+    );
+    const stats = stripComments(
+      read("../../../features/stats/api/statsService.ts"),
+    );
+    expect(stats).toContain("let _listenedSecondsForSong = 0;");
+    expect(stats).toContain("let _countedSongId: string | null = null;");
+    expect(stats).toContain("playThresholdSeconds(durationSeconds)");
+    expect(stats).toContain(
+      "recordCountedPlay(songId, _listenedSecondsForSong);",
+    );
+    // Re-arm saat seek-ke-awal / ulang.
+    expect(stats).toContain("} else if (delta < 0 && positionSeconds <= 2) {");
   });
 
   test("FullLyricsView / QueueManager / SleepTimerModal: selector per nilai", () => {

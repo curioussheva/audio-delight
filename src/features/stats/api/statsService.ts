@@ -6,17 +6,20 @@
 //
 // ── Sumber data (verifikasi 2026-11-20) ──
 // - Top artis / top lagu / jumlah putaran / hari aktif / streak:
-//   tabel recent_plays (satu baris per lagu MULAI diputar) + songs.
-//   Sudah terisi sejak lama — statistik ini langsung punya isi.
+//   tabel recent_plays + songs. Sejak STAT-2 (2026-11-30), satu baris
+//   recent_plays = satu lagu didengar sampai ambang (min(30 dtk, 50%
+//   durasi), wall-clock) — BUKAN lagi satu lagu mulai diputar; baris
+//   lama (pra-STAT-2) tetap terhitung dengan definisi lamanya.
 // - Jam didengarkan: tabel daily_listening (baru, lihat sqlite.ts).
-//   TIDAK ADA data historis (recent_plays.play_duration selalu 0),
-//   jadi jam baru terhitung sejak versi ini — layar menyampaikan itu
-//   di catatan kaki, bukan mengarang estimasi dari durasi lagu.
+//   play_duration di recent_plays kini berisi durasi dengar sebenarnya
+//   (STAT-2); baris LAMA tetap 0 — jam historis tidak bisa
+//   direkonstruksi, layar menyampaikan itu di catatan kaki, bukan
+//   mengarang estimasi dari durasi lagu.
 //
 // ── Aturan akumulasi detik (notePlaybackPosition) ──
 // Dipanggil tiap tick watcher posisi (500 ms) dengan posisi playback
 // saat ini. Yang diakumulasi adalah WALL-CLOCK antar tick (AUD-ST-1):
-// delta posisi hanya dipakai sebagai GATE — 0 < delta ≤ 2 dtk berarti
+// delta posisi hanya dipakai sebagai GATE — 0 < delta ≤ 10 dtk berarti
 // lagu memang sedang berjalan maju (bukan seek/skip/jeda). Menghitung
 // dari delta posisi akan salah sebanding kecepatan putar (1,5x → +50%),
 // karena di 1,5x posisi maju 0,75 dtk tiap tick 0,5 dtk, padahal hanya
@@ -26,12 +29,30 @@
 // posisi terakhir dicatat ulang. Bucket ditulis ke DB tiap ≥30 dtk
 // terkumpul, saat pause (flushListenedSeconds), dan saat ganti trek —
 // jadi kalau app dimatikan paksa, paling banyak ~30 dtk yang hilang.
+//
+// STAT-1 (2026-11-30): MAX_COUNTED_DELTA_SECONDS 2 → 10. Aman karena
+// bucket menambah wallDelta (waktu nyata), bukan delta posisi: seek
+// maju 9 dtk hanya menghitung ~0,5 dtk waktu nyata tick itu. Yang
+// dipulihkan: gap beku JS sampai 10 dtk (stall 7 dtk release #24)
+// kini ikut terhitung; gap >10 dtk tetap hilang. Bukan akumulator
+// native — bila JS tidak sempat menjalankan satu tick pun sebelum app
+// mati, detik itu tetap hilang (lihat laporan Bagian A).
+//
+// STAT-2 (2026-11-30): penghitung "putaran" tinggal di sini juga —
+// _listenedSecondsForSong mengakumulasi wallDelta lagu yang sedang
+// berjalan; begitu mencapai ambang playThresholdSeconds(durasi),
+// playCount + recent_plays dicatat SEKALI (play_duration = detik
+// dengar sebenarnya) dan _countedSongId mengunci lagu itu sampai ganti
+// lagu / seek-ke-awal / ulang (re-arm). playSong + syncFromNative
+// TIDAK lagi mencatat di awal — supaya tidak terhitung 2× dan supaya
+// skip sebelum ambang tidak tercatat.
 
-import { db } from "@/shared/lib/sqlite";
+import { SongQueries, db } from "@/shared/lib/sqlite";
 import {
   computeStreak,
   dayKeyFromMs,
   EMPTY_STATS,
+  playThresholdSeconds,
   rangeStartDayKey,
   rangeStartMs,
   type ListeningStats,
@@ -54,14 +75,37 @@ let _lastPosition = 0;
 // posisi valid, termasuk saat pause (posisi diam → delta 0 → tidak
 // diakumulasi, dan jeda tidak ikut terhitung saat resume).
 let _lastTickMs = 0;
+// STAT-2: detik wall-clock yang sudah didengar dari lagu yang sedang
+// berjalan (akumulasi yang sama dengan bucket, tapi per-lagu —
+// di-reset saat ganti lagu / seek-ke-awal / ulang) + lagu yang
+// putarannya sudah dicatat (null = belum; mengunci supaya satu
+// pemutaran hanya dihitung sekali).
+let _listenedSecondsForSong = 0;
+let _countedSongId: string | null = null;
+
+/**
+ * STAT-2: catat SATU putaran — playCount +1, lastPlayedAt, dan satu
+ * baris recent_plays dengan play_duration = detik dengar sebenarnya
+ * (bulat ke bawah). Tidak pernah melempar — statistik tidak boleh
+ * mengganggu playback; kegagalan hanya dicatat.
+ */
+function recordCountedPlay(songId: string, listenedSeconds: number): void {
+  try {
+    SongQueries.incrementPlayCount(songId, Math.floor(listenedSeconds));
+  } catch (e) {
+    console.warn("[Stats] gagal mencatat putaran:", e);
+  }
+}
 
 const FLUSH_THRESHOLD_SECONDS = 30;
 // Tick watcher 500 ms → delta posisi normal ≤ ~1 dtk (kecepatan 1,5x ≈
-// 0,75 dtk; kecepatan 2x ≈ 1 dtk); 2 dtk memberi toleransi jeda tick
-// tanpa memberi ruang seek. Batas yang sama dipakai untuk selisih
-// wall-clock antar tick: tick yang tertunda karena JS kelaparan
-// (gap > 2 dtk) tidak ikut dihitung penuh.
-const MAX_COUNTED_DELTA_SECONDS = 2;
+// 0,75 dtk; kecepatan 2x ≈ 1 dtk). STAT-1: batas 10 dtk — bukan lagi
+// toleransi jeda tick, melainkan penutup gap beku JS (stall 7 dtk
+// release #24): tick yang tertunda sampai 10 dtk tetap menghitung
+// wall-clock-nya (waktu nyata lagu berjalan). Seek maju ≤10 dtk tetap
+// aman karena bucket menambah wallDelta (~0,5 dtk), bukan delta posisi.
+// Gap >10 dtk tetap hilang (butuh akumulator native — di luar scope).
+const MAX_COUNTED_DELTA_SECONDS = 10;
 
 /** Tulis N detik (bulat ke bawah) ke hari yang bersangkutan. */
 function addListenedSeconds(day: string, seconds: number): void {
@@ -88,18 +132,26 @@ function addListenedSeconds(day: string, seconds: number): void {
  *
  * Akumulasi memakai WALL-CLOCK antar tick (AUD-ST-1), bukan delta
  * posisi — jadi kecepatan putar 1,5x/2x tetap tercatat sebagai waktu
- * nyata yang dilewati. Delta posisi hanya gate: 0 < delta ≤ 2 dtk
+ * nyata yang dilewati. Delta posisi hanya gate: 0 < delta ≤ 10 dtk
  * berarti lagu sedang berjalan maju.
+ *
+ * STAT-2: `durationSeconds` (detik, dari playerStore) menentukan ambang
+ * satu putaran — min(30 dtk, 50% durasi); 0/tak diketahui → 30 dtk.
  */
 export function notePlaybackPosition(
   songId: string | null,
   positionSeconds: number,
+  durationSeconds = 0,
 ): void {
   try {
     if (!songId || !(positionSeconds > 0)) {
+      // Posisi 0 / tanpa lagu: awal lagu (atau ulang) — re-arm
+      // penghitung putaran; jangkar posisi/wall-clock di-reset.
       _lastSongId = songId;
       _lastPosition = 0;
       _lastTickMs = 0;
+      _listenedSecondsForSong = 0;
+      _countedSongId = null;
       return;
     }
     const nowMs = Date.now();
@@ -118,6 +170,8 @@ export function notePlaybackPosition(
       _lastSongId = songId;
       _lastPosition = positionSeconds;
       _lastTickMs = nowMs;
+      _listenedSecondsForSong = 0;
+      _countedSongId = null;
       return;
     }
     const delta = positionSeconds - _lastPosition;
@@ -128,10 +182,29 @@ export function notePlaybackPosition(
       const wallDelta = _lastTickMs > 0 ? (nowMs - _lastTickMs) / 1000 : 0;
       if (wallDelta > 0 && wallDelta <= MAX_COUNTED_DELTA_SECONDS) {
         _bucketSeconds += wallDelta;
+        // STAT-2: detik dengar lagu ini — begitu mencapai ambang,
+        // catat SATU putaran (playCount + recent_plays, durasi =
+        // detik dengar sebenarnya).
+        _listenedSecondsForSong += wallDelta;
+        if (
+          _countedSongId !== songId &&
+          _listenedSecondsForSong >= playThresholdSeconds(durationSeconds)
+        ) {
+          _countedSongId = songId;
+          recordCountedPlay(songId, _listenedSecondsForSong);
+        }
         if (_bucketSeconds >= FLUSH_THRESHOLD_SECONDS) {
           flushListenedSeconds();
         }
       }
+    } else if (delta < 0 && positionSeconds <= 2) {
+      // STAT-2 re-arm: seek-ke-awal / ulang (repeat-one) — posisi
+      // kembali ke awal lagu. Hitungan putaran dimulai dari nol lagi
+      // (bila sudah terhitung, boleh terhitung lagi sesudah ambang).
+      // Seek mundur di tengah lagu (posisi > 2 dtk) TIDAK me-reset:
+      // detik yang sudah didengar tetap terhitung.
+      _listenedSecondsForSong = 0;
+      if (_countedSongId === songId) _countedSongId = null;
     }
     // Jangkar wall-clock diperbarui tiap tick valid — termasuk saat
     // pause (delta 0): jeda tidak ikut terhitung saat resume.
