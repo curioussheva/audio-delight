@@ -132,9 +132,21 @@ describe("noteSetterStart / noteSetterEnd", () => {
     noteSetterEnd(h, 1200);
     expect(logSpy).toHaveBeenCalledWith(
       expect.stringContaining(
-        "[DRAG-DIAG] setter=setBassBoost SLOW roundTrip=1200ms inFlight=0",
+        "[DRAG-DIAG] setter=setBassBoost SLOW roundTrip=1200ms inFlight=0 totalInFlight=1",
       ),
     );
+  });
+
+  it("E3 (item 26): SLOW mencatat total janji pending di ketiga setter", () => {
+    const h1 = noteSetterStart("setVirtualizer", 0);
+    const h2 = noteSetterStart("setBassBoost", 100);
+    noteSetterEnd(h2, 1500);
+    expect(logSpy).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "[DRAG-DIAG] setter=setBassBoost SLOW roundTrip=1400ms inFlight=0 totalInFlight=2",
+      ),
+    );
+    noteSetterEnd(h1, 1600);
   });
 
   it("ringkasan tiap 10 panggilan selesai", () => {

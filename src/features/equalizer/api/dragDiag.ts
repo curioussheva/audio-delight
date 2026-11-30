@@ -186,6 +186,17 @@ export function noteSetterEnd(
 ): void {
   if (!handle.active) return;
   const ms = nowMs - handle.t0;
+  // E3 (item 26): tumpukan janji saat SLOW — total janji setter yang
+  // masih pending di KETIGA setter, dihitung SEBELUM decrement supaya
+  // panggilan yang baru selesai ikut terhitung. Bila ratusan resolve
+  // bersamaan, `.then` mereka + commit store bisa menjelaskan stall JS
+  // 5–10 dtk pasca-resolve (#25 §26.4). Bagian Kotlin E3 (cap waktu
+  // native sesudah promise.resolve) sengaja TIDAK di sini — native,
+  // siklus terpisah.
+  const totalInFlight =
+    setterInFlight.setVirtualizer +
+    setterInFlight.setBassBoost +
+    setterInFlight.setReverb;
   setterInFlight[handle.name] = Math.max(
     0,
     setterInFlight[handle.name] - 1,
@@ -198,7 +209,7 @@ export function noteSetterEnd(
   }
   if (ms >= SLOW_SETTER_MS) {
     console.log(
-      `[DRAG-DIAG] setter=${handle.name} SLOW roundTrip=${Math.round(ms)}ms inFlight=${setterInFlight[handle.name]}`,
+      `[DRAG-DIAG] setter=${handle.name} SLOW roundTrip=${Math.round(ms)}ms inFlight=${setterInFlight[handle.name]} totalInFlight=${totalInFlight}`,
     );
   }
   if (setterSamples.length % SUMMARY_EVERY_SETTER_CALLS === 0) {
