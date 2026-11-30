@@ -127,7 +127,23 @@ async function resolveToLocalUri(
 
   const ext = filename.split(".").pop()?.toLowerCase() ?? "mp3";
   const tempPath = `${FileSystem.cacheDirectory}analyze_${Date.now()}.${ext}`;
-  await FileSystem.copyAsync({ from: sourceUri, to: tempPath });
+  try {
+    await FileSystem.copyAsync({ from: sourceUri, to: tempPath });
+  } catch (firstErr) {
+    // SD card (2026-11-30): localUri hasil MediaLibrary bisa berupa path
+    // mentah SD removable (file:///storage/XXXX-XXXX/...) yang diblokir
+    // scoped storage untuk dibaca langsung — copyAsync ditolak ("isn't
+    // readable") padahal file-nya diputar normal lewat content://.
+    // Fallback: salin dari URI content:// aslinya (Expo baca via
+    // ContentResolver). Gagal dua-duanya -> lempar seperti semula
+    // (catch analyzeSong menangani -> _unknownResult).
+    if (sourceUri === uri) throw firstErr;
+    console.warn(
+      `Audio analysis: salin dari ${sourceUri} gagal, fallback ke content://`,
+      firstErr,
+    );
+    await FileSystem.copyAsync({ from: uri, to: tempPath });
+  }
 
   return { localUri: tempPath, tempPath };
 }

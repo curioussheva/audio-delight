@@ -47,7 +47,20 @@ async function resolveToLocalUri(
   if (!sourceUri) throw new Error(`Cannot resolve localUri for: ${uri}`);
   const ext = filename.split(".").pop()?.toLowerCase() ?? "mp3";
   const tempPath = `${FileSystem.cacheDirectory}rg_${Date.now()}.${ext}`;
-  await FileSystem.copyAsync({ from: sourceUri, to: tempPath });
+  try {
+    await FileSystem.copyAsync({ from: sourceUri, to: tempPath });
+  } catch (firstErr) {
+    // Sama seperti analyzer (2026-11-30): localUri bisa berupa path
+    // mentah SD removable yang tidak bisa dibaca langsung — fallback
+    // salin dari URI content:// aslinya (Expo baca via ContentResolver).
+    // Gagal dua-duanya -> lempar seperti semula (pemanggil warn + null).
+    if (sourceUri === uri) throw firstErr;
+    console.warn(
+      `[ReplayGain] salin dari ${sourceUri} gagal, fallback ke content://`,
+      firstErr,
+    );
+    await FileSystem.copyAsync({ from: uri, to: tempPath });
+  }
   return { localUri: tempPath, tempPath };
 }
 
