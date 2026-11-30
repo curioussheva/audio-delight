@@ -119,6 +119,16 @@ let hasInitializedModule = false;
 // Init pernah SELESAI sukses (engine + store siap). Beda dari
 // hasInitializedModule ("init pernah DIMULAI") — inilah pembeda (b) vs (a).
 let hasCompletedInitialization = false;
+// LY-9 (2026-11-30): interstitial splash.png HANYA saat first-run.
+// Flag level modul (seperti hasCompletedInitialization): diisi sekali
+// saat performInitialization dari `has_onboarded` yang SUDAH dibaca di
+// sana untuk urutan izin — tanpa I/O tambahan. `false` = pengguna lama
+// (sudah onboarded) → lewati fase "splash-image", langsung ready.
+// Bertahan melewati remount di proses yang sama (modul tidak di-reload),
+// jadi kasus H1 (b)/(c) ikut menghormati keputusan yang sama; boot
+// segar selalu membaca ulang. Gagal baca AsyncStorage → `true`
+// (tampilkan — perilaku lama), tidak pernah memblokir boot.
+let splashShowInterstitial = false;
 // Pesan error init terakhir (null bila belum pernah gagal / sudah di-retry).
 let initErrorMessage: string | null = null;
 // Waiter remount (kasus c): dipanggil sekali saat init in-flight selesai.
@@ -492,6 +502,10 @@ const performInitialization = useCallback(async () => {
       console.warn("[BOOT] Pemeriksaan izin awal dilewati:", e);
     }
 
+    // LY-9: interstitial hanya first-run (= belum onboarded). Nilai
+    // `needsOnboarding` sudah dibaca di atas untuk urutan izin.
+    splashShowInterstitial = needsOnboarding;
+
     bootMark("audioEngine.initialize");
     await audioEngine.initialize();
     bootMark("initStore");
@@ -771,30 +785,49 @@ const performInitialization = useCallback(async () => {
     performInitialization();
   }, [performInitialization]);
 
+  // LY-9: transisi ke ready + fade-in konten 500 ms — dipakai dua
+  // jalur: sesudah interstitial (first-run) dan langsung sesudah
+  // splash native ditahan (pengguna lama, tanpa interstitial).
+  const goReady = useCallback(() => {
+    setAppState("ready");
+    Animated.timing(contentOpacity, {
+      toValue: 1,
+      duration: 500,
+      useNativeDriver: true,
+    }).start();
+  }, [contentOpacity]);
+
   const handleLoadingComplete = useCallback(() => {
     splashHoldTimer.current = setTimeout(() => {
       SplashScreen.hideAsync().catch(() => {});
-      setAppState("splash-image");
+      if (splashShowInterstitial) {
+        // First-run: tampilkan interstitial splash.png.
+        setAppState("splash-image");
+      } else {
+        // LY-9: pengguna lama — lewati interstitial, langsung ready
+        // sesudah jeda yang sama seperti ujung fase splash-image.
+        // Timer kedua menimpa ref yang sama supaya cleanup unmount
+        // tetap membersihkan timer yang masih menunggu.
+        splashHoldTimer.current = setTimeout(() => {
+          goReady();
+        }, SPLASH_READY_DELAY_MS);
+      }
     }, SPLASH_HOLD_MS);
-  }, []);
+  }, [goReady]);
 
   // Fase "splash-image" → ready: interstitial splash.png tampil
   // SPLASH_IMAGE_MS, lalu jeda lama 200 ms dan fade-in konten 500 ms
   // seperti sebelumnya. Rute baru tampil setelah ini (index Redirect →
   // onboarding untuk pengguna baru, Library untuk yang sudah onboarded —
-  // guard onboarding tidak disentuh).
+  // guard onboarding tidak disentuh). Fase ini HANYA dicapai saat
+  // first-run (LY-9); pengguna lama tidak pernah masuk ke sini.
   useEffect(() => {
     if (appState !== "splash-image") return;
     const timer = setTimeout(() => {
-      setAppState("ready");
-      Animated.timing(contentOpacity, {
-        toValue: 1,
-        duration: 500,
-        useNativeDriver: true,
-      }).start();
+      goReady();
     }, SPLASH_IMAGE_MS + SPLASH_READY_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [appState, contentOpacity]);
+  }, [appState, goReady]);
 
   // ── UI STATE: ERROR ──────────────────────────────
   if (appState === "error") {
@@ -833,8 +866,8 @@ const performInitialization = useCallback(async () => {
 
   // ── UI STATE: SPLASH IMAGE ─────────────────────
   // Interstitial splash.png (contain, latar tema) antara splash native
-  // dan rute pertama. Tampil untuk pengguna baru maupun lama — rutenya
-  // yang berbeda (onboarding vs Library), ditentukan index + guard.
+  // dan rute pertama. LY-9: HANYA first-run (belum onboarded) — rutenya
+  // ditentukan index + guard (onboarding untuk pengguna baru).
   if (appState === "splash-image") {
     return (
       <GestureHandlerRootView style={{ flex: 1 }}>

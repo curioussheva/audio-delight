@@ -19,6 +19,13 @@
 // index Redirect → onboarding (baru) / Library (sudah onboarded).
 // Guard onboarding TIDAK disentuh — user yang sudah onboarded tidak
 // pernah melihat onboarding lagi karena interstitial ini.
+//
+// LY-9 (2026-11-30): interstitial HANYA saat first-run (belum
+// onboarded). Pengguna lama melewati fase "splash-image": sesudah
+// SPLASH_HOLD_MS langsung ready (ditambah SPLASH_READY_DELAY_MS),
+// jadi cold start mereka lebih cepat ~900 ms. Keputusan first-run
+// dibaca dari `has_onboarded` di _layout.tsx (performInitialization),
+// bukan dari modul ini.
 export const SPLASH_HOLD_MS = 700;
 export const SPLASH_IMAGE_MS = 900;
 export const SPLASH_READY_DELAY_MS = 200;
