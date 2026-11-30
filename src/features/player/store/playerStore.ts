@@ -16,6 +16,8 @@ import {
 } from "@/features/stats/api/statsService";
 import NativePlaybackService from "@/specs/NativePlaybackService";
 import NativeDSPModule from "@/features/equalizer/api/nativeInterface";
+// EQ-1/EQ-13: satu util throttle untuk semua jalur drag (Solfeggio).
+import { createThrottledPusher } from "@/features/equalizer/api/throttledPusher";
 import { applyReplayGainForSong } from "@/features/replaygain/apply";
 import { visualizerService } from "@/features/visualizer/services/VisualizerService";
 import { clampTuningCents } from "@/features/player/utils/tuning";
@@ -246,15 +248,17 @@ export interface PlayerState {
 // di-throttle 100 ms (leading + trailing, nilai akhir selalu terkirim),
 // tulis storage ditunda sampai drag selesai (onSlidingComplete) atau
 // sampai trailing fire.
+//
+// EQ-1/EQ-13: throttle ini kini instans `createThrottledPusher` (satu
+// util untuk semua jalur drag) — tanpa gate (setter native sync void,
+// tidak ada janji in-flight), merge PATCH per-field.
 const SOLFEGGIO_NATIVE_THROTTLE_MS = 100;
-let _solfeggioLastAt = 0;
-let _solfeggioTimer: ReturnType<typeof setTimeout> | null = null;
 // Nilai terakhir yang belum didorong ke native (per field).
-let _solfeggioPendingPush: {
+type SolfeggioPush = {
   freq?: number;
   intensity?: number;
   brainwave?: number;
-} = {};
+};
 // Nilai terakhir yang belum ditulis ke AsyncStorage (per key).
 let _solfeggioPendingPersist: {
   freq?: number;
@@ -290,16 +294,13 @@ const flushSolfeggioPersist = async (): Promise<void> => {
   }
 };
 
-const pushSolfeggioThrottled = (): void => {
-  // isTrailing: trailing fire = drag sudah berhenti — tulis juga storage
-  // yang tertunda, supaya nilai akhir tersimpan walau onSlidingComplete
-  // tidak terpanggil (mis. pemanggil programatik). Leading fire tidak
-  // menulis storage: storage hanya ditulis saat drag selesai.
-  const fire = (isTrailing: boolean) => {
-    _solfeggioLastAt = Date.now();
-    _solfeggioTimer = null;
-    const pending = _solfeggioPendingPush;
-    _solfeggioPendingPush = {};
+const solfeggioPusher = createThrottledPusher<SolfeggioPush, SolfeggioPush>({
+  throttleMs: SOLFEGGIO_NATIVE_THROTTLE_MS,
+  // Setter sync void — tidak ada janji in-flight, jadi gate Opsi 3
+  // tidak pernah terpicu; matikan eksplisit supaya jelas.
+  isGated: () => false,
+  merge: (prev, next) => ({ ...prev, ...next }),
+  send: (pending, source) => {
     // Sync void — rantai JNI lengkap; tidak ada Promise yang ditunggu.
     if (pending.freq !== undefined) {
       NativeDSPModule?.setSolfeggioFreq?.(pending.freq);
@@ -310,26 +311,18 @@ const pushSolfeggioThrottled = (): void => {
     if (pending.brainwave !== undefined) {
       NativeDSPModule?.setBrainwaveFreq?.(pending.brainwave);
     }
-    if (isTrailing) {
+    // Trailing fire = drag sudah berhenti — tulis juga storage yang
+    // tertunda, supaya nilai akhir tersimpan walau onSlidingComplete
+    // tidak terpanggil (mis. pemanggil programatik). Leading fire tidak
+    // menulis storage: storage hanya ditulis saat drag selesai.
+    // (flush ikut persist — sama seperti trailing.)
+    if (source === "trailing" || source === "flush") {
       // Idempotent dengan flush eksplisit — keduanya menulis nilai akhir
       // yang sama; yang kedua tidak menulis apa-apa (pending kosong).
       void flushSolfeggioPersist();
     }
-  };
-  const now = Date.now();
-  if (now - _solfeggioLastAt >= SOLFEGGIO_NATIVE_THROTTLE_MS) {
-    if (_solfeggioTimer) {
-      clearTimeout(_solfeggioTimer);
-      _solfeggioTimer = null;
-    }
-    fire(false);
-  } else if (!_solfeggioTimer) {
-    _solfeggioTimer = setTimeout(
-      () => fire(true),
-      SOLFEGGIO_NATIVE_THROTTLE_MS - (now - _solfeggioLastAt),
-    );
-  }
-};
+  },
+});
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: null,
@@ -1553,8 +1546,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({ solfeggioTemplateId: templateId });
       _solfeggioPendingPersist.intensity = clamped;
       _solfeggioPendingPersist.templateId = templateId;
-      _solfeggioPendingPush.intensity = clamped;
-      pushSolfeggioThrottled();
+      solfeggioPusher.push({ intensity: clamped });
     } catch (error) {
       console.error("[Player] setResonanceIntensity failed:", error);
     }
@@ -1573,8 +1565,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({ solfeggioTemplateId: templateId });
       _solfeggioPendingPersist.freq = clamped;
       _solfeggioPendingPersist.templateId = templateId;
-      _solfeggioPendingPush.freq = clamped;
-      pushSolfeggioThrottled();
+      solfeggioPusher.push({ freq: clamped });
     } catch (error) {
       console.error("[Player] setSolfeggioFreq failed:", error);
     }
@@ -1592,8 +1583,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const clamped = clampBrainwaveFreq(freq);
       set({ brainwaveFreq: clamped });
       _solfeggioPendingPersist.brainwave = clamped;
-      _solfeggioPendingPush.brainwave = clamped;
-      pushSolfeggioThrottled();
+      solfeggioPusher.push({ brainwave: clamped });
       // Aksi ketuk diskrit — tulis storage langsung, jangan tunggu drag
       // selesai (trailing fire idempotent: pending sudah kosong).
       await get().persistSolfeggioNow();

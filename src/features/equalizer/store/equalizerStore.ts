@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 const Platform = require("react-native").Platform;
-import { EqualizerStore, Preset } from "@/features/equalizer/types";
+import { EqualizerStore, Preset, EqualizerBand } from "@/features/equalizer/types";
 import { ALL_PRESETS, makeBands } from "../constants/presets";
 import { NativeDSPModule } from "@/features/equalizer/api/nativeInterface";
 import { useHrtfStore } from "@/features/hrtf/store/hrtfStore";
@@ -27,9 +27,9 @@ import {
 // (logcat #9) throttle + fire-and-forget untuk tiga setter drag —
 // lihat effectPusher.ts.
 import { createEffectPusher } from "@/features/equalizer/api/effectPusher";
+// EQ-1/EQ-13: satu util throttle untuk semua jalur drag.
+import { createThrottledPusher } from "@/features/equalizer/api/throttledPusher";
 import { setDspSessionId } from "@/features/equalizer/api/dspSession";
-// Opsi 3 (log #15): gate in-flight master gain + band apply selama drag.
-import { isDragActive } from "@/features/equalizer/api/dragState";
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -167,15 +167,16 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   // N24 (skalar, 2026-11-20, bagian 3): baca snapshot PENDING bila ada
   // — drag yang masih dalam jendela throttle store belum flush ke
   // `state`, tapi apply harus mengirim nilai terbaru, bukan nilai store
-  // yang basi (pola yang sama dengan _eqStorePendingBands untuk kurva
-  // di applyEqThrottled). Tanpa ini, preset yang diketuk <100 ms
+  // yang basi (pola yang sama dengan pending bands untuk kurva di
+  // eqApplyPusher). Tanpa ini, preset yang diketuk <100 ms
   // sesudah tick drag mengirim nilai drag lama ke native, lalu trailing
   // flush hanya memperbaiki store tanpa apply ulang.
-  const effBassStrength = _eqScalarPending?.bassStrength ?? bassStrength;
+  const scalarPending = scalarPusher.peekPending();
+  const effBassStrength = scalarPending?.bassStrength ?? bassStrength;
   const effVirtualizerLevel =
-    _eqScalarPending?.virtualizerLevel ?? virtualizerLevel;
-  const effReverbPreset = _eqScalarPending?.reverbPreset ?? reverbPreset;
-  const effMasterGain = _eqScalarPending?.masterGain ?? masterGain;
+    scalarPending?.virtualizerLevel ?? virtualizerLevel;
+  const effReverbPreset = scalarPending?.reverbPreset ?? reverbPreset;
+  const effMasterGain = scalarPending?.masterGain ?? masterGain;
 
   if (!NativeDSPModule || !isEQEnabled) return false;
 
@@ -339,7 +340,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     // yang sama + hasil false tercatat sebagai gagal oleh wrapper di
     // bawah. `?.()` supaya JS lama tetap jalan lawan modul native yang
     // belum punya metode ini (mirip guard `?.setFullEqualizer` di
-    // applyEqThrottled); tanpa itu TypeError membuat apply gagal total.
+    // eqApplyPusher); tanpa itu TypeError membuat apply gagal total.
     ["setMasterGain", async () => NativeDSPModule?.setMasterGain?.(gain)],
   ];
   // Diagnostik (verifikasi 2nd opinion, 2026-11-19): ukur durasi apply —
@@ -393,171 +394,25 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
 // Store Implementation
 // ─────────────────────────────────────────────
 
-// J1-2 (Batch JS-1): throttle apply EQ ke native (leading + trailing, 100 ms).
-// setBandGain dipanggil tiap tick drag — tanpa ini tiap tick = satu panggilan
-// native yang mengantre di JS → bridge. State store tetap di-update langsung
-// tiap tick (UI/graph responsif); hanya panggilan native yang dibatasi.
-// Leading memberi feedback suara langsung di tick pertama; trailing memastikan
-// nilai akhir selalu terkirim. Apply membaca bands TERKINI dari store, jadi
-// tidak ada band yang hilang walau beberapa band berubah dalam satu jendela.
+// EQ-1/EQ-13: throttle apply EQ ke native (J1-2) kini lewat satu util
+// `createThrottledPusher` (lihat throttledPusher.ts) — instans
+// `eqApplyPusher` di bawah (mode flag: snapshot bands dibaca ulang saat
+// fire, via peekPending() bandsPusher). Gate Opsi 3 + perbaikan EQ-13
+// hidup di util, bukan di sini lagi.
 const EQ_APPLY_THROTTLE_MS = 100;
-let _eqApplyLastAt = 0;
-let _eqApplyTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Opsi 3 (log #15): gate in-flight untuk setFullEqualizer —
-// maks 1 panggilan native in-flight + 1 snapshot tertahan (flag; isi
-// snapshot dibaca ulang saat fire, jadi selalu yang terbaru), hanya
-// selama drag. Di luar drag: tanpa gating (perilaku lama, void).
-let _eqApplyInFlight = false;
-let _eqApplyHeld = false;
-
-// (Item 7) Kirim bands TERKINI ke native sekali — dipakai leading /
-// trailing timer applyEqThrottled di bawah DAN flush saat drag dilepas.
-// Membaca snapshot PENDING store bila ada (N24), bukan hanya get().bands.
-const fireEqApply = (
-  get: () => {
-    bands: { gain: number }[];
-    isEQEnabled: boolean;
-    audioSessionId: number;
-  },
-) => {
-  // Opsi 3: selama drag, JANGAN kirim selagi ada setFullEqualizer yang
-  // belum resolve — cukup tandai tertahan. lastAt TIDAK dimajukan:
-  // tick berikut tetap lewat cabang leading applyEqThrottled dan
-  // menandai tertahan lagi (snapshot terbaru yang dibaca saat settle).
-  if (isDragActive() && _eqApplyInFlight) {
-    _eqApplyHeld = true;
-    _eqApplyTimer = null;
-    return;
-  }
-  _eqApplyLastAt = Date.now();
-  _eqApplyTimer = null;
-  // N24: apply membaca snapshot PENDING store bila ada, bukan hanya
-  // get().bands. Dua throttle (store + apply, masing-masing ~100 ms)
-  // dihitung dari lastAt yang berbeda dan bisa meleset beberapa ms —
-  // bila timer apply menang dari timer flush store, get().bands masih
-  // berisi bands pra-drag dan tidak ada apply susulan (apply hanya
-  // dipicu tick drag). Pending adalah snapshot bands TERBARU dari
-  // setBandGain, jadi nilai akhir selalu terkirim walau flush store
-  // belum jalan. (Flush store yang datang sesudahnya menulis bands
-  // yang sama persis, jadi tidak ada apply yang hilang.)
-  const { bands: storedBands, isEQEnabled, audioSessionId } = get();
-  const bands = _eqStorePendingBands ?? storedBands;
-  // EQ-8 langkah 1: guard sesi dihapus — sessionId DIABAIKAN native
-  // (F7: satu stream global; setter Kotlin hanya cek engineAvailable),
-  // jadi -1 hanya berarti "belum ada sesi", bukan alasan menahan apply.
-  // applyAllEffectsToNative punya fallback createAudioSession sendiri.
-  if (!isEQEnabled || !NativeDSPModule?.setFullEqualizer) {
-    // [DRAG-DIAG] fire yang tidak mengirim apa-apa (guard di atas).
-    noteThrottleTick("bands", "skipped");
-    return;
-  }
-  const gains = bands.map((b) => clampBandGain(b.gain));
-  // Opsi 3: lacak janji ini sebagai in-flight — settle-nya yang
-  // mengirim snapshot tertahan (bila ada). Dulu `void` tanpa jejak:
-  // tiap fire memulai janji yang tak terlacak, dan janji-janji itu
-  // yang menumpuk saat thread JS kelaparan (log #15).
-  const result: unknown = NativeDSPModule.setFullEqualizer(
-    gains,
-    audioSessionId,
-  );
-  if (
-    result !== null &&
-    typeof result === "object" &&
-    typeof (result as { then?: unknown }).then === "function"
-  ) {
-    _eqApplyInFlight = true;
-    const settleEqApply = () => {
-      _eqApplyInFlight = false;
-      if (_eqApplyHeld) {
-        _eqApplyHeld = false;
-        // Snapshot bands terbaru dibaca ulang di dalam fireEqApply.
-        try {
-          fireEqApply(get);
-        } catch {
-          // fireEqApply tidak melempar dalam praktik; jaring pengaman
-          // supaya settle async tidak jadi unhandled rejection.
-        }
-      }
-    };
-    (result as Promise<unknown>).then(settleEqApply, settleEqApply);
-    (result as Promise<unknown>).catch(() => {});
-  }
-};
-
-/**
- * (Item 7) Flush apply band yang masih tertunda SEKARANG — dipakai
- * flushBandDrag saat drag dilepas. Hanya bila timer trailing apply
- * masih hidup: tanpa timer, tick terakhir sudah terkirim leading
- * (fire membaca snapshot pending saat itu), jadi no-op dan tidak ada
- * pengiriman ganda. Timer dibersihkan supaya nilai yang sama tidak
- * terkirim ulang sesudahnya.
- */
-const flushPendingEqApply = (
-  get: () => {
-    bands: { gain: number }[];
-    isEQEnabled: boolean;
-    audioSessionId: number;
-  },
-) => {
-  if (!_eqApplyTimer) return;
-  clearTimeout(_eqApplyTimer);
-  _eqApplyTimer = null;
-  fireEqApply(get);
-};
-
-const applyEqThrottled = (
-  get: () => {
-    bands: { gain: number }[];
-    isEQEnabled: boolean;
-    audioSessionId: number;
-  },
-) => {
-  const now = Date.now();
-  if (now - _eqApplyLastAt >= EQ_APPLY_THROTTLE_MS) {
-    if (_eqApplyTimer) {
-      clearTimeout(_eqApplyTimer);
-      _eqApplyTimer = null;
-    }
-    fireEqApply(get);
-    // [DRAG-DIAG] tick yang langsung fire (leading).
-    noteThrottleTick("bands", "fired");
-  } else if (!_eqApplyTimer) {
-    // [DRAG-DIAG] tick yang dijadwalkan sebagai trailing fire.
-    noteThrottleTick("bands", "trailing");
-    _eqApplyTimer = setTimeout(
-      () => fireEqApply(get),
-      EQ_APPLY_THROTTLE_MS - (now - _eqApplyLastAt),
-    );
-  } else {
-    // [DRAG-DIAG] tick dalam jendela + trailing sudah terjadwal =
-    // digabung ke trailing fire (nilai akhir tetap terkirim lewat
-    // snapshot pending, tapi tick ini hilang) — hitung supaya logcat
-    // bisa membuktikan berapa tick yang hilang saat drag.
-    noteThrottleTick("bands", "dropped");
-  }
-};
-
-// Fix G: throttle update STORE di setBandGain (leading + trailing, 100 ms),
-// pola sama seperti J1-2 di atas. Tiap tick drag sebelumnya = satu set() =
-// satu re-render semua subscriber store + satu redraw grafik Skia.
-// Leading: tick pertama langsung masuk store (UI responsif). Tick dalam
-// jendela digabung: hanya snapshot bands TERBARU yang disimpan sebagai
-// pending, lalu trailing flush paling lambat 100 ms kemudian. Pending
-// dihitung dari snapshot pending (bukan get().bands) supaya perubahan band
-// lain dalam jendela yang sama tidak hilang. Throttle ini HANYA menutup
-// set() — applyEqThrottled (J1-2) tetap dipanggil tiap tick seperti semula,
-// jadi perilaku native apply tidak berubah.
+// EQ-1/EQ-13: throttle update STORE di setBandGain (Fix G), throttle
+// set() skalar, dan throttle dorongan setMasterGain (P1-9) kini lewat
+// satu util `createThrottledPusher` — instans `bandsPusher`,
+// `scalarPusher`, `masterGainPusher` di bawah. Gate Opsi 3 + perbaikan
+// EQ-13 hidup di util, bukan di sini lagi.
 const EQ_STORE_THROTTLE_MS = 100;
-let _eqStoreLastAt = 0;
-let _eqStoreTimer: ReturnType<typeof setTimeout> | null = null;
-let _eqStorePendingBands: any[] | null = null;
+const MASTER_GAIN_NATIVE_THROTTLE_MS = 100;
 
-// (2026-11-20, fix logcat #9, bagian 3) — throttle set() untuk keempat
-// slider drag (bass/widener/reverb/master gain), pola Fix G yang sama
-// (leading + trailing, 100 ms). SATU jendela + SATU timer bersama: satu
-// set() sudah membawa semua field, jadi drag dua slider dalam satu
-// jendela tetap satu flush. Thumb TIDAK bergantung pada store ini
+// (2026-11-20, fix logcat #9, bagian 3) — SATU jendela + SATU timer
+// bersama untuk keempat slider drag (bass/widener/reverb/master gain):
+// satu set() sudah membawa semua field, jadi drag dua slider dalam
+// satu jendela tetap satu flush. Thumb TIDAK bergantung pada store ini
 // (Reanimated shared value di UI thread mengikuti jari), jadi yang
 // di-throttle hanya re-render layar + teks nilai — keduanya mengejar
 // nilai akhir via trailing flush. Yang TIDAK di-throttle: dorongan ke
@@ -570,195 +425,120 @@ type ScalarPatch = Partial<{
   reverbPreset: number;
   masterGain: number;
 }>;
-let _eqScalarLastAt = 0;
-let _eqScalarTimer: ReturnType<typeof setTimeout> | null = null;
-let _eqScalarPending: ScalarPatch | null = null;
 
-const throttledScalarSet = (
-  setFn: (partial: ScalarPatch) => void,
-  patch: ScalarPatch,
-) => {
-  const now = Date.now();
-  if (now - _eqScalarLastAt >= EQ_STORE_THROTTLE_MS) {
-    if (_eqScalarTimer) {
-      clearTimeout(_eqScalarTimer);
-      _eqScalarTimer = null;
+// EQ-1/EQ-13 — keempat pusher throttle store, semuanya instans
+// `createThrottledPusher` (satu util, satu semantik gate Opsi 3).
+// Dibuat di module-scope (bukan closure creator) supaya helper
+// module-level juga bisa memakainya: `applyAllEffectsToNative` membaca
+// pending skalar (N24) dan `cancelPendingStoreUpdate` membatalkan
+// pending — keduanya di luar creator. `send`/`merge` membaca store
+// lewat `useEqualizerStore.getState()/setState()` (hanya dievaluasi
+// saat fire, sesudah modul selesai di-load).
+//
+// - bandsPusher: throttle set() setBandGain (Fix G) — PATCH {index, gain}
+//   digabung ke snapshot bands penuh; base = pending ?? bands store
+//   saat itu (perubahan band lain dalam jendela tidak hilang).
+// - scalarPusher: throttle set() keempat slider efek — PATCH digabung.
+// - eqApplyPusher: throttle apply ke native (J1-2) — mode FLAG
+//   (payload void; snapshot dibaca ulang saat fire, pending dulu).
+// - masterGainPusher: throttle dorongan setMasterGain (P1-9).
+// Store-set tidak di-gate (isGated () => false); dorongan native
+// memakai gate default (isDragActive).
+const bandsPusher = createThrottledPusher<
+  { index: number; gain: number },
+  EqualizerBand[]
+>({
+  throttleMs: EQ_STORE_THROTTLE_MS,
+  onTick: (kind) => noteThrottleTick("store", kind),
+  isGated: () => false,
+  merge: (prev, patch) => {
+    const base = prev ?? useEqualizerStore.getState().bands;
+    return base.map((b, i) =>
+      i === patch.index ? { ...b, gain: patch.gain } : b,
+    );
+  },
+  send: (bands) => {
+    useEqualizerStore.setState({ bands, activePresetId: "custom" });
+  },
+});
+
+const scalarPusher = createThrottledPusher<ScalarPatch, ScalarPatch>({
+  throttleMs: EQ_STORE_THROTTLE_MS,
+  onTick: (kind) => noteThrottleTick("store", kind),
+  isGated: () => false,
+  merge: (prev, next) => ({ ...prev, ...next }),
+  send: (patch) => {
+    useEqualizerStore.setState(patch);
+  },
+});
+
+const eqApplyPusher = createThrottledPusher<void, void>({
+  throttleMs: EQ_APPLY_THROTTLE_MS,
+  onTick: (kind) => noteThrottleTick("bands", kind),
+  send: () => {
+    // N24: apply membaca snapshot PENDING store bila ada, bukan hanya
+    // getState().bands. Dua throttle (store + apply, masing-masing
+    // ~100 ms) dihitung dari lastAt yang berbeda dan bisa meleset
+    // beberapa ms — bila timer apply menang dari timer flush store,
+    // getState().bands masih berisi bands pra-drag dan tidak ada apply
+    // susulan (apply hanya dipicu tick drag). Pending adalah snapshot
+    // bands TERBARU dari setBandGain, jadi nilai akhir selalu terkirim
+    // walau flush store belum jalan. (Flush store yang datang
+    // sesudahnya menulis bands yang sama persis, jadi tidak ada apply
+    // yang hilang.)
+    const { bands: storedBands, isEQEnabled, audioSessionId } =
+      useEqualizerStore.getState();
+    const bands = bandsPusher.peekPending() ?? storedBands;
+    // EQ-8 langkah 1: guard sesi dihapus — sessionId DIABAIKAN native
+    // (F7: satu stream global; setter Kotlin hanya cek engineAvailable),
+    // jadi -1 hanya berarti "belum ada sesi", bukan alasan menahan apply.
+    // applyAllEffectsToNative punya fallback createAudioSession sendiri.
+    if (!isEQEnabled || !NativeDSPModule?.setFullEqualizer) {
+      // [DRAG-DIAG] fire yang tidak mengirim apa-apa (guard di atas).
+      noteThrottleTick("bands", "skipped");
+      return undefined;
     }
-    _eqScalarPending = null;
-    _eqScalarLastAt = now;
-    // [DRAG-DIAG] tick store yang langsung masuk (leading).
-    noteThrottleTick("store", "fired");
-    setFn(patch);
-  } else {
-    _eqScalarPending = { ..._eqScalarPending, ...patch };
-    if (!_eqScalarTimer) {
-      // [DRAG-DIAG] tick store yang dijadwalkan sebagai trailing flush.
-      noteThrottleTick("store", "trailing");
-      _eqScalarTimer = setTimeout(() => {
-        _eqScalarLastAt = Date.now();
-        _eqScalarTimer = null;
-        const pending = _eqScalarPending;
-        _eqScalarPending = null;
-        if (pending) setFn(pending);
-      }, EQ_STORE_THROTTLE_MS - (now - _eqScalarLastAt));
-    } else {
-      // [DRAG-DIAG] tick store yang digabung ke flush tertunda.
-      noteThrottleTick("store", "dropped");
-    }
-  }
-};
+    const gains = bands.map((b) => clampBandGain(b.gain));
+    // Janji dikembalikan supaya util melacaknya sebagai in-flight
+    // (gate Opsi 3) — settle-nya yang melepas snapshot tertahan.
+    return NativeDSPModule.setFullEqualizer(gains, audioSessionId);
+  },
+});
 
-/**
- * Terapkan flush skalar yang masih tertunda SEKARANG (bukan menunggu
- * timer) — dipakai aksi diskrit (preset) supaya store langsung
- * menunjukkan nilai aksi itu, bukan nilai drag sebelumnya (paralel
- * dengan applyPreset yang set bands langsung, bukan via setBandGain).
- * Tanpa ini, preset yang diketuk <100 ms sesudah tick drag menampilkan
- * nilai drag lama sampai trailing flush jalan.
- */
-const flushPendingScalarSet = (
-  setFn: (partial: ScalarPatch) => void,
-) => {
-  if (_eqScalarTimer) {
-    clearTimeout(_eqScalarTimer);
-    _eqScalarTimer = null;
-  }
-  const pending = _eqScalarPending;
-  _eqScalarPending = null;
-  if (pending) {
-    _eqScalarLastAt = Date.now();
-    setFn(pending);
-  }
-};
-
-/**
- * (Item 7) Terapkan flush bands Fix G yang masih tertunda SEKARANG —
- * dipakai flushBandDrag saat drag band/kurva dilepas, supaya store
- * langsung menunjukkan gain akhir (bukan menunggu timer trailing).
- * Tanpa pending: no-op. Timer dibersihkan supaya snapshot yang sama
- * tidak ditulis ulang sesudahnya.
- */
-const flushPendingBandStoreSet = (
-  setFn: (partial: { bands: any[]; activePresetId: string }) => void,
-) => {
-  if (_eqStoreTimer) {
-    clearTimeout(_eqStoreTimer);
-    _eqStoreTimer = null;
-  }
-  const pending = _eqStorePendingBands;
-  _eqStorePendingBands = null;
-  if (pending) {
-    _eqStoreLastAt = Date.now();
-    setFn({ bands: pending, activePresetId: "custom" });
-  }
-};
-
-// P1-9 (2026-11-19): throttle dorongan setMasterGain ke native (leading +
-// trailing, 100 ms — pola applyEqThrottled J1-2). Slider gain dipanggil
-// tiap tick drag; tanpa ini tiap tick = satu panggilan bridge. State
-// store tetap di-update langsung tiap tick; hanya panggilan native yang
-// dibatasi. Nilai terakhir selalu terkirim (trailing).
-const MASTER_GAIN_NATIVE_THROTTLE_MS = 100;
-let _masterGainLastAt = 0;
-let _masterGainTimer: ReturnType<typeof setTimeout> | null = null;
-let _masterGainPending: number | null = null;
-// Opsi 3 (log #15): satu dorongan master gain in-flight + satu nilai
-// tertahan (yang terbaru) — hanya selama drag (lihat fireMasterGain).
-let _masterGainInFlight = false;
-let _masterGainHeld: number | null = null;
-
-const fireMasterGain = async (gain: number) => {
-  // Opsi 3 (log #15): selama drag, maks 1 in-flight. Bila ada dorongan
-  // master gain yang belum resolve, tahan nilai terbaru — kirim begitu
-  // yang lama selesai. Pending throttle (`_masterGainPending ?? gain`)
-  // ikut dikonsumsi ke nilai tertahan supaya yang terbaru yang menang.
-  // Di luar drag: tanpa gating (perilaku lama).
-  if (isDragActive() && _masterGainInFlight) {
-    _masterGainHeld = _masterGainPending ?? gain;
-    _masterGainPending = null;
-    _masterGainTimer = null;
-    return;
-  }
-  _masterGainInFlight = true;
-  try {
-    _masterGainLastAt = Date.now();
-    _masterGainTimer = null;
-    const value = _masterGainPending ?? gain;
-    _masterGainPending = null;
-    // ReplayGain (2026-11-20): `value` di sini masih gain USER (slider);
+const masterGainPusher = createThrottledPusher<number, number>({
+  throttleMs: MASTER_GAIN_NATIVE_THROTTLE_MS,
+  onTick: (kind) => noteThrottleTick("gain", kind),
+  send: (gain) => {
+    // ReplayGain (2026-11-20): `gain` di sini masih gain USER (slider);
     // yang dikirim ke native adalah gain EFEKTIF (user × faktor RG lagu
     // aktif). Konversi di sini (bukan di pemanggil) supaya SEMUA pemanggil
     // — slider, restore, toggle RG — otomatis konsisten, dan nilai
     // terakhir selalu terkirim (trailing) dengan faktor RG terbaru.
-    const effective = getEffectiveMasterGain(value);
+    const effective = getEffectiveMasterGain(gain);
     // setMasterGain kini Promise<boolean> (P1-9): false = native menolak.
-    // fire-and-forget (N23) tapi rejection dicatat — jangan jadi unhandled.
-    try {
-      const ok = await NativeDSPModule?.setMasterGain?.(effective);
-      if (ok === false) {
-        console.warn("[EQ Store] setMasterGain ditolak native");
+    // Fire-and-forget (N23) tapi rejection dicatat — jangan jadi unhandled.
+    // IIFE dikembalikan supaya util melacaknya sebagai in-flight.
+    return (async () => {
+      try {
+        const ok = await NativeDSPModule?.setMasterGain?.(effective);
+        if (ok === false) {
+          console.warn("[EQ Store] setMasterGain ditolak native");
+        }
+      } catch (e) {
+        console.error("[EQ Store] setMasterGain gagal:", e);
       }
-    } catch (e) {
-      console.error("[EQ Store] setMasterGain gagal:", e);
-    }
-  } finally {
-    _masterGainInFlight = false;
-    const held = _masterGainHeld;
-    _masterGainHeld = null;
-    if (held !== null) void fireMasterGain(held);
-  }
-};
-
-/**
- * (Item 7) Kirim pending master gain SEKARANG — dipakai flushMasterGainDrag
- * saat slider gain dilepas. Hanya bila timer trailing masih hidup: tanpa
- * timer, tick terakhir sudah terkirim leading, jadi no-op dan tidak ada
- * pengiriman ganda. Timer dibersihkan supaya nilai yang sama tidak
- * terkirim ulang sesudahnya.
- */
-const flushMasterGainPush = () => {
-  if (!_masterGainTimer) return;
-  clearTimeout(_masterGainTimer);
-  _masterGainTimer = null;
-  const pending = _masterGainPending;
-  _masterGainPending = null;
-  if (pending !== null) void fireMasterGain(pending);
-};
-
-const pushMasterGainThrottled = (gain: number) => {
-  const now = Date.now();
-  if (now - _masterGainLastAt >= MASTER_GAIN_NATIVE_THROTTLE_MS) {
-    if (_masterGainTimer) {
-      clearTimeout(_masterGainTimer);
-      _masterGainTimer = null;
-    }
-    _masterGainPending = null;
-    void fireMasterGain(gain);
-    // [DRAG-DIAG] tick yang langsung fire (leading).
-    noteThrottleTick("gain", "fired");
-  } else if (!_masterGainTimer) {
-    // [DRAG-DIAG] tick yang dijadwalkan sebagai trailing fire.
-    noteThrottleTick("gain", "trailing");
-    _masterGainPending = gain;
-    _masterGainTimer = setTimeout(
-      () => void fireMasterGain(gain),
-      MASTER_GAIN_NATIVE_THROTTLE_MS - (now - _masterGainLastAt),
-    );
-  } else {
-    // [DRAG-DIAG] tick dalam jendela + trailing sudah terjadwal =
-    // digabung ke trailing fire — lihat applyEqThrottled di atas.
-    noteThrottleTick("gain", "dropped");
-    _masterGainPending = gain;
-  }
-};
+    })();
+  },
+});
 
 // (logcat #9) — throttle + fire-and-forget untuk tiga setter drag yang
 // dulu TANPA throttle (`setBassBoost` / `setVirtualizer` / `setReverb`:
 // tiap tick langsung `await` native → 41 janji tak ter-resolve, overlap
-// depth 2 → 41). Pola sama seperti `pushMasterGainThrottled` di atas
-// (leading + trailing, 100 ms): nilai terakhir selalu terkirim via
-// trailing; panggilan native TIDAK PERNAH di-await — `send` menelan
-// rejection di dalam (pola N23), pusher memasang .catch pengaman.
+// depth 2 → 41). Pola sama seperti `masterGainPusher` di atas
+// (leading + trailing, 100 ms, satu util `createThrottledPusher`):
+// nilai terakhir selalu terkirim via trailing; panggilan native TIDAK
+// PERNAH di-await — `send` menelan rejection di dalam (pola N23),
+// pusher memasang .catch pengaman.
 //
 // CATATAN gate: aksi di bawah memeriksa `isEQEnabled` / sakelar efek /
 // session SEBELUM push. Trailing fire yang jatuh sesudah master
@@ -766,8 +546,8 @@ const pushMasterGainThrottled = (gain: number) => {
 // bypass, nilainya tidak terdengar; apply berikutnya mengirim ulang
 // semua) — itu diterima supaya pusher tetap logika murni tanpa `get()`.
 // Store `set()` TIDAK lagi langsung per tick (bagian 3):
-// `throttledScalarSet` di atas men-throttle-nya (leading + trailing,
-// 100 ms, pola Fix G) — pusher tetap dipanggil tiap tick dengan nilai
+// `scalarPusher` men-throttle-nya (leading + trailing, 100 ms,
+// pola Fix G) — pusher tetap dipanggil tiap tick dengan nilai
 // terbaru, jadi suara mengikuti jari sementara re-render layar mengejar
 // ≤100 ms.
 const EFFECT_PUSH_THROTTLE_MS = 100;
@@ -848,16 +628,8 @@ let _customPresetSeq = 0;
 // (2026-11-20, bagian 3): mencakup juga flush skalar tertunda
 // (bass/widener/reverb/gain) — alasan yang sama.
 const cancelPendingStoreUpdate = () => {
-  if (_eqStoreTimer) {
-    clearTimeout(_eqStoreTimer);
-    _eqStoreTimer = null;
-  }
-  _eqStorePendingBands = null;
-  if (_eqScalarTimer) {
-    clearTimeout(_eqScalarTimer);
-    _eqScalarTimer = null;
-  }
-  _eqScalarPending = null;
+  bandsPusher.cancelPending();
+  scalarPusher.cancelPending();
 };
 
 export const useEqualizerStore = create<EqualizerStore>()(
@@ -1066,7 +838,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
         // (logcat #9, bagian 3) store set() di-throttle (leading +
         // trailing, 100 ms) — layar + teks nilai mengejar ≤100 ms;
         // dorongan native di bawah tetap tiap tick via pusher.
-        throttledScalarSet(set, { bassStrength: clamped });
+        scalarPusher.push({ bassStrength: clamped });
         const { isEQEnabled, isBassEnabled, audioSessionId } = get();
         if (isEQEnabled && isBassEnabled) {
           // (logcat #9) throttle + fire-and-forget — JANGAN await native
@@ -1079,7 +851,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
       setVirtualizer: async (level: number) => {
         const clamped = Math.min(1000, Math.max(0, level));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
-        throttledScalarSet(set, { virtualizerLevel: clamped });
+        scalarPusher.push({ virtualizerLevel: clamped });
         const { isEQEnabled, isVirtualizerEnabled, audioSessionId } = get();
         if (isEQEnabled && isVirtualizerEnabled) {
           // (logcat #9) throttle + fire-and-forget — lihat setBassBoost.
@@ -1099,16 +871,16 @@ export const useEqualizerStore = create<EqualizerStore>()(
       setMasterGain: async (gain: number) => {
         const clamped = clampMasterGain(gain);
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
-        throttledScalarSet(set, { masterGain: clamped });
+        scalarPusher.push({ masterGain: clamped });
         if (get().isEQEnabled) {
-          pushMasterGainThrottled(clamped);
+          masterGainPusher.push(clamped);
         }
       },
 
       setReverb: async (preset: number) => {
         const clamped = Math.min(6, Math.max(0, preset));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
-        throttledScalarSet(set, { reverbPreset: clamped });
+        scalarPusher.push({ reverbPreset: clamped });
         const { isEQEnabled, isReverbEnabled, audioSessionId } = get();
         if (isEQEnabled && isReverbEnabled) {
           // (logcat #9) throttle + fire-and-forget — lihat setBassBoost.
@@ -1117,49 +889,20 @@ export const useEqualizerStore = create<EqualizerStore>()(
       },
 
       setBandGain: (index: number, gain: number) => {
-  const clampedGain = clampBandGain(gain);
-  // Fix G: jangan set() tiap tick drag — throttle store (leading +
-  // trailing, 100 ms). Snapshot dihitung dari pending bila ada, supaya
-  // perubahan band lain dalam jendela yang sama tidak tertimpa.
-  const baseBands = _eqStorePendingBands ?? get().bands;
-  const newBands = baseBands.map((b, i) =>
-    i === index ? { ...b, gain: clampedGain } : b,
-  );
-  const now = Date.now();
-  if (now - _eqStoreLastAt >= EQ_STORE_THROTTLE_MS) {
-    if (_eqStoreTimer) {
-      clearTimeout(_eqStoreTimer);
-      _eqStoreTimer = null;
-    }
-    _eqStorePendingBands = null;
-    _eqStoreLastAt = now;
-    // [DRAG-DIAG] tick store yang langsung masuk (leading).
-    noteThrottleTick("store", "fired");
-    set({ bands: newBands, activePresetId: "custom" });
-  } else {
-    _eqStorePendingBands = newBands;
-    if (!_eqStoreTimer) {
-      // [DRAG-DIAG] tick store yang dijadwalkan sebagai trailing flush.
-      noteThrottleTick("store", "trailing");
-      _eqStoreTimer = setTimeout(() => {
-        _eqStoreLastAt = Date.now();
-        _eqStoreTimer = null;
-        const pending = _eqStorePendingBands;
-        _eqStorePendingBands = null;
-        if (pending) set({ bands: pending, activePresetId: "custom" });
-      }, EQ_STORE_THROTTLE_MS - (now - _eqStoreLastAt));
-    } else {
-      // [DRAG-DIAG] tick store yang digabung ke flush tertunda.
-      noteThrottleTick("store", "dropped");
-    }
-  }
+        const clampedGain = clampBandGain(gain);
+        // EQ-1/EQ-13 (Fix G): jangan set() tiap tick drag — bandsPusher
+        // men-throttle store (leading + trailing, 100 ms). Snapshot
+        // dihitung dari pending bila ada (merge), supaya perubahan band
+        // lain dalam jendela yang sama tidak tertimpa.
+        bandsPusher.push({ index, gain: clampedGain });
 
-  // J1-2: jangan kirim tiap tick drag ke native — throttle (leading +
-  // trailing) via apply penuh. Dipanggil tiap tick seperti semula; apply
-  // membaca snapshot PENDING store bila ada (N24), jadi nilai akhir
-  // selalu terkirim walau flush store belum jalan saat timer apply fire.
-  applyEqThrottled(get);
-},
+        // J1-2: jangan kirim tiap tick drag ke native — throttle (leading +
+        // trailing) via apply penuh. Dipanggil tiap tick seperti semula;
+        // apply membaca snapshot PENDING store bila ada (N24), jadi nilai
+        // akhir selalu terkirim walau flush store belum jalan saat timer
+        // apply fire.
+        eqApplyPusher.push(undefined);
+      },
 
       // (Item 7) Trailing flush saat drag band / kurva dilepas: tulis
       // snapshot bands pending ke store SEKARANG, lalu kirim ke native
@@ -1169,8 +912,8 @@ export const useEqualizerStore = create<EqualizerStore>()(
       // ganda; tick terakhir sudah terkirim leading). Idempotent: flush
       // kedua berturut-turut tidak mengirim apa-apa.
       flushBandDrag: () => {
-        flushPendingBandStoreSet(set);
-        flushPendingEqApply(get);
+        bandsPusher.flush();
+        eqApplyPusher.flush();
       },
 
       // (Item 7) Trailing flush saat slider bass dilepas: pusher bass
@@ -1179,21 +922,21 @@ export const useEqualizerStore = create<EqualizerStore>()(
       // pending, no-op.
       flushBassBoostDrag: () => {
         pushBassBoostThrottled.flush();
-        flushPendingScalarSet(set);
+        scalarPusher.flush();
       },
 
       // (Item 7) Sama seperti flushBassBoostDrag, untuk pelebar stereo.
       flushVirtualizerDrag: () => {
         pushVirtualizerThrottled.flush();
-        flushPendingScalarSet(set);
+        scalarPusher.flush();
       },
 
       // (Item 7) Sama seperti flushBassBoostDrag, untuk master gain:
       // dorongan native pending dikirim SEKARANG (gain efektif, faktor
       // RG terbaru) + store skalar ikut di-flush.
       flushMasterGainDrag: () => {
-        flushMasterGainPush();
-        flushPendingScalarSet(set);
+        masterGainPusher.flush();
+        scalarPusher.flush();
       },
 
       setBandsGain: async (gains: number[]) => {
@@ -1242,7 +985,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
           // nilai preset (bukan nilai drag sebelumnya sampai trailing
           // flush jalan). Apply di bawah membaca state segar karenanya
           // (jaring pengaman N24 skalar tetap ada untuk jalur lain).
-          flushPendingScalarSet(set);
+          scalarPusher.flush();
           if (get().isEQEnabled) {
             applyAllEffectsToNative(get(), "applyPreset");
           }
@@ -1387,7 +1130,7 @@ let _rgLastPushedEffective: number | null = null;
 useReplayGainStore.subscribe((state, prev) => {
   // Abaikan perubahan no-op (mis. rehydrate persist yang menulis ulang
   // nilai yang sama persis): tanpanya, rehydrate saat boot ikut memanggil
-  // pushMasterGainThrottled dan "memakan" jendela throttle 100 ms —
+  // masterGainPusher dan "memakan" jendela throttle 100 ms —
   // setMasterGain pertama sesudahnya jadi trailing, bukan leading.
   if (
     state.isReplayGainEnabled === prev.isReplayGainEnabled &&
@@ -1408,5 +1151,5 @@ useReplayGainStore.subscribe((state, prev) => {
     return;
   }
   _rgLastPushedEffective = effective;
-  pushMasterGainThrottled(userGain);
+  masterGainPusher.push(userGain);
 });
