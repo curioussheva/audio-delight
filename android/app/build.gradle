@@ -140,6 +140,33 @@ kotlin {
     }
 }
 
+// E4 DIAGNOSTIK (2026-12-01, SEMENTARA — hapus setelah build hijau).
+//
+// Empat build Preview gagal `Unresolved reference 'NativeDSPModuleSpec'`
+// padahal :app:generateCodegenArtifactsFromSchema jalan sebelum
+// :app:preBuild di setiap run, dan tiga wiring (android.sourceSets,
+// kotlin.sourceSets, KotlinCompile.source) tidak mengubah apa pun.
+// Tugas ini mencetak ground truth sesaat sebelum compileReleaseKotlin:
+// apakah file spec ada di disk, apakah schema.json memuat DSP, dan
+// apakah tugas kompilasi melihat direktori codegen. Outputnya
+// ([E4-DIAG]) tampil di log build.
+tasks.register("diagnoseE4Codegen") {
+    dependsOn("generateCodegenArtifactsFromSchema")
+    doLast {
+        def codegenDir = layout.buildDirectory.dir("generated/source/codegen").get().asFile
+        def specsDir = new File(codegenDir, "java/com/facebook/fbreact/specs")
+        println("[E4-DIAG] codegenDir=${codegenDir} exists=${codegenDir.exists()}")
+        println("[E4-DIAG] specsDir exists=${specsDir.exists()} files=${specsDir.exists() ? specsDir.list()?.toList() : 'N/A'}")
+        def schema = new File(codegenDir, "schema.json")
+        println("[E4-DIAG] schema exists=${schema.exists()} size=${schema.exists() ? schema.length() : 'N/A'} hasDSP=${schema.exists() ? schema.text.contains('NativeDSPModule') : 'N/A'}")
+        def kotlinCompile = tasks.named("compileReleaseKotlin").get()
+        def allSrc = kotlinCompile.source.files.files
+        println("[E4-DIAG] compileReleaseKotlin total source files=${allSrc.size()} codegen files=${allSrc.findAll { it.path.contains('codegen') }}")
+        println("[E4-DIAG] compileReleaseKotlin source roots=${allSrc.collect { it.parent }.unique().sort()}")
+    }
+}
+tasks.named("compileReleaseKotlin") { dependsOn("diagnoseE4Codegen") }
+
 // E4 (2026-12-01): wiring LANGSUNG tugas kompilasi Kotlin (percobaan 3).
 //
 // Dua percobaan source-set GAGAL dengan error yang sama persis
