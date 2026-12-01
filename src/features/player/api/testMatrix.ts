@@ -3,9 +3,8 @@
  */
 
 import { getAudioSnapshot, startAudioDiagnostics, printDiagnosticReport } from "./diagnostics";
-import { NativeModules } from "react-native";
-
-const NativePlaybackService = NativeModules.NativePlaybackService;
+// (E6, 2026-12-01) NativePlaybackService bermigrasi ke TurboModule —
+import NativePlaybackService from "@/specs/NativePlaybackService";
 
 export interface TestFile {
   name: string;

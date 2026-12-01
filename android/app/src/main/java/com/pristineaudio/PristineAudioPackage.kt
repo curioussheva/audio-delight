@@ -9,7 +9,6 @@ import com.pristineaudio.visualizer.NativeVisualizerBridge
 import com.pristineaudio.MediaStoreModule
 import com.pristineaudio.audio.NativeDeviceModule
 import com.pristineaudio.audio.NativeAnalyzerModule
-import com.pristineaudio.playback.NativePlaybackService
 
 class PristineAudioPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
@@ -18,11 +17,12 @@ class PristineAudioPackage : ReactPackage {
             // (TurboModule) — jangan daftarkan lagi di sini (pendaftaran ganda).
             // E5 (2026-12-01): NativePlaybackModule PINDAH juga (TurboModule,
             // needsEagerInit=true) — jangan daftarkan lagi di sini.
+            // E6 (2026-12-01): NativePlaybackService PINDAH juga (TurboModule,
+            // needsEagerInit=false/lazy) — jangan daftarkan lagi di sini.
             NativeVisualizerBridge(reactContext),
             MediaStoreModule(reactContext),
             NativeDeviceModule(reactContext),
-            NativeAnalyzerModule(reactContext),
-            NativePlaybackService(reactContext)
+            NativeAnalyzerModule(reactContext)
         )
     }
 

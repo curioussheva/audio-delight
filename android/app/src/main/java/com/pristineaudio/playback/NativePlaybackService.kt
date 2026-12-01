@@ -1,32 +1,63 @@
 package com.pristineaudio.playback
 
 import com.facebook.react.bridge.*
-import com.facebook.react.module.annotations.ReactModule
+import com.pristineaudio.app.NativePlaybackServiceSpec
 
-@ReactModule(name = NativePlaybackService.NAME)
-class NativePlaybackService(reactContext: ReactApplicationContext) :
-    ReactContextBaseJavaModule(reactContext) {
+// ============================================================
+// MIGRASI TURBOMODULE (E6, 2026-12-01) — modul KETIGA yang bermigrasi
+// (sesudah NativeDSPModule E4 dan NativePlaybackModule E5).
+// ============================================================
+//
+// Dulu: ReactContextBaseJavaModule + @ReactMethod (jalur interop legacy).
+// Kini: mengimplementasikan generated spec codegen
+// (com.pristineaudio.app.NativePlaybackServiceSpec, dari
+// src/specs/NativePlaybackService.ts) dan didaftarkan lewat
+// PristineAudioTurboPackage (BaseReactPackage) — BUKAN lagi lewat
+// PristineAudioPackage legacy. Tidak ada perubahan perilaku: semua bodi
+// method disalin persis; yang berubah hanya signature (codegen meng-emit
+// `double` untuk semua `number` TS) dan konversi di perbatasan:
+//
+//   - Int lama (setRepeatMode, jumpTo, updateRepeatMode,
+//     removeListeners)                  -> param Double + .toInt()
+//   - getCurrentIndex / getQueueSize      -> return Double (.toDouble())
+//   - setQueue: titles/artists/albums/artworkUris/durationsMs
+//     (ReadableArray? -> ReadableArray) -> non-null di spec codegen
+//     (hanya sampleRates yang @Nullable); pemanggil JS wajib kirim
+//     array (spec TS required) — testMatrix kirim [] bila kosong.
+//   - seek / rate / ratio / durationMs   -> sudah Double, tidak ada
+//     konversi baru.
+//
+// @ReactMethod TIDAK ditulis di override: JavaModuleWrapper.findMethods()
+// membaca anotasi dari kelas spec abstrak (superclass), bukan dari
+// subclass — begitu pola codegen RN 0.83 bekerja. getName() juga sudah
+// diimplementasikan spec (NAME = "NativePlaybackService").
+//
+// needsEagerInit = false (LAZY, seperti E4 DSP): tidak ada pihak
+// Kotlin/Java yang bergantung pada instance modul ini — companion tidak
+// punya `instance`, tidak ada `getNativeModule(...)` di tree Kotlin,
+// event native→JS di-emit PlaybackNativeBridge (objek Kotlin terpisah)
+// lewat RCTDeviceEventEmitter global, dan foreground service
+// (PlaybackService) dimulai via Intent dari startService() yang hanya
+// dipanggil JS. JS satu-satunya pemanggil — lazy aman, paritas lifecycle
+// dengan legacy terjaga (modul dibuat saat JS pertama memanggil).
+class NativePlaybackService(
+    context: ReactApplicationContext
+) : NativePlaybackServiceSpec(context) {
 
     companion object {
-        const val NAME = "NativePlaybackService"
-
         private const val LOG_TAG = "NativePlaybackService"
     }
-
-    override fun getName() = NAME
 
     // ============================================================
     // SERVICE
     // ============================================================
 
-    @ReactMethod
-    fun startService() {
+    override fun startService() {
         val intent = android.content.Intent(reactApplicationContext, PlaybackService::class.java)
         reactApplicationContext.startForegroundService(intent)
     }
 
-    @ReactMethod
-    fun stopService() {
+    override fun stopService() {
         val intent = android.content.Intent(reactApplicationContext, PlaybackService::class.java)
         reactApplicationContext.stopService(intent)
     }
@@ -38,8 +69,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     // reject kalau native play() mengembalikan false. Tanpa ini, kegagalan
     // dekoder (mis. URI yang belum di-resolve) hanya jadi log native, dan JS
     // tetap menandai lagu sebagai sedang diputar.
-    @ReactMethod
-    fun play(promise: Promise) {
+    override fun play(promise: Promise) {
         try {
             if (PlaybackNativeBridge.play()) {
                 promise.resolve(null)
@@ -51,8 +81,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun pause(promise: Promise) {
+    override fun pause(promise: Promise) {
         try {
             PlaybackNativeBridge.pause()
             promise.resolve(null)
@@ -61,8 +90,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun stop(promise: Promise) {
+    override fun stop(promise: Promise) {
         try {
             PlaybackNativeBridge.stop()
             promise.resolve(null)
@@ -71,8 +99,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun next(promise: Promise) {
+    override fun next(promise: Promise) {
         try {
             PlaybackNativeBridge.next()
             promise.resolve(null)
@@ -81,8 +108,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun previous(promise: Promise) {
+    override fun previous(promise: Promise) {
         try {
             PlaybackNativeBridge.previous()
             promise.resolve(null)
@@ -91,8 +117,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun seek(positionMs: Double, promise: Promise) {
+    override fun seek(positionMs: Double, promise: Promise) {
         try {
             PlaybackNativeBridge.seek(positionMs.toLong())
             promise.resolve(null)
@@ -101,8 +126,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun setShuffle(enabled: Boolean, promise: Promise) {
+    override fun setShuffle(enabled: Boolean, promise: Promise) {
         try {
             PlaybackNativeBridge.setShuffle(enabled)
             promise.resolve(null)
@@ -114,19 +138,16 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     // Indeks trek aktif menurut native. Sync (tanpa Promise) karena ini
     // pembacaan cepat tanpa I/O - JS memakainya untuk menampilkan posisi di
     // queue, dan harus selalu akurat setelah next/prev/jumpTo.
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getCurrentIndex(): Int = PlaybackNativeBridge.getCurrentIndex()
+    override fun getCurrentIndex(): Double = PlaybackNativeBridge.getCurrentIndex().toDouble()
 
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getQueueSize(): Int = PlaybackNativeBridge.getQueueSize()
+    override fun getQueueSize(): Double = PlaybackNativeBridge.getQueueSize().toDouble()
 
     // Pindah ke indeks tertentu di queue NATIVE. Ini pengganti pola lama
     // "hitung indeks di JS lalu setQueue ulang", yang menimpa queue native
     // dan membuang urutan shuffle yang hanya diketahui native.
-    @ReactMethod
-    fun jumpTo(index: Int, promise: Promise) {
+    override fun jumpTo(index: Double, promise: Promise) {
         try {
-            if (PlaybackNativeBridge.jumpTo(index)) {
+            if (PlaybackNativeBridge.jumpTo(index.toInt())) {
                 promise.resolve(null)
             } else {
                 promise.reject("JUMP_FAILED", "jumpTo($index) gagal - indeks tidak valid?")
@@ -136,10 +157,9 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun setRepeatMode(mode: Int, promise: Promise) {
+    override fun setRepeatMode(mode: Double, promise: Promise) {
         try {
-            PlaybackNativeBridge.setRepeatMode(mode)
+            PlaybackNativeBridge.setRepeatMode(mode.toInt())
             promise.resolve(null)
         } catch (e: Throwable) {
             promise.reject("SET_REPEAT_FAILED", e)
@@ -147,8 +167,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     }
 
     // 🔥 FIX (2026-11-10, P-M9): laju playback (WSOLA time-stretch).
-    @ReactMethod
-    fun setPlaybackRate(rate: Double, promise: Promise) {
+    override fun setPlaybackRate(rate: Double, promise: Promise) {
         try {
             PlaybackNativeBridge.setPlaybackRate(rate.toFloat())
             promise.resolve(null)
@@ -166,8 +185,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     // lengkap: spec → NativePlaybackService (@ReactMethod, Promise) →
     // PlaybackNativeBridge → NativePlaybackModule.setPitchRatioFromService
     // → JNI nativeSetPitchRatio → controller->setPitchRatio.
-    @ReactMethod
-    fun setPitchRatio(ratio: Double, promise: Promise) {
+    override fun setPitchRatio(ratio: Double, promise: Promise) {
         try {
             PlaybackNativeBridge.setPitchRatio(ratio.toFloat())
             promise.resolve(null)
@@ -214,16 +232,15 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     // uris — entri yang hilang jadi "" / 0 (lihat buildStringArray).
     // Arity @ReactMethod harus cocok dengan spec TS — semua pemanggil JS
     // wajib mengirim ke-8 argumen.
-    @ReactMethod
-    fun setQueue(
+    override fun setQueue(
         uris: ReadableArray,
         sampleRates: ReadableArray?,
         startIndex: Double,
-        titles: ReadableArray?,
-        artists: ReadableArray?,
-        albums: ReadableArray?,
-        artworkUris: ReadableArray?,
-        durationsMs: ReadableArray?,
+        titles: ReadableArray,
+        artists: ReadableArray,
+        albums: ReadableArray,
+        artworkUris: ReadableArray,
+        durationsMs: ReadableArray,
         promise: Promise,
     ) {
         try {
@@ -357,8 +374,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
      * menulis cache `audio_*` kalau fd+AVIO gagal — file itu dibersihkan di
      * sini. Yang dihapus opsi B hanyalah copy di sisi KOTLIN.)
      */
-    @ReactMethod
-    fun clearCache(promise: Promise) {
+    override fun clearCache(promise: Promise) {
         try {
             val cacheDir = reactApplicationContext.cacheDir
             var deleted = 0
@@ -385,8 +401,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     // QUERY (unchanged — promise-based)
     // ============================================================
 
-    @ReactMethod
-    fun getPosition(promise: Promise) {
+    override fun getPosition(promise: Promise) {
         try {
             promise.resolve(PlaybackNativeBridge.getPosition().toDouble())
         } catch (e: Throwable) {
@@ -394,8 +409,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun getStatus(promise: Promise) {
+    override fun getStatus(promise: Promise) {
         try {
             promise.resolve(PlaybackNativeBridge.getStatus())
         } catch (e: Throwable) {
@@ -403,8 +417,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun getQueue(promise: Promise) {
+    override fun getQueue(promise: Promise) {
         try {
             val queue = PlaybackNativeBridge.getQueue()
             promise.resolve(queue?.toList() ?: emptyList<String>())
@@ -413,8 +426,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun getCurrentTrack(promise: Promise) {
+    override fun getCurrentTrack(promise: Promise) {
         try {
             promise.resolve(PlaybackNativeBridge.getCurrentTrack() ?: "")
         } catch (e: Throwable) {
@@ -426,8 +438,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     // MEDIA SESSION
     // ============================================================
 
-    @ReactMethod
-    fun updateMetadata(
+    override fun updateMetadata(
         title: String,
         artist: String,
         album: String,
@@ -443,8 +454,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun updatePlaybackState(isPlaying: Boolean, positionMs: Double, promise: Promise) {
+    override fun updatePlaybackState(isPlaying: Boolean, positionMs: Double, promise: Promise) {
         try {
             PlaybackNativeBridge.updatePlaybackState(isPlaying, positionMs.toLong())
             promise.resolve(null)
@@ -454,8 +464,7 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     }
 
     // 🔥 MediaSession sync untuk shuffle/repeat (lock screen).
-    @ReactMethod
-    fun updateShuffleMode(enabled: Boolean, promise: Promise) {
+    override fun updateShuffleMode(enabled: Boolean, promise: Promise) {
         try {
             PlaybackNativeBridge.updateShuffleMode(enabled)
             promise.resolve(null)
@@ -464,10 +473,9 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun updateRepeatMode(mode: Int, promise: Promise) {
+    override fun updateRepeatMode(mode: Double, promise: Promise) {
         try {
-            PlaybackNativeBridge.updateRepeatMode(mode)
+            PlaybackNativeBridge.updateRepeatMode(mode.toInt())
             promise.resolve(null)
         } catch (e: Exception) {
             promise.reject("UPDATE_REPEAT_FAILED", e)
@@ -475,11 +483,9 @@ class NativePlaybackService(reactContext: ReactApplicationContext) :
     }
 
     // 🔥 Wajib untuk NativeEventEmitter supaya tidak warning di JS.
-    @ReactMethod
-    fun addListener(eventName: String) {}
+    override fun addListener(eventName: String) {}
 
-    @ReactMethod
-    fun removeListeners(count: Int) {}
+    override fun removeListeners(count: Double) {}
 
     // (Opsi B, 2026-11-13: seksi URI RESOLVER dihapus seluruhnya —
     // fnv1a64Hex + resolveContentUriToPath. Native membuka content://

@@ -2,6 +2,7 @@ package com.pristineaudio
 
 import com.pristineaudio.app.NativeDSPModuleSpec
 import com.pristineaudio.app.NativePlaybackModuleSpec
+import com.pristineaudio.app.NativePlaybackServiceSpec
 import com.facebook.react.BaseReactPackage
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
@@ -9,10 +10,12 @@ import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
 import com.pristineaudio.audio.NativePlaybackModule
 import com.pristineaudio.dsp.NativeDSPModule
+import com.pristineaudio.playback.NativePlaybackService
 
 // =====================================================
-// PAKET TURBOMODULE (E4, 2026-12-01; E5, 2026-12-01) — modul yang
-// sudah bermigrasi: NativeDSPModule (E4), NativePlaybackModule (E5).
+// PAKET TURBOMODULE (E4, 2026-12-01; E5, 2026-12-01; E6, 2026-12-01) — modul yang
+// sudah bermigrasi: NativeDSPModule (E4), NativePlaybackModule (E5),
+// NativePlaybackService (E6).
 // =====================================================
 //
 // Codegen (`type: "modules"`) TIDAK menghasilkan file *Package —
@@ -23,7 +26,7 @@ import com.pristineaudio.dsp.NativeDSPModule
 // ReactPackageTurboModuleManagerDelegate hanya melayani modul dengan
 // isTurboModule == true lewat jalur TurboModule (JSI, tanpa antrean
 // bridge legacy); modul yang sama TIDAK BOLEH juga terdaftar di
-// PristineAudioPackage legacy (pendaftaran ganda). Modul lain (5 sisa)
+// PristineAudioPackage legacy (pendaftaran ganda). Modul lain (4 sisa)
 // tetap di PristineAudioPackage sampai giliran migrasinya masing-masing.
 //
 // Bila modul TurboModule berikutnya bermigrasi, tambahkan satu cabang
@@ -36,11 +39,18 @@ import com.pristineaudio.dsp.NativeDSPModule
 // service / notifikasi / headset, dan JS tidak pernah memanggil modul
 // ini langsung (0 importer spec). Dengan lazy, instance tetap null
 // sampai JS pertama memanggil modul ini — yang tidak pernah terjadi.
+// Service LAZY (false, E6) — tidak ada pihak Kotlin/Java yang bergantung
+// pada instance modul ini (companion tanpa `instance`, tanpa
+// `getNativeModule(...)` di tree; event di-emit PlaybackNativeBridge
+// lewat RCTDeviceEventEmitter global; foreground service dimulai via
+// Intent dari startService() yang hanya dipanggil JS). JS satu-satunya
+// pemanggil, seperti DSP — lazy aman, paritas lifecycle dengan legacy.
 class PristineAudioTurboPackage : BaseReactPackage() {
     override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? {
         return when (name) {
             NativeDSPModuleSpec.NAME -> NativeDSPModule(reactContext)
             NativePlaybackModuleSpec.NAME -> NativePlaybackModule(reactContext)
+            NativePlaybackServiceSpec.NAME -> NativePlaybackService(reactContext)
             else -> null
         }
     }
@@ -65,6 +75,16 @@ class PristineAudioTurboPackage : BaseReactPackage() {
                     // dibuat saat ReactContext dibuat, seperti legacy dulu
                     false, // isCxxModule
                     ReactModuleInfo.classIsTurboModule(NativePlaybackModule::class.java),
+                ),
+                NativePlaybackServiceSpec.NAME to ReactModuleInfo(
+                    NativePlaybackServiceSpec.NAME,
+                    NativePlaybackService::class.java.name,
+                    false, // canOverrideExistingModule
+                    false, // needsEagerInit — LAZY (E6): JS satu-satunya
+                    // pemanggil; tidak ada dependensi instance dari
+                    // Kotlin/Java (lihat catatan di atas)
+                    false, // isCxxModule
+                    ReactModuleInfo.classIsTurboModule(NativePlaybackService::class.java),
                 )
             )
         }

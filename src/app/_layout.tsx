@@ -544,8 +544,9 @@ const performInitialization = useCallback(async () => {
     // 🔥 FIX: Clear old audio cache (anti penumpukan)
     bootMark("clearCache");
     try {
-      const { NativeModules } = require("react-native");
-      const svc = NativeModules.NativePlaybackService;
+      // (E6, 2026-12-01) NativePlaybackService bermigrasi ke TurboModule —
+      // ambil dari spec, bukan `NativeModules` legacy.
+      const svc = require("@/specs/NativePlaybackService").default;
       if (svc?.clearCache) {
         const deleted = await svc.clearCache();
         console.log(`[BOOT] 🧹 Cleared ${deleted} cache files`);

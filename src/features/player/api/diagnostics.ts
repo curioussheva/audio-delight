@@ -3,14 +3,11 @@
  * Semua data diambil via NativePlaybackService, no native log needed.
  */
 
-import { NativeModules } from "react-native";
-// (E5, 2026-12-01) Fallback dulu `NativeModules.NativePlaybackModule`
-// (jalur legacy) — kini spec TurboModule
-// (TurboModuleRegistry.getEnforcing); modul bermigrasi ke TurboModule
-// dan tidak lagi terdaftar di package legacy.
+// (E6, 2026-12-01) NativePlaybackService bermigrasi ke TurboModule —
+// pemakaian `NativeModules` legacy dihapus; modul diambil dari spec
+// (TurboModuleRegistry.getEnforcing), seperti NativePlaybackModule (E5).
+import NativePlaybackService from "@/specs/NativePlaybackService";
 import NativePlaybackModule from "@/specs/NativePlaybackModule";
-
-const NativePlaybackService = NativeModules.NativePlaybackService;
 
 function getService() {
   return NativePlaybackService || NativePlaybackModule || null;
@@ -36,28 +33,13 @@ export async function getAudioSnapshot(): Promise<AudioSnapshot | null> {
   }
 
   try {
-    // Support berbagai signature (promise / sync)
-    const status = await Promise.resolve(
-      typeof svc.getStatus === "function"
-        ? svc.getStatus.length > 0
-          ? new Promise((res) => svc.getStatus(res))
-          : svc.getStatus()
-        : 0,
-    );
-    const position = await Promise.resolve(
-      typeof svc.getPosition === "function"
-        ? svc.getPosition.length > 0
-          ? new Promise((res) => svc.getPosition(res))
-          : svc.getPosition()
-        : 0,
-    );
-    const track = await Promise.resolve(
-      typeof svc.getCurrentTrack === "function"
-        ? svc.getCurrentTrack.length > 0
-          ? new Promise((res) => svc.getCurrentTrack(res))
-          : svc.getCurrentTrack()
-        : "",
-    );
+    // (E6) Kedua modul kini spec-typed: service mengembalikan Promise,
+    // module mengembalikan nilai sync — `await` menangani keduanya.
+    // Cabang callback legacy (`svc.getStatus(res)`) dihapus: tsc
+    // menolaknya karena method spec tidak menerima argumen.
+    const status = await svc.getStatus();
+    const position = await svc.getPosition();
+    const track = await svc.getCurrentTrack();
 
     return {
       timestamp: Date.now(),
