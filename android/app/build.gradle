@@ -165,7 +165,15 @@ tasks.register("diagnoseE4Codegen") {
         println("[E4-DIAG] compileReleaseKotlin source roots=${allSrc.collect { it.parent }.unique().sort()}")
     }
 }
-tasks.named("compileReleaseKotlin") { dependsOn("diagnoseE4Codegen") }
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+    // LAZY: tasks.named("compileReleaseKotlin") di sini GAGAL saat
+    // konfigurasi (build 46568311470) — task variant AGP belum ada
+    // ketika app/build.gradle dievaluasi. withType+configureEach
+    // menunda sampai task-nya dibuat.
+    if (name == "compileReleaseKotlin") {
+        dependsOn("diagnoseE4Codegen")
+    }
+}
 
 // E4 (2026-12-01): wiring LANGSUNG tugas kompilasi Kotlin (percobaan 3).
 //
