@@ -61,6 +61,7 @@ import { bootNativeSync } from "@/features/equalizer/api/bootNativeSync";
 import { setReplayGainBitPerfectGate } from "@/features/replaygain/store/replayGainStore";
 import { useForegroundRefreshCoordinator } from "@/features/library/hooks/useForegroundRefreshCoordinator";
 import { useHrtfGate } from "@/features/hrtf/hooks/useHrtfGate";
+import { useCrossfeedGate } from "@/features/crossfeed/hooks/useCrossfeedGate";
 import { useHeadphoneCorrection } from "@/features/headphone/hooks/useHeadphoneCorrection";
 import { useOutputProfiles } from "@/features/outputprofile/hooks/useOutputProfiles";
 import { requestAudioPermissions } from "@/shared/utils/permissions";
@@ -241,6 +242,10 @@ function ThemedStack({ contentOpacity }: { contentOpacity: Animated.Value }) {
   // jalan saat layar EQ terbuka, jadi cabut jack di layar lain tidak
   // mematikan apa pun).
   useHrtfGate();
+
+  // Crossfeed gate (2026-12-01): aturan yang sama dengan HRTF —
+  // crossfeed dimatikan otomatis begitu output bukan headphone.
+  useCrossfeedGate();
 
   // Auto-OFF koreksi headphone (P1-7, 2026-11-19): hook yang sama
   // dipasang di root playback, di samping useHrtfGate — cabut jack/DAC

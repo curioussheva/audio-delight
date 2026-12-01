@@ -362,6 +362,23 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeBalance(
 }
 
 // =====================================================
+// CROSSFEED
+// =====================================================
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCrossfeedStrength(
+    JNIEnv* env,
+    jobject,
+    jfloat strength
+) {
+    pristine::jni::guardedVoid(env, "setNativeCrossfeedStrength", [&] {
+
+    EngineManager::get()
+        .setCrossfeedStrength(strength);
+    });
+}
+
+// =====================================================
 // LIMITER
 // =====================================================
 

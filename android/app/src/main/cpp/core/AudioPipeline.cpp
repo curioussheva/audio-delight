@@ -429,6 +429,10 @@ bool dspConfigEquals(
     // Convolver (2026-11-20): flag WAJIB dibandingkan — alasan yang
     // sama persis: tanpa ini toggle convolver tidak terkirim ke rantai.
     if (a.convolverEnabled != b.convolverEnabled) return false;
+    // Crossfeed (2026-12-01): strength WAJIB dibandingkan — alasan
+    // yang sama persis: tanpa ini slider crossfeed tidak terkirim ke
+    // rantai.
+    if (a.crossfeedStrength != b.crossfeedStrength) return false;
 
     for (int i = 0; i < 10; ++i) {
         if (a.eqGain[i] != b.eqGain[i]) return false;
@@ -545,6 +549,7 @@ void AudioPipeline::applyDSPConfig(
     mDspConfig.reverbPreset = params.reverbPreset;
     mDspConfig.hrtfEnabled = params.hrtfEnabled;
     mDspConfig.convolverEnabled = params.convolverEnabled;
+    mDspConfig.crossfeedStrength = params.crossfeedStrength;
 
     for (int i = 0; i < 10; ++i) {
         mDspConfig.eqGain[i] = params.eqGains[i];

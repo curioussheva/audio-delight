@@ -132,6 +132,25 @@ export const formatBalance = (b: number): string => {
   return `${clamped < 0 ? "Kiri" : "Kanan"} ${pct}`;
 };
 
+// Crossfeed (2026-12-01): 0 = mati, 1 = penuh. Rentang sama dengan
+// clamp native AudioState — di luar itu tidak punya arti. Bukan bagian
+// profil preset (seperti HRTF dan master gain).
+export const CROSSFEED_MIN = 0;
+export const CROSSFEED_MAX = 1;
+export const CROSSFEED_DEFAULT = 0;
+export const clampCrossfeedStrength = (s: number): number =>
+  Math.min(
+    CROSSFEED_MAX,
+    Math.max(CROSSFEED_MIN, Number.isFinite(s) ? s : CROSSFEED_DEFAULT),
+  );
+
+/** Format crossfeed buat label slider: "Mati", "50%". */
+export const formatCrossfeedStrength = (s: number): string => {
+  const clamped = clampCrossfeedStrength(s);
+  if (clamped === 0) return "Mati";
+  return `${Math.round(clamped * 100)}%`;
+};
+
 const getCurrentSessionId = async (): Promise<number> => {
   try {
     if (!NativeDSPModule?.createAudioSession) {
@@ -184,6 +203,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     balance,
     audioSessionId,
     activePresetId,
+    crossfeedStrength,
   } = state;
 
   // N24 (skalar, 2026-11-20, bagian 3): baca snapshot PENDING bila ada
@@ -200,6 +220,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   const effReverbPreset = scalarPending?.reverbPreset ?? reverbPreset;
   const effMasterGain = scalarPending?.masterGain ?? masterGain;
   const effBalance = scalarPending?.balance ?? balance;
+  const effCrossfeedStrength =
+    scalarPending?.crossfeedStrength ?? crossfeedStrength;
 
   if (!NativeDSPModule || !isEQEnabled) return false;
 
@@ -268,6 +290,16 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   // saat EQ menyala, jadi di bit-perfect balance tidak berpengaruh
   // (sama seperti master gain).
   const balanceValue = clampBalance(effBalance ?? BALANCE_DEFAULT);
+  // Crossfeed (2026-12-01): 0..1, 0 = mati. TIDAK digate sakelar
+  // efek — crossfeed bukan efek yang bisa OFF (seperti balance);
+  // yang di-gate hanya pengiriman ke native (isEQEnabled di atas):
+  // rantai DSP yang membawa crossfeed hanya hidup di mode DSP saat
+  // EQ menyala, jadi di bit-perfect crossfeed tidak berpengaruh
+  // (sama seperti balance). Gate headphone terpisah: useCrossfeedGate
+  // mematikan strength saat perangkat bukan headphone.
+  const crossfeedValue = clampCrossfeedStrength(
+    effCrossfeedStrength ?? CROSSFEED_DEFAULT,
+  );
 
   // Nilai efek yang dicetak di log "[DSP] Applied" (follow-up logcat
   // 14:47, 2026-11-19): nilai TERKIRIM ke native (sudah di-clamp;
@@ -277,7 +309,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     isConvolverEnabled: boolean;
     ir?: { name: string } | null;
   }) =>
-    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} gains=[${gains.join(",")}]`;
+    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} gains=[${gains.join(",")}]`;
 
   // (2026-11-20, fix logcat #9) — JALUR BATCH: satu panggilan native
   // `applyDspEffects` untuk seluruh apply, pengganti Promise.all 8
@@ -376,6 +408,10 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     // (engine global, seperti master gain) — undefined = berhasil
     // menurut wrapper di bawah.
     ["setBalance", async () => NativeDSPModule?.setBalance?.(balanceValue)],
+    // Crossfeed (2026-12-01): setter void tanpa sessionId (engine
+    // global, seperti balance) — undefined = berhasil menurut wrapper
+    // di bawah.
+    ["setCrossfeedStrength", async () => NativeDSPModule?.setCrossfeedStrength?.(crossfeedValue)],
   ];
   // Diagnostik (verifikasi 2nd opinion, 2026-11-19): ukur durasi apply —
   // timing log membuktikan/membantah dugaan "apply DSP lambat/berat" dari
@@ -459,6 +495,7 @@ type ScalarPatch = Partial<{
   reverbPreset: number;
   masterGain: number;
   balance: number;
+  crossfeedStrength: number;
 }>;
 
 // EQ-1/EQ-13 — keempat pusher throttle store, semuanya instans
@@ -590,6 +627,28 @@ const balancePusher = createThrottledPusher<number, number>({
   },
 });
 
+// Crossfeed (2026-12-01): throttle dorongan setCrossfeedStrength —
+// pola sama seperti balancePusher di atas (leading + trailing,
+// 100 ms, satu util `createThrottledPusher`). Setter void (bukan
+// Promise): tidak ada nilai balik yang dinilai, rejection hanya
+// dicatat.
+const crossfeedPusher = createThrottledPusher<number, number>({
+  throttleMs: MASTER_GAIN_NATIVE_THROTTLE_MS,
+  onTick: (kind) => noteThrottleTick("crossfeed", kind),
+  send: (strength) => {
+    // Fire-and-forget (N23) tapi rejection dicatat — jangan jadi
+    // unhandled. IIFE dikembalikan supaya util melacaknya sebagai
+    // in-flight (gate Opsi 3).
+    return (async () => {
+      try {
+        NativeDSPModule?.setCrossfeedStrength?.(strength);
+      } catch (e) {
+        console.error("[EQ Store] setCrossfeedStrength gagal:", e);
+      }
+    })();
+  },
+});
+
 // (logcat #9) — throttle + fire-and-forget untuk tiga setter drag yang
 // dulu TANPA throttle (`setBassBoost` / `setVirtualizer` / `setReverb`:
 // tiap tick langsung `await` native → 41 janji tak ter-resolve, overlap
@@ -707,6 +766,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
       virtualizerLevel: 0,
       masterGain: MASTER_GAIN_DEFAULT,
       balance: BALANCE_DEFAULT,
+      crossfeedStrength: CROSSFEED_DEFAULT,
       audioSessionId: -1,
       isInitialized: false,
       eqEnabledBeforeBitPerfect: null,
@@ -955,6 +1015,26 @@ export const useEqualizerStore = create<EqualizerStore>()(
         }
       },
 
+      // Crossfeed (2026-12-01): pola setBalance di atas — mesin
+      // native lengkap (spec setCrossfeedStrength -> Kotlin -> JNI
+      // -> AudioEngine -> AudioState clamp [0,1] -> AudioPipeline
+      // mDspConfig.crossfeedStrength -> CrossfeedProcessor di
+      // DSPChain). Tanpa sessionId: crossfeed itu global engine
+      // (seperti master gain), jadi yang di-gate hanya isEQEnabled.
+      // State selalu disimpan (niat user); dorongan ke native yang
+      // gagal hanya dicatat (pola N23). Tidak masuk profil preset
+      // (lihat komentar CROSSFEED_* di atas). Gate headphone
+      // terpisah: useCrossfeedGate memanggil setter ini dengan 0
+      // saat perangkat bukan headphone.
+      setCrossfeedStrength: async (strength: number) => {
+        const clamped = clampCrossfeedStrength(strength);
+        // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
+        scalarPusher.push({ crossfeedStrength: clamped });
+        if (get().isEQEnabled) {
+          crossfeedPusher.push(clamped);
+        }
+      },
+
       setReverb: async (preset: number) => {
         const clamped = Math.min(6, Math.max(0, preset));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
@@ -1022,6 +1102,14 @@ export const useEqualizerStore = create<EqualizerStore>()(
       // di-flush.
       flushBalanceDrag: () => {
         balancePusher.flush();
+        scalarPusher.flush();
+      },
+
+      // (Item 7) Sama seperti flushBalanceDrag, untuk crossfeed:
+      // dorongan native pending dikirim SEKARANG + store skalar ikut
+      // di-flush.
+      flushCrossfeedDrag: () => {
+        crossfeedPusher.flush();
         scalarPusher.flush();
       },
 
@@ -1136,6 +1224,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
           reverbPreset: 0,
           masterGain: MASTER_GAIN_DEFAULT,
           balance: BALANCE_DEFAULT,
+          crossfeedStrength: CROSSFEED_DEFAULT,
         });
         if (get().isEQEnabled) {
           await applyAllEffectsToNative(get(), "resetToDefault");
@@ -1175,6 +1264,9 @@ export const useEqualizerStore = create<EqualizerStore>()(
         if (s.balance !== undefined) {
           s.balance = clampBalance(s.balance);
         }
+        if (s.crossfeedStrength !== undefined) {
+          s.crossfeedStrength = clampCrossfeedStrength(s.crossfeedStrength);
+        }
         return s;
       },
       partialize: (state) => ({
@@ -1186,6 +1278,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
         reverbPreset: state.reverbPreset,
         masterGain: state.masterGain,
         balance: state.balance,
+        crossfeedStrength: state.crossfeedStrength,
         isEQEnabled: state.isEQEnabled,
         isBassEnabled: state.isBassEnabled,
         isVirtualizerEnabled: state.isVirtualizerEnabled,

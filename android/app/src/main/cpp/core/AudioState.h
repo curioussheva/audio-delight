@@ -175,6 +175,30 @@ public:
     }
 
     // =============================================
+    // CROSSFEED
+    // =============================================
+
+    inline void setCrossfeedStrength(
+        float value
+    ) {
+
+        // 0..1. Di luar itu clamp ke 0 (mati) — crossfeed di atas 1
+        // tidak punya arti (cross > direct membalik image).
+        // Fallback 0.0 = mati (passthrough bit-exact).
+        mCrossfeedStrength.store(
+            clampFinite(value, 0.0f, 1.0f, 0.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float crossfeedStrength() const {
+
+        return mCrossfeedStrength.load(
+            std::memory_order_acquire
+        );
+    }
+
+    // =============================================
     // STEREO WIDTH
     // =============================================
 
@@ -785,6 +809,9 @@ private:
 
     std::atomic<float>
         mBalance{0.0f};
+
+    std::atomic<float>
+        mCrossfeedStrength{0.0f};
 
     std::atomic<float>
         mStereoWidth{1.0f};

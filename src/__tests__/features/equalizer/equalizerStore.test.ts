@@ -34,6 +34,8 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setMasterGain: jest.fn(async () => true),
     // Stereo balance: void di native (2026-12-01).
     setBalance: jest.fn(),
+    // Crossfeed: void di native (2026-12-01).
+    setCrossfeedStrength: jest.fn(),
     // Sakelar master native (P0, 2026-11-19).
     setEqEnabled: jest.fn(async () => true),
     releaseAllFX: jest.fn(async () => true),
@@ -841,6 +843,98 @@ describe("Stereo balance (2026-12-01) — store + native + log [DSP] Applied", (
     expect(clampBalance(2)).toBe(1);
     expect(clampBalance(-2)).toBe(-1);
     expect(clampBalance(NaN)).toBe(0);
+  });
+});
+
+describe("Crossfeed (2026-12-01) — store + native + log [DSP] Applied", () => {
+  const native = () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("@/features/equalizer/api/nativeInterface").NativeDSPModule as {
+      setCrossfeedStrength: jest.Mock;
+    };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("default 0 (mati)", () => {
+    const store = loadStore();
+    expect(store.getState().crossfeedStrength).toBe(0);
+  });
+
+  it("setCrossfeedStrength menyimpan + mendorong ke native saat EQ menyala", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    await store.getState().setEQEnabled(true);
+    jest.clearAllMocks();
+
+    await store.getState().setCrossfeedStrength(0.5);
+
+    expect(store.getState().crossfeedStrength).toBe(0.5);
+    expect(native().setCrossfeedStrength).toHaveBeenCalledWith(0.5);
+  });
+
+  it("clamp 0..1: 2 -> 1, -1 -> 0", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    await store.getState().setEQEnabled(true);
+
+    await store.getState().setCrossfeedStrength(2);
+    expect(store.getState().crossfeedStrength).toBe(1);
+    expect(native().setCrossfeedStrength).toHaveBeenLastCalledWith(1);
+
+    // Throttle native 100 ms: tunggu jendela lewat supaya panggilan
+    // kedua jadi leading lagi, bukan trailing yang tertunda.
+    await new Promise((r) => setTimeout(r, 120));
+    await store.getState().setCrossfeedStrength(-1);
+    expect(store.getState().crossfeedStrength).toBe(0);
+    expect(native().setCrossfeedStrength).toHaveBeenLastCalledWith(0);
+  });
+
+  it("EQ mati -> native tidak dipanggil, tapi state tetap disimpan", async () => {
+    const store = loadStore();
+    await store.getState().setCrossfeedStrength(0.4);
+    expect(store.getState().crossfeedStrength).toBe(0.4);
+    expect(native().setCrossfeedStrength).not.toHaveBeenCalled();
+  });
+
+  it("nyalakan EQ lagi -> crossfeed ikut ter-restore + tercatat di log [DSP] Applied", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    await store.getState().setCrossfeedStrength(0.5);
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    jest.clearAllMocks();
+
+    await store.getState().setEQEnabled(true);
+
+    expect(native().setCrossfeedStrength).toHaveBeenCalledWith(0.5);
+    const applied = logSpy.mock.calls
+      .map((c) => String(c[0]))
+      .find((s) => s.includes("[DSP] Applied"));
+    expect(applied).toContain("xfeed=0.50");
+    logSpy.mockRestore();
+  });
+
+  it("resetToDefault mengembalikan crossfeed ke 0", async () => {
+    const store = loadStore();
+    await store.getState().setCrossfeedStrength(0.6);
+    await store.getState().resetToDefault();
+    expect(store.getState().crossfeedStrength).toBe(0);
+  });
+
+  it("formatCrossfeedStrength + clampCrossfeedStrength: 0 -> Mati, 0.5 -> 50%, 1 -> 100%", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { clampCrossfeedStrength, formatCrossfeedStrength } =
+      require("@/features/equalizer/store/equalizerStore") as {
+        clampCrossfeedStrength: (s: number) => number;
+        formatCrossfeedStrength: (s: number) => string;
+      };
+    expect(formatCrossfeedStrength(0)).toBe("Mati");
+    expect(formatCrossfeedStrength(0.5)).toBe("50%");
+    expect(formatCrossfeedStrength(1)).toBe("100%");
+    expect(clampCrossfeedStrength(2)).toBe(1);
+    expect(clampCrossfeedStrength(-1)).toBe(0);
+    expect(clampCrossfeedStrength(NaN)).toBe(0);
   });
 });
 

@@ -1483,6 +1483,15 @@ void EngineManager::setBalance(
     );
 }
 
+void EngineManager::setCrossfeedStrength(
+    float strength
+) {
+
+    mEngine.setCrossfeedStrength(
+        strength
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {

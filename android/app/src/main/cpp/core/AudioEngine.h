@@ -171,6 +171,10 @@ public:
         float balance
     );
 
+    void setCrossfeedStrength(
+        float strength
+    );
+
     void setStereoWidth(
         float width
     );

@@ -205,6 +205,13 @@ struct DSPParameters {
     bool convolverEnabled =
         false;
 
+    // Crossfeed (2026-12-01): bocoran L<->R (delay 0,3 ms + low-pass
+    // 700 Hz), strength 0..1, 0 = mati. Toggle sendiri di luar preset
+    // EQ (keputusan yang sama dengan HRTF). Dibaca updateParameters()
+    // tiap buffer, sama seperti hrtfEnabled di atas.
+    float crossfeedStrength =
+        0.0f;
+
     // Master EQ (P0-1, 2026-11-19): sakelar master "Pemrosesan DSP".
     // true = rantai DSP jalan normal; false = DSPChain passthrough
     // (DSPConfig.enabled = false). Default true = perilaku sekarang

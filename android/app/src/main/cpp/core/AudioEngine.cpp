@@ -436,6 +436,17 @@ void AudioEngine::setBalance(
 }
 
 // =====================================================
+// CROSSFEED
+// =====================================================
+
+void AudioEngine::setCrossfeedStrength(
+    float strength
+) {
+
+    mState.setCrossfeedStrength(strength);
+}
+
+// =====================================================
 // STEREO WIDTH
 // =====================================================
 

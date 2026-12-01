@@ -201,6 +201,7 @@ export const useEqEffectsState = () => {
   const reverbPreset = useEqualizerStore((s) => s.reverbPreset);
   const masterGain = useEqualizerStore((s) => s.masterGain);
   const balance = useEqualizerStore((s) => s.balance);
+  const crossfeedStrength = useEqualizerStore((s) => s.crossfeedStrength);
   const isBassEnabled = useEqualizerStore((s) => s.isBassEnabled);
   const isVirtualizerEnabled = useEqualizerStore((s) => s.isVirtualizerEnabled);
   const isReverbEnabled = useEqualizerStore((s) => s.isReverbEnabled);
@@ -216,6 +217,9 @@ export const useEqEffectsState = () => {
   const setReverbStore = useEqualizerStore((s) => s.setReverb);
   const setMasterGainStore = useEqualizerStore((s) => s.setMasterGain);
   const setBalanceStore = useEqualizerStore((s) => s.setBalance);
+  const setCrossfeedStrengthStore = useEqualizerStore(
+    (s) => s.setCrossfeedStrength,
+  );
   const flushBassBoostDragStore = useEqualizerStore(
     (s) => s.flushBassBoostDrag,
   );
@@ -227,6 +231,9 @@ export const useEqEffectsState = () => {
   );
   const flushBalanceDragStore = useEqualizerStore(
     (s) => s.flushBalanceDrag,
+  );
+  const flushCrossfeedDragStore = useEqualizerStore(
+    (s) => s.flushCrossfeedDrag,
   );
 
   const setBassEnabled = useCallback(
@@ -285,6 +292,13 @@ export const useEqEffectsState = () => {
     },
     [isDSPDisabled, setBalanceStore],
   );
+  const setCrossfeedStrength = useCallback(
+    (val: number) => {
+      if (isDSPDisabled) return;
+      setCrossfeedStrengthStore(val);
+    },
+    [isDSPDisabled, setCrossfeedStrengthStore],
+  );
   const flushBassBoostDrag = useCallback(() => {
     if (isDSPDisabled) return;
     flushBassBoostDragStore();
@@ -301,6 +315,10 @@ export const useEqEffectsState = () => {
     if (isDSPDisabled) return;
     flushBalanceDragStore();
   }, [isDSPDisabled, flushBalanceDragStore]);
+  const flushCrossfeedDrag = useCallback(() => {
+    if (isDSPDisabled) return;
+    flushCrossfeedDragStore();
+  }, [isDSPDisabled, flushCrossfeedDragStore]);
 
   return useMemo(
     () => ({
@@ -309,6 +327,7 @@ export const useEqEffectsState = () => {
       reverbPreset,
       masterGain,
       balance,
+      crossfeedStrength,
       isBassEnabled,
       isVirtualizerEnabled,
       isReverbEnabled,
@@ -322,10 +341,12 @@ export const useEqEffectsState = () => {
       setReverb,
       setMasterGain,
       setBalance,
+      setCrossfeedStrength,
       flushBassBoostDrag,
       flushVirtualizerDrag,
       flushMasterGainDrag,
       flushBalanceDrag,
+      flushCrossfeedDrag,
     }),
     [
       bassStrength,
@@ -333,6 +354,7 @@ export const useEqEffectsState = () => {
       reverbPreset,
       masterGain,
       balance,
+      crossfeedStrength,
       isBassEnabled,
       isVirtualizerEnabled,
       isReverbEnabled,
@@ -346,10 +368,12 @@ export const useEqEffectsState = () => {
       setReverb,
       setMasterGain,
       setBalance,
+      setCrossfeedStrength,
       flushBassBoostDrag,
       flushVirtualizerDrag,
       flushMasterGainDrag,
       flushBalanceDrag,
+      flushCrossfeedDrag,
     ],
   );
 };

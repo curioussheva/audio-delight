@@ -235,6 +235,7 @@ public:
     bool isHeadphoneCorrectionEnabled() const;
     void setMasterGain(float gain);
     void setBalance(float balance);
+    void setCrossfeedStrength(float strength);
     void setStereoWide(float width);
 
     // immersive

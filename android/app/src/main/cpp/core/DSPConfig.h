@@ -105,6 +105,21 @@ struct DSPConfig {
     bool convolverEnabled =
         false;
 
+    // =============================================
+    // CROSSFEED (2026-12-01)
+    // =============================================
+    //
+    // Bocoran L<->R lewat delay 0,3 ms + low-pass 700 Hz
+    // (CrossfeedProcessor, sesudah convolver, sebelum HRTF — lihat
+    // DSPChain::buildGraph). Strength 0..1, 0 = mati = passthrough
+    // bit-exact. Toggle sendiri, DI LUAR preset EQ (keputusan yang
+    // sama dengan HRTF): preset adalah kurva nada, tidak boleh
+    // diam-diam menghidupkan efek spasial yang hanya bermakna di
+    // headphone — di speaker crossfeed hanya menyempitkan stereo.
+
+    float crossfeedStrength =
+        0.0f;
+
     // (Field immersiveEnabled/solfeggioFreq/brainwaveFreq/resonanceIntensity/
     // dihapus 2026-11-10: tidak pernah dibaca — ImmersiveStage
     // membaca parameter langsung dari DSPParameters, bukan lewat DSPConfig.
@@ -149,6 +164,8 @@ struct DSPConfig {
         hrtfEnabled = false;
 
         convolverEnabled = false;
+
+        crossfeedStrength = 0.0f;
 
         headphoneCorrectionEnabled =
             false;

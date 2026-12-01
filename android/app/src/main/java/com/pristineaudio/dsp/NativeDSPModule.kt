@@ -99,6 +99,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun nativeGetConvolverIrInfo(): IntArray
     private external fun setNativeEqEnabled(enabled: Boolean)
     private external fun setNativeBalance(balance: Float)
+    private external fun setNativeCrossfeedStrength(strength: Float)
     private external fun toggleNativeExclusiveMode(enabled: Boolean)
 
     // 🔥 Status stream aktual — lihat isExclusiveModeActive() di bawah.
@@ -534,6 +535,13 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setBalance(balance: Double) {
         if (engineAvailable) setNativeBalance(balance.toFloat())
         else Log.w(TAG, "setBalance dibuang: engine native tidak tersedia")
+    }
+
+    // Crossfeed (2026-12-01): setter void tanpa sessionId (engine
+    // global, seperti setBalance di atas) — gagal hanya dicatat (F14).
+    override fun setCrossfeedStrength(strength: Double) {
+        if (engineAvailable) setNativeCrossfeedStrength(strength.toFloat())
+        else Log.w(TAG, "setCrossfeedStrength dibuang: engine native tidak tersedia")
     }
 
     override fun setExclusiveMode(enabled: Boolean) {

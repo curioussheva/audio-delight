@@ -37,6 +37,9 @@ export interface NativeDSPInterface {
   // diverifikasi seperti setter lain (dulu void).
   setMasterGain(gain: number): Promise<boolean>;
   setBalance(balance: number): void;
+  // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1, 0 = mati.
+  // Setter void tanpa sessionId (engine global, seperti setBalance).
+  setCrossfeedStrength(strength: number): void;
   setExclusiveMode(enabled: boolean): void;
 
   // USB Direct — backend output kedua (UAC2). `?.()` di pemakai supaya

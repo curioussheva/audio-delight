@@ -112,6 +112,10 @@ export interface Spec extends TurboModule {
   // diverifikasi seperti setter lain (dulu void).
   setMasterGain(gain: number): Promise<boolean>;
   setBalance(balance: number): void;
+  // Crossfeed (2026-12-01): bocoran L<->R (delay 0,3 ms + low-pass
+  // 700 Hz, ala Meier), strength 0..1, 0 = mati. Setter void tanpa
+  // sessionId (engine global, seperti setBalance di atas).
+  setCrossfeedStrength(strength: number): void;
   setExclusiveMode(enabled: boolean): void;
 
   // USB Direct — backend output kedua (UAC2 via usbdevfs, 2026-11-19).

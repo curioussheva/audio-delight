@@ -50,6 +50,9 @@ export interface EqualizerStore {
   // Mesin native sudah lengkap (setBalance); bukan bagian profil preset
   // (seperti master gain: level output global, bukan kurva).
   balance: number;
+  // Crossfeed 0..1 (0 = mati, 1 = penuh). Bukan bagian profil preset
+  // (seperti HRTF: efek spasial headphone-only, bukan kurva).
+  crossfeedStrength: number;
   audioSessionId: number;
   isInitialized: boolean;
   // Preferensi isEQEnabled sebelum DSP Guard mematikannya saat masuk
@@ -77,6 +80,7 @@ export interface EqualizerStore {
   setReverb: (preset: number) => Promise<void>;
   setMasterGain: (gain: number) => Promise<void>;
   setBalance: (balance: number) => Promise<void>;
+  setCrossfeedStrength: (strength: number) => Promise<void>;
   setBandGain: (index: number, gain: number) => void;
   setBandsGain: (gains: number[]) => Promise<void>; // Ditambahkan untuk Full EQ Apply
 
@@ -88,6 +92,7 @@ export interface EqualizerStore {
   flushVirtualizerDrag: () => void;
   flushMasterGainDrag: () => void;
   flushBalanceDrag: () => void;
+  flushCrossfeedDrag: () => void;
 
   // Preset Management
   applyPreset: (presetId: string) => void;

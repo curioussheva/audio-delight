@@ -77,6 +77,9 @@ import {
   formatBalance,
   BALANCE_MIN,
   BALANCE_MAX,
+  formatCrossfeedStrength,
+  CROSSFEED_MIN,
+  CROSSFEED_MAX,
   MASTER_GAIN_DB_MIN,
   MASTER_GAIN_DB_RANGE,
 } from "@/features/equalizer/store/equalizerStore";
@@ -85,6 +88,7 @@ import { SavePresetModal } from "@/features/equalizer/components/SavePresetModal
 import { HeadphoneSection } from "@/features/headphone/components/HeadphoneSection";
 import { useHeadphoneCorrection } from "@/features/headphone/hooks/useHeadphoneCorrection";
 import { useHrtfGate } from "@/features/hrtf/hooks/useHrtfGate";
+import { useCrossfeedGate } from "@/features/crossfeed/hooks/useCrossfeedGate";
 import { useHrtfStore } from "@/features/hrtf/store/hrtfStore";
 import { useConvolverStore } from "@/features/convolver/store/convolverStore";
 import {
@@ -936,6 +940,7 @@ const EqEffectsCard = memo(() => {
     reverbPreset,
     masterGain,
     balance,
+    crossfeedStrength,
     isBassEnabled,
     isVirtualizerEnabled,
     isReverbEnabled,
@@ -949,10 +954,12 @@ const EqEffectsCard = memo(() => {
     setReverb,
     setMasterGain,
     setBalance,
+    setCrossfeedStrength,
     flushBassBoostDrag,
     flushVirtualizerDrag,
     flushMasterGainDrag,
     flushBalanceDrag,
+    flushCrossfeedDrag,
   } = useEqEffectsState();
   const showToast = useToastStore((s) => s.showToast);
 
@@ -971,6 +978,21 @@ const EqEffectsCard = memo(() => {
     (v: number) => setBalance(v),
     [setBalance],
   );
+
+  // Crossfeed (2026-12-01): slider 0..1 di bawah balance — satu
+  // baris sendiri, pola yang sama dengan balance. 0 = mati. Di-gate
+  // isEQEnabled seperti balance + gate headphone (lihat
+  // useCrossfeedGate di bawah).
+  const handleCrossfeedChange = useCallback(
+    (v: number) => setCrossfeedStrength(v),
+    [setCrossfeedStrength],
+  );
+
+  // Crossfeed gate (2026-12-01): pola yang sama dengan HRTF di
+  // bawah — gate hook dipakai juga di sini supaya seksi ini tahu
+  // perangkat aktif headphone atau bukan. Gate utama hidup di
+  // ThemedStack (_layout.tsx).
+  const { crossfeedAllowed } = useCrossfeedGate();
 
   // HRTF — virtual speaker (langkah 7, 2026-11-19): toggle sendiri di
   // luar preset; gate hook dipakai juga di sini supaya seksi ini tahu
@@ -1250,6 +1272,81 @@ const EqEffectsCard = memo(() => {
                 KANAN
               </Text>
             </View>
+          </View>
+
+          {/* CROSSFEED (2026-12-01): slider horizontal 0..1 di bawah
+              balance — satu baris sendiri, pola yang sama dengan
+              balance. 0 = mati (passthrough). Di-gate isEQEnabled
+              seperti balance + gate headphone: di speaker, crossfeed
+              hanya menyempitkan stereo (lihat useCrossfeedGate). */}
+          <View
+            style={[
+              styles.crossfeedRow,
+              { borderTopColor: colors.border.medium },
+            ]}
+          >
+            <View style={styles.crossfeedLabels}>
+              <Text
+                style={[
+                  styles.crossfeedLabel,
+                  { color: colors.text.secondary },
+                ]}
+              >
+                CROSSFEED
+              </Text>
+              <Text
+                style={[
+                  styles.crossfeedValue,
+                  { color: colors.text.primary },
+                ]}
+              >
+                {formatCrossfeedStrength(crossfeedStrength)}
+              </Text>
+            </View>
+            <View style={styles.crossfeedSliderRow}>
+              <Text
+                style={[
+                  styles.crossfeedEnd,
+                  { color: colors.text.tertiary },
+                ]}
+              >
+                MATI
+              </Text>
+              <Slider
+                style={styles.crossfeedSlider}
+                minimumValue={CROSSFEED_MIN}
+                maximumValue={CROSSFEED_MAX}
+                step={0.01}
+                value={crossfeedStrength}
+                onValueChange={handleCrossfeedChange}
+                onSlidingComplete={flushCrossfeedDrag}
+                minimumTrackTintColor={masterColor}
+                maximumTrackTintColor={colors.background.tertiary}
+                thumbTintColor={masterColor}
+                disabled={isDSPDisabled || !isEQEnabled || !crossfeedAllowed}
+                accessibilityLabel="Crossfeed"
+                accessibilityRole="adjustable"
+              />
+              <Text
+                style={[
+                  styles.crossfeedEnd,
+                  { color: colors.text.tertiary },
+                ]}
+              >
+                PENUH
+              </Text>
+            </View>
+            {!crossfeedAllowed ? (
+              <Text
+                style={[
+                  styles.disabledCaption,
+                  { color: colors.text.secondary },
+                ]}
+              >
+                Hanya di headphone — colok headphone / DAC / TWS untuk
+                menyalakan crossfeed.
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -2230,6 +2327,29 @@ const styles = StyleSheet.create({
   },
   balanceSlider: { flex: 1 },
   balanceEnd: { fontSize: 10, fontWeight: "bold", letterSpacing: 1 },
+  // CROSSFEED (2026-12-01): baris horizontal di bawah balance,
+  // dalam kartu efek yang sama — pola yang sama dengan balance.
+  crossfeedRow: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    paddingHorizontal: 8,
+  },
+  crossfeedLabels: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 8,
+  },
+  crossfeedLabel: { fontSize: 10, fontWeight: "bold", letterSpacing: 1 },
+  crossfeedValue: { fontSize: 13, fontWeight: "900" },
+  crossfeedSliderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  crossfeedSlider: { flex: 1 },
+  crossfeedEnd: { fontSize: 10, fontWeight: "bold", letterSpacing: 1 },
   reverbRow: {
     flexDirection: "row",
     alignItems: "center",

@@ -379,6 +379,9 @@ void AudioCallback::updateParameters() {
     // HRTF (2026-11-19): virtual speaker ±30°.
     mParams.hrtfEnabled = mState.hrtfEnabled();
 
+    // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1.
+    mParams.crossfeedStrength = mState.crossfeedStrength();
+
     // Convolver (2026-11-20): impulse response loader.
     mParams.convolverEnabled = mState.convolverEnabled();
 

@@ -7,6 +7,7 @@
 
 #include "convolution/IRLoader.h"
 #include "dynamics/LimiterNode.h"
+#include "headphone/CrossfeedProcessor.h"
 #include "headphone/HeadphoneCorrectionNode.h"
 #include "hrtf/HRTFNode.h"
 #include "spatial/StereoWidenerNode.h"
@@ -306,6 +307,40 @@ void DSPChain::buildGraph() {
             }
         }
     }
+
+    // =========================================
+    // CROSSFEED STAGE (2026-12-01)
+    // =========================================
+    //
+    // Bocoran L<->R lewat delay 0,3 ms + low-pass 700 Hz (ala
+    // Meier) sesudah convolver, sebelum HRTF. Urutan ini disengaja:
+    //   - Sesudah widener: crossfeed menyempitkan image — kalau
+    //     duduk SEBELUM widener, widener (mid/side) akan melebarkan
+    //     lagi hasil crossfeed; duduk sesudahnya, efeknya berlaku
+    //     untuk mix yang sudah dilebarkan.
+    //   - Sesudah reverb + convolver: ekor ruang ikut di-crossfeed
+    //     (seluruh mix yang terdengar jadi "speaker"), bukan hanya
+    //     sinyal kering — kalau sebelum reverb, ekor yang
+    //     ter-dekorelasi mengembalikan lebar di bagian basah.
+    //   - Sebelum HRTF: HRTF merender virtual speaker dari mix yang
+    //     sudah di-crossfeed; kalau duduk SESUDAH HRTF, bocoran
+    //     silang akan mengaburkan cue interaural (ITD/ILD) HRIR.
+    //     Crossfeed + HRTF bersamaan = kumulatif (image makin
+    //     sempit + ter-spatialisasi) — user memilih satu atau
+    //     keduanya, satu perubahan per waktu (A/B).
+    //   - Sebelum gain: master gain mengatur level AKHIR termasuk
+    //     crossfeed; slider gain 0 tetap membisukan segalanya.
+    //   - Sebelum limiter: limiter menangkap puncak campuran.
+    // Strength 0 = node passthrough bit-exact (biaya NOL sesudah
+    // fade), jadi rantai tanpa crossfeed berperilaku persis seperti
+    // sebelumnya. Bit-perfect tidak tersentuh: node hanya hidup di
+    // DSPChain (processDSP), processBitPerfect() no-op.
+
+    mGraph.addNode(
+        std::make_unique<
+            dsp::CrossfeedProcessor
+        >()
+    );
 
     // =========================================
     // HRTF STAGE (2026-11-19)
