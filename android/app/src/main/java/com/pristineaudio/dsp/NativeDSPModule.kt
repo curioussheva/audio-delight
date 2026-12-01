@@ -6,7 +6,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.facebook.fbreact.specs.NativeDSPModuleSpec
+import com.pristineaudio.app.NativeDSPModuleSpec
 import com.facebook.react.bridge.*
 import com.pristineaudio.NativeLibrary
 import com.pristineaudio.usb.UsbDirectManager
@@ -21,7 +21,7 @@ import com.pristineaudio.usb.UsbDirectManager
 // saat drag di Dev, log #25).
 //
 // Kini: mengimplementasikan generated spec codegen
-// (com.facebook.fbreact.specs.NativeDSPModuleSpec, dari
+// (com.pristineaudio.app.NativeDSPModuleSpec, dari
 // src/specs/NativeDSPModule.ts) dan didaftarkan lewat
 // PristineAudioTurboPackage (BaseReactPackage) — BUKAN lagi lewat
 // PristineAudioPackage legacy. Tidak ada perubahan perilaku: semua bodi

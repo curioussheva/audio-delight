@@ -118,20 +118,21 @@ android {
 // E4 (2026-12-01): sumber codegen untuk kompilasi KOTLIN.
 //
 // Plugin RN hanya mendaftarkan `build/generated/source/codegen/java` ke
-// source set JAVA (`main.java.srcDir`) — kompilasi Kotlin
-// (`compileReleaseKotlin`) TIDAK melihatnya, sehingga Kotlin yang
-// meng-extend spec hasil codegen (`NativeDSPModuleSpec`) gagal dengan
-// "Unresolved reference" (build Preview 46554955921).
-//
-// Percobaan 1 (GAGAL, build 46557958186): `android { sourceSets {
-// main { kotlin.srcDirs += ... } } }` — di Kotlin Gradle Plugin 2.x
-// (proyek ini: 2.0.21) penambahan lewat `android.sourceSets` TIDAK
-// lagi diteruskan ke tugas kompilasi Kotlin. Yang benar di KGP 2.x:
-// daftarkan lewat ekstensi `kotlin { sourceSets { ... } }` di bawah
-// (KotlinAndroidProjectExtension) — ini yang dibaca `compile*Kotlin`.
+// source set JAVA (`main.java.srcDir`). Blok ini mendaftarkan direktori
+// yang sama ke source set Kotlin (KotlinAndroidProjectExtension —
+// cara yang benar di Kotlin Gradle Plugin 2.x; penambahan lewat
+// `android.sourceSets` TIDAK diteruskan ke tugas kompilasi Kotlin).
 // Urutan tugas sudah dijamin plugin RN (preBuild ->
-// generateCodegenArtifactsFromSchema); ini hanya soal visibilitas
-// source, bukan dependensi tugas.
+// generateCodegenArtifactsFromSchema).
+//
+// CATATAN JUJUR: blok ini (dan wiring KotlinCompile di bawah) BUKAN
+// akar perbaikan build — empat build gagal bukan karena wiring,
+// melainkan karena import paket spec yang SALAH di Kotlin
+// (`com.facebook.fbreact.specs`, dari skrip wrapper lokal) sementara
+// tugas Gradle men-generate spec ke `com.pristineaudio.app`
+// (codegenJavaPackageName). Keduanya dibiarkan sebagai sabuk pengaman
+// visibilitas; bila build sudah hijau, penghapusannya bisa jadi
+// pilihan bersih-bersih terpisah.
 kotlin {
     sourceSets {
         main {
@@ -140,58 +141,18 @@ kotlin {
     }
 }
 
-// E4 DIAGNOSTIK (2026-12-01, SEMENTARA — hapus setelah build hijau).
+// E4 (2026-12-01): wiring LANGSUNG tugas kompilasi Kotlin.
 //
-// Empat build Preview gagal `Unresolved reference 'NativeDSPModuleSpec'`
-// padahal :app:generateCodegenArtifactsFromSchema jalan sebelum
-// :app:preBuild di setiap run, dan tiga wiring (android.sourceSets,
-// kotlin.sourceSets, KotlinCompile.source) tidak mengubah apa pun.
-// Tugas ini mencetak ground truth sesaat sebelum compileReleaseKotlin:
-// apakah file spec ada di disk, apakah schema.json memuat DSP, dan
-// apakah tugas kompilasi melihat direktori codegen. Outputnya
-// ([E4-DIAG]) tampil di log build.
-tasks.register("diagnoseE4Codegen") {
-    dependsOn("generateCodegenArtifactsFromSchema")
-    doLast {
-        def codegenDir = layout.buildDirectory.dir("generated/source/codegen").get().asFile
-        def specsDir = new File(codegenDir, "java/com/facebook/fbreact/specs")
-        println("[E4-DIAG] codegenDir=${codegenDir} exists=${codegenDir.exists()}")
-        println("[E4-DIAG] specsDir exists=${specsDir.exists()} files=${specsDir.exists() ? specsDir.list()?.toList() : 'N/A'}")
-        def schema = new File(codegenDir, "schema.json")
-        println("[E4-DIAG] schema exists=${schema.exists()} size=${schema.exists() ? schema.length() : 'N/A'} hasDSP=${schema.exists() ? schema.text.contains('NativeDSPModule') : 'N/A'}")
-        def kotlinCompile = tasks.named("compileReleaseKotlin").get()
-        def allSrc = kotlinCompile.source.files.files
-        println("[E4-DIAG] compileReleaseKotlin total source files=${allSrc.size()} codegen files=${allSrc.findAll { it.path.contains('codegen') }}")
-        println("[E4-DIAG] compileReleaseKotlin source roots=${allSrc.collect { it.parent }.unique().sort()}")
-    }
-}
-tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-    // LAZY: tasks.named("compileReleaseKotlin") di sini GAGAL saat
-    // konfigurasi (build 46568311470) — task variant AGP belum ada
-    // ketika app/build.gradle dievaluasi. withType+configureEach
-    // menunda sampai task-nya dibuat.
-    if (name == "compileReleaseKotlin") {
-        dependsOn("diagnoseE4Codegen")
-    }
-}
-
-// E4 (2026-12-01): wiring LANGSUNG tugas kompilasi Kotlin (percobaan 3).
+// Daftarkan direktori codegen LANGSUNG sebagai source tugas
+// KotlinCompile (melewati semantik source set) + dependensi eksplisit
+// ke tugas codegen.
 //
-// Dua percobaan source-set GAGAL dengan error yang sama persis
-// (build 46554955921 tanpa wiring; 46557958186 via
-// android.sourceSets.main.kotlin.srcDirs; 46560628207 via
-// kotlin.sourceSets.main.kotlin.srcDir): kotlinc tetap tidak
-// me-resolve `NativeDSPModuleSpec`, padahal
-// :app:generateCodegenArtifactsFromSchema jalan sebelum
-// :app:preBuild di setiap run. Pola pembanding yang terbukti jalan
-// (react-native-screens) TIDAK memakai wiring codegen-dir sama
-// sekali — spec-nya di-commit di repo (src/paper/java) sehingga
-// terbaca sebagai source biasa. Karena wiring source-set tidak
-// menembus di KGP 2.0.21 + AGP 8.6.0 ini, daftarkan direktori
-// codegen LANGSUNG sebagai source tugas KotlinCompile (melewati
-// semantik source set) + dependensi eksplisit ke tugas codegen.
-// Bila ini pun gagal, fallback berikutnya: commit spec hasil
-// codegen ke repo (pola screens), bukan wiring keempat.
+// CATATAN JUJUR: seperti blok kotlin.sourceSets di atas, wiring ini
+// BUKAN akar perbaikan build — empat build gagal karena import paket
+// spec yang salah (`com.facebook.fbreact.specs` vs
+// `com.pristineaudio.app`), bukan karena visibilitas source.
+// Dibiarkan sebagai sabuk pengaman; penghapusannya bisa jadi pilihan
+// bersih-bersih terpisah setelah build hijau.
 tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
     dependsOn("generateCodegenArtifactsFromSchema")
     source(layout.buildDirectory.dir("generated/source/codegen/java"))
