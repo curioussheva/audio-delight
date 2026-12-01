@@ -186,6 +186,18 @@ export const ParametricSpectrumView: React.FC<
     return visualizerService.setOnSuspendChange(setVisualizerSuspended);
   }, []);
 
+  // Item 2 (log #29): tahan Canvas sampai service benar-benar Started.
+  // Onset gagal #29 di detik mount, SEBELUM service start — satu frame
+  // sesudah fokus (F2) tidak cukup. Nilai awal dari getStatus() supaya
+  // remount saat service sudah jalan tidak menunggu sia-sia.
+  const [serviceStarted, setServiceStarted] = useState(
+    () => visualizerService.getStatus().isStarted,
+  );
+
+  useEffect(() => {
+    return visualizerService.setOnStartedChange(setServiceStarted);
+  }, []);
+
   useEffect(() => {
     return visualizerService.setOnError(() => setFftError(true));
   }, []);
@@ -228,24 +240,27 @@ export const ParametricSpectrumView: React.FC<
     isSuspendedSV.value = !appActiveRef.current || !isFocused;
   }, [isFocused]);
 
-  // F2 (item 27) + F2b (log #29): tunda gambar pertama sampai surface
-  // siap — Canvas baru di-render satu frame sesudah layar fokus DAN
-  // app foreground. F2b: saat app ke background, route tetap "fokus"
-  // di navigator, jadi gate fokus saja tidak melepas Canvas — badai
+  // F2 (item 27) + F2b (log #29) + Started gate (log #29, item 2):
+  // tunda gambar pertama sampai surface siap — Canvas baru di-render
+  // satu frame sesudah layar fokus DAN app foreground DAN service
+  // Started. F2b: saat app ke background, route tetap "fokus" di
+  // navigator, jadi gate fokus saja tidak melepas Canvas — badai
   // updateAndRelease 21/dtk di log #29 (106×/4,5 dtk, 42×/3,2 dtk).
   // Lepas Canvas juga saat background (readyToDraw false) supaya
   // surface dilepas dengan bersih; mount ulang satu frame sesudah
-  // kembali foreground. Saat tidak fokus, Canvas dilepas (F1 menahan
-  // redraw; ini melepas surface-nya sekalian).
+  // kembali foreground. Started gate: onset gagal #29 di detik mount,
+  // sebelum service start — jangan gambar sebelum native visualizer
+  // benar-benar jalan (resume pasca-background ikut tercakup lewat
+  // kanal setOnStartedChange yang sama).
   const [readyToDraw, setReadyToDraw] = useState(false);
   useEffect(() => {
-    if (!isFocused || !appActive) {
+    if (!isFocused || !appActive || !serviceStarted) {
       setReadyToDraw(false);
       return;
     }
     const raf = requestAnimationFrame(() => setReadyToDraw(true));
     return () => cancelAnimationFrame(raf);
-  }, [isFocused, appActive]);
+  }, [isFocused, appActive, serviceStarted]);
 
   // U-P1-29: JANGAN tampilkan animasi sinus palsu seolah spektrum live
   // saat FFT native tidak mengembalikan data. Bar diam di lantai (0.05)

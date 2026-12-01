@@ -128,6 +128,18 @@ class VisualizerService {
   private suspendHandlers = new Set<(suspended: boolean) => void>();
 
   /**
+   * Handler perubahan started (log #29, item 2) — ADITIF, sama seperti
+   * suspendHandlers. Dipanggil dengan nilai isStarted terbaru tiap
+   * transisi start/pause/suspend/stop; UI (Parametric) menahan Canvas
+   * sampai service benar-benar Started, bukan sekadar satu frame
+   * sesudah fokus (onset gagal #29 di detik mount, sebelum start).
+   * lastNotifiedStarted menahan notifikasi ganda saat nilai tidak
+   * berubah (mis. doStart gagal — isStarted memang sudah false).
+   */
+  private startedHandlers = new Set<(started: boolean) => void>();
+  private lastNotifiedStarted = false;
+
+  /**
    * Daftarkan handler perubahan suspend. Mengembalikan unsubscribe.
    */
   setOnSuspendChange(handler: (suspended: boolean) => void): () => void {
@@ -141,6 +153,26 @@ class VisualizerService {
     for (const handler of this.suspendHandlers) {
       try {
         handler(this.isSuspended);
+      } catch {}
+    }
+  }
+
+  /**
+   * Daftarkan handler perubahan started. Mengembalikan unsubscribe.
+   */
+  setOnStartedChange(handler: (started: boolean) => void): () => void {
+    this.startedHandlers.add(handler);
+    return () => {
+      this.startedHandlers.delete(handler);
+    };
+  }
+
+  private notifyStartedChange(): void {
+    if (this.lastNotifiedStarted === this.isStarted) return;
+    this.lastNotifiedStarted = this.isStarted;
+    for (const handler of this.startedHandlers) {
+      try {
+        handler(this.isStarted);
       } catch {}
     }
   }
@@ -340,6 +372,7 @@ class VisualizerService {
     if (!this.isStarted) return;
     if (this.dataCallbacks.size > 0 || this.sharedValues.size > 0) return;
     this.isStarted = false;
+    this.notifyStartedChange();
     this.stopPolling();
     this.stopNativeVisualizer();
   }
@@ -377,6 +410,7 @@ class VisualizerService {
     if (this.isStarted && this.lastSessionId !== sessionId) {
       this.stopNativeVisualizer();
       this.isStarted = false;
+      this.notifyStartedChange();
     }
 
     this.lastSessionId = sessionId;
@@ -407,11 +441,13 @@ class VisualizerService {
         this.lastSessionId = sessionId;
         this.startPolling();
         console.log("[VisualizerService] Started for session", sessionId);
+        this.notifyStartedChange();
         return true;
       }
       throw new Error("Native returned false");
     } catch (error) {
       this.isStarted = false;
+      this.notifyStartedChange();
 
       if (this.retryCount < this.maxRetries) {
         this.retryCount++;
@@ -435,6 +471,7 @@ class VisualizerService {
 
     this.isPaused = true;
     this.isStarted = false;
+    this.notifyStartedChange();
     this.stopPolling();
     this.stopNativeVisualizer();
     console.log("[VisualizerService] Paused");
@@ -455,6 +492,7 @@ class VisualizerService {
     this.isSuspended = true;
     if (this.isStarted) {
       this.isStarted = false;
+      this.notifyStartedChange();
       this.stopPolling();
       this.stopNativeVisualizer();
     }
@@ -532,6 +570,7 @@ class VisualizerService {
     console.log("[VisualizerService] Stopping...");
 
     this.isStarted = false;
+    this.notifyStartedChange();
     this.isPaused = false;
     // Item 28: kill-switch juga membersihkan janji in-flight — start
     // berikutnya untuk sesi yang sama harus `doStart` baru, bukan
@@ -585,6 +624,7 @@ class VisualizerService {
     this.sharedValues.clear();
     this.errorHandlers.clear();
     this.suspendHandlers.clear();
+    this.startedHandlers.clear();
   }
 
   // ============================================================================

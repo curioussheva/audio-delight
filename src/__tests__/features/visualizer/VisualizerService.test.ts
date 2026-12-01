@@ -464,6 +464,28 @@ describe("VisualizerService (multi-subscriber)", () => {
       expect(seen).toEqual([true, false]);
     });
 
+    test("setOnStartedChange diberitahu tiap transisi + unsubscribe", async () => {
+      const seen: boolean[] = [];
+      const seen2: boolean[] = [];
+      visualizerService.setOnStartedChange((s) => seen.push(s));
+      const unsub2 = visualizerService.setOnStartedChange((s) =>
+        seen2.push(s),
+      );
+      unsub2();
+      visualizerService.setDataCallback(() => {}, {
+        pollingIntervalMs: 10,
+      });
+      await visualizerService.start(123);
+      expect(seen).toEqual([true]);
+      expect(seen2).toEqual([]);
+
+      visualizerService.pause();
+      expect(seen).toEqual([true, false]);
+
+      await visualizerService.resume();
+      expect(seen).toEqual([true, false, true]);
+    });
+
     test("stop() mencabut tahanan suspend", async () => {
       visualizerService.setDataCallback(() => {}, {
         pollingIntervalMs: 10,

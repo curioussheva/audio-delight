@@ -128,11 +128,37 @@ describe("analyzer node render", () => {
   test("F2b (log #29): Canvas lepas juga saat AppState background", () => {
     // Badai updateAndRelease 21/dtk saat background: route tetap
     // "fokus" di navigator, jadi gate fokus saja tidak melepas Canvas.
-    // readyToDraw juga false bila AppState bukan active.
+    // readyToDraw juga false bila AppState bukan active (dan bila
+    // service belum Started — gate item 2).
     const parametric = read(
       "../../../features/visualizer/components/ParametricSpectrumView.tsx",
     );
-    expect(parametric).toContain("if (!isFocused || !appActive) {");
-    expect(parametric).toContain("}, [isFocused, appActive]);");
+    expect(parametric).toContain(
+      "if (!isFocused || !appActive || !serviceStarted) {",
+    );
+    expect(parametric).toContain(
+      "}, [isFocused, appActive, serviceStarted]);",
+    );
+  });
+
+  test("Started gate (log #29, item 2): Canvas tahan sampai service Started", () => {
+    // Onset gagal #29 di detik mount, sebelum service start — satu
+    // frame sesudah fokus tidak cukup. Komponen melanggan kanal
+    // setOnStartedChange service (pola sama dengan setOnSuspendChange).
+    const parametric = read(
+      "../../../features/visualizer/components/ParametricSpectrumView.tsx",
+    );
+    expect(parametric).toContain(
+      "const [serviceStarted, setServiceStarted] = useState(",
+    );
+    expect(parametric).toContain(
+      "visualizerService.setOnStartedChange(setServiceStarted)",
+    );
+    const service = read(
+      "../../../features/visualizer/services/VisualizerService.ts",
+    );
+    expect(service).toContain(
+      "setOnStartedChange(handler: (started: boolean) => void)",
+    );
   });
 });
