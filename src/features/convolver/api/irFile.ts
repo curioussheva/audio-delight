@@ -34,6 +34,22 @@ export interface ConvolverIrMeta {
 /** Subdirektori IR di dalam documentDirectory. */
 export const CONVOLVER_DIR_NAME = "convolver";
 
+/**
+ * Kupas prefix `file://` dari URI expo-file-system menjadi path
+ * filesystem polos untuk native (`fopen`).
+ *
+ * Tanpa ini setiap load IR gagal FileError ("File IR tidak bisa
+ * dibaca."): saveIrFile mengembalikan URI `file:///data/...`, store
+ * meneruskannya apa adanya ke loadConvolverIr, dan fopen("file:///")
+ * tidak pernah berhasil — padahal file-nya ada. Berlaku untuk SEMUA
+ * file IR, bukan file tertentu (Marshall Vintage 1–4, 2026-12-01).
+ * Hanya dipakai di batas panggil native; state yang dipersist
+ * (`ir.path`) dan FileSystem (copy/delete) tetap memakai URI.
+ */
+export function toNativePath(uri: string): string {
+  return uri.replace(/^file:\/\//, "");
+}
+
 /** Pesan error Indonesia untuk tiap status load native. */
 export function convolverIrErrorMessage(status: number): string {
   switch (status) {

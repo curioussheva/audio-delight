@@ -28,6 +28,7 @@ import {
   pickIrFile,
   saveIrFile,
   deleteIrFile,
+  toNativePath,
   convolverIrErrorMessage,
 } from "../api/irFile";
 import type { ConvolverIrMeta } from "../api/irFile";
@@ -134,7 +135,9 @@ export const useConvolverStore = create<ConvolverStore>()(
 
         let status: number;
         try {
-          status = await NativeDSPModule.loadConvolverIr(destPath);
+          status = await NativeDSPModule.loadConvolverIr(
+            toNativePath(destPath),
+          );
         } catch (e) {
           await deleteIrFile(destPath);
           const error = "Gagal memuat IR ke engine.";
@@ -205,7 +208,9 @@ export const useConvolverStore = create<ConvolverStore>()(
             return;
           }
           try {
-            const status = await NativeDSPModule.loadConvolverIr(ir.path);
+            const status = await NativeDSPModule.loadConvolverIr(
+              toNativePath(ir.path),
+            );
             if (status !== ConvolverIrStatus.Ok) {
               // File hilang / rusak sesudah restart: bersihkan state
               // supaya UI tidak mengklaim IR yang tidak ada.

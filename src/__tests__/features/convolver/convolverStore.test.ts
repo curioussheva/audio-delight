@@ -142,7 +142,7 @@ describe("convolverStore", () => {
       to: "file:///doc/convolver/Hall Besar.wav",
     });
     expect(mockLoadConvolverIr).toHaveBeenCalledWith(
-      "file:///doc/convolver/Hall Besar.wav",
+      "/doc/convolver/Hall Besar.wav",
     );
     expect(store.getState().ir).toEqual({
       name: "Hall Besar.wav",
@@ -235,7 +235,7 @@ describe("convolverStore", () => {
     await store.getState().restoreToNative();
 
     expect(mockLoadConvolverIr).toHaveBeenCalledWith(
-      "file:///doc/convolver/Hall Besar.wav",
+      "/doc/convolver/Hall Besar.wav",
     );
     expect(mockSetConvolverEnabled).toHaveBeenCalledWith(true, 7);
   });
@@ -294,7 +294,7 @@ describe("convolverStore", () => {
     await store.getState().preloadConvolverIr();
 
     expect(mockLoadConvolverIr).toHaveBeenCalledWith(
-      "file:///doc/convolver/Hall Besar.wav",
+      "/doc/convolver/Hall Besar.wav",
     );
     expect(mockSetConvolverEnabled).not.toHaveBeenCalled();
   });
@@ -320,7 +320,7 @@ describe("convolverStore", () => {
     await store.getState().preloadConvolverIr();
 
     expect(mockLoadConvolverIr).toHaveBeenCalledWith(
-      "file:///doc/convolver/Hall Besar.wav",
+      "/doc/convolver/Hall Besar.wav",
     );
   });
 
