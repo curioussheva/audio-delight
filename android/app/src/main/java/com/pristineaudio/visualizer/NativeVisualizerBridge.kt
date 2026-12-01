@@ -1,9 +1,42 @@
 package com.pristineaudio.visualizer
 
 import com.facebook.react.bridge.*
-import com.facebook.react.module.annotations.ReactModule
 import android.util.Log
 import com.pristineaudio.NativeLibrary
+import com.pristineaudio.app.NativeVisualizerBridgeSpec
+
+// ============================================================
+// MIGRASI TURBOMODULE (E7, 2026-12-01) — modul KEEMPAT yang bermigrasi
+// (sesudah NativeDSPModule E4, NativePlaybackModule E5,
+// NativePlaybackService E6).
+// ============================================================
+//
+// Dulu: ReactContextBaseJavaModule + @ReactMethod (jalur interop legacy).
+// Kini: mengimplementasikan generated spec codegen
+// (com.pristineaudio.app.NativeVisualizerBridgeSpec, dari
+// src/specs/NativeVisualizerBridge.ts) dan didaftarkan lewat
+// PristineAudioTurboPackage (BaseReactPackage) — BUKAN lagi lewat
+// PristineAudioPackage legacy. Tidak ada perubahan perilaku: semua bodi
+// method disalin persis; yang berubah hanya signature (codegen meng-emit
+// `double` untuk semua `number` TS) dan konversi di perbatasan:
+//
+//   - startVisualizer: audioSessionId Int -> Double + .toInt() (param
+//     hanya dipakai di log; data datang dari engine sendiri, bukan dari
+//     sesi audio sistem — lihat komentar bodi).
+//
+// @ReactMethod TIDAK ditulis di override: JavaModuleWrapper.findMethods()
+// membaca anotasi dari kelas spec abstrak (superclass), bukan dari
+// subclass — begitu pola codegen RN 0.83 bekerja. getName() juga sudah
+// diimplementasikan spec (NAME = "NativeVisualizerBridge").
+//
+// needsEagerInit = false (LAZY, seperti E4 DSP dan E6 Service): tidak ada
+// pihak Kotlin/Java yang bergantung pada instance modul ini — companion
+// tidak punya `instance`, tidak ada `getNativeModule(...)` di tree
+// Kotlin, tidak ada event native→JS (polling-only via getFFTData; F6
+// menghapus addListener/removeListeners dari spec karena native tidak
+// mengirim event apa pun). JS (VisualizerService, satu setInterval,
+// await) satu-satunya pemanggil — lazy aman, paritas lifecycle dengan
+// legacy terjaga (modul dibuat saat JS pertama memanggil).
 
 /**
  * Jembatan visualizer: sample audio dari engine C++ -> 128 bin spektrum -> JS.
@@ -44,9 +77,8 @@ import com.pristineaudio.NativeLibrary
  * menggambar garis datar tanpa penjelasan. Sekarang kegagalan di-reject
  * dengan kode yang jelas; pemanggil di JS memutuskan apa yang ditampilkan.
  */
-@ReactModule(name = NativeVisualizerBridge.NAME)
 class NativeVisualizerBridge(reactContext: ReactApplicationContext) :
-    ReactContextBaseJavaModule(reactContext) {
+    NativeVisualizerBridgeSpec(reactContext) {
 
     // 🔥 LAZY LOAD (2026-11-10): dulu `nativeAvailable` di-set di init via
     // System.loadLibrary — memuat ~40MB .so di main thread saat cold start.
@@ -57,14 +89,11 @@ class NativeVisualizerBridge(reactContext: ReactApplicationContext) :
         get() = NativeLibrary.ensureLoaded()
 
     companion object {
-        const val NAME = "NativeVisualizerBridge"
         private const val TAG = "NativeVisualizerBridge"
 
         /** Jumlah bin yang dikirim ke JS. Dipertahankan agar cocok dengan fft.ts. */
         private const val OUTPUT_BINS = 128
     }
-
-    override fun getName() = NAME
 
     // E1 (2026-11-19): satu FloatArray(128) yang dipakai ulang tiap
     // panggilan getFFTData(). JNI getSpectrumData hanya mengisinya via
@@ -102,8 +131,7 @@ class NativeVisualizerBridge(reactContext: ReactApplicationContext) :
      * yang diisi AudioCallback pada tiap frame. Jadi tidak ada API sistem yang
      * perlu diinisialisasi.
      */
-    @ReactMethod
-    fun startVisualizer(audioSessionId: Int, promise: Promise) {
+    override fun startVisualizer(audioSessionId: Double, promise: Promise) {
         if (!nativeAvailable) {
             promise.reject(
                 "VISUALIZER_UNAVAILABLE",
@@ -114,12 +142,11 @@ class NativeVisualizerBridge(reactContext: ReactApplicationContext) :
 
         // audioSessionId tidak dipakai lagi (data dari engine sendiri), tapi
         // parameternya dipertahankan agar kontrak dengan TS tidak berubah.
-        Log.d(TAG, "Visualizer siap (sesi $audioSessionId, data dari engine native)")
+        Log.d(TAG, "Visualizer siap (sesi ${audioSessionId.toInt()}, data dari engine native)")
         promise.resolve(true)
     }
 
-    @ReactMethod
-    fun stopVisualizer() {
+    override fun stopVisualizer() {
         Log.d(TAG, "Visualizer dihentikan")
     }
 
@@ -127,8 +154,7 @@ class NativeVisualizerBridge(reactContext: ReactApplicationContext) :
     // DATA
     // =====================================================
 
-    @ReactMethod
-    fun getFFTData(promise: Promise) {
+    override fun getFFTData(promise: Promise) {
         if (!nativeAvailable) {
             promise.reject(
                 "VISUALIZER_UNAVAILABLE",
