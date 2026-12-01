@@ -5,7 +5,6 @@ import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ViewManager
 
-import com.pristineaudio.dsp.NativeDSPModule
 import com.pristineaudio.visualizer.NativeVisualizerBridge
 import com.pristineaudio.MediaStoreModule
 import com.pristineaudio.audio.NativePlaybackModule
@@ -16,7 +15,8 @@ import com.pristineaudio.playback.NativePlaybackService
 class PristineAudioPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
         return listOf(
-            NativeDSPModule(reactContext),
+            // E4 (2026-12-01): NativeDSPModule PINDAH ke PristineAudioTurboPackage
+            // (TurboModule) — jangan daftarkan lagi di sini (pendaftaran ganda).
             NativeVisualizerBridge(reactContext),
             MediaStoreModule(reactContext),
             NativePlaybackModule(reactContext),

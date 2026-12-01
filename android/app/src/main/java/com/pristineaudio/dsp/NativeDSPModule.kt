@@ -6,13 +6,42 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.facebook.fbreact.specs.NativeDSPModuleSpec
 import com.facebook.react.bridge.*
-import com.facebook.react.module.annotations.ReactModule
 import com.pristineaudio.NativeLibrary
 import com.pristineaudio.usb.UsbDirectManager
 
-@ReactModule(name = NativeDSPModule.NAME)
-class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
+// =====================================================
+// MIGRASI TURBOMODULE (E4, 2026-12-01) — modul PERTAMA yang bermigrasi.
+// =====================================================
+//
+// Dulu: ReactContextBaseJavaModule + @ReactMethod (jalur interop legacy —
+// panggilan JS→native dan resolve Promise pulang lewat antrean bridge
+// serial, yang dicurigai sebagai penyebab delay jalan-pulang 2–24 dtk
+// saat drag di Dev, log #25).
+//
+// Kini: mengimplementasikan generated spec codegen
+// (com.facebook.fbreact.specs.NativeDSPModuleSpec, dari
+// src/specs/NativeDSPModule.ts) dan didaftarkan lewat
+// PristineAudioTurboPackage (BaseReactPackage) — BUKAN lagi lewat
+// PristineAudioPackage legacy. Tidak ada perubahan perilaku: semua bodi
+// method disalin persis; yang berubah hanya signature (codegen meng-emit
+// `double` untuk semua `number` TS) dan konversi di perbatasan:
+//
+//   - Int lama (band, preset, reverb, mode)     -> param Double + .toInt()
+//   - Float lama (level, strength, gain, freq)  -> param Double + .toFloat()
+//   - getActualSampleRate/getHardwareSampleRate -> return Double (.toDouble())
+//   - sessionId (Double) tetap DIABAIKAN (F7: satu stream global)
+//
+// @ReactMethod TIDAK ditulis di override: JavaModuleWrapper.findMethods()
+// membaca anotasi dari kelas spec abstrak (superclass), bukan dari
+// subclass — begitu pola codegen RN 0.83 bekerja. getName() juga sudah
+// diimplementasikan spec (NAME = "NativeDSPModule").
+//
+// Bila Preview nanti menunjukkan keanehan pengelompokan album, itu SEL-2
+// (perubahan native pertama sejak SEL-2, tes device B7 belum jalan),
+// BUKAN migrasi ini.
+class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSpec(reactContext) {
 
     // 🔥 LAZY LOAD (2026-11-10): dulu `engineAvailable` di-set di init via
     // System.loadLibrary — memuat ~40MB .so di main thread saat cold start.
@@ -28,7 +57,6 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     private val usbDirectManager = UsbDirectManager(reactApplicationContext)
 
     companion object {
-        const val NAME = "NativeDSPModule"
         private const val TAG = "NativeDSPModule"
 
         // 🔥 FIX (2026-10-10): batas atas bass boost dalam dB.
@@ -39,8 +67,6 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         // nilai lebih besar akan mendorong limiter bekerja terus-menerus.
         private const val kMaxBassBoostDb = 12.0f
     }
-
-    override fun getName() = NAME
 
     // ===================== JNI EXTERNAL FUNCTIONS =====================
 
@@ -120,26 +146,24 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     private external fun nativeIsHeadphoneCorrectionEnabled(): Boolean
     private external fun nativeIsDSPProcessingEnabled(): Boolean
 
-    // ===================== REACT METHODS =====================
+    // ===================== TURBOMODULE METHODS =====================
     //
     // F7: parameter `sessionId` di setter di bawah diterima demi
     // kompatibilitas API, tapi SENGAJA DIABAIKAN — engine memegang satu
     // stream global tanpa state per-sesi. Jangan membangun logika yang
     // mengandalkan ID berbeda = state berbeda.
 
-    @ReactMethod
-    fun setEqualizer(band: Int, level: Float, sessionId: Int, promise: Promise) {
+    override fun setEqualizer(band: Double, level: Double, sessionId: Double, promise: Promise) {
         if (!engineAvailable) { promise.resolve(false); return }
         try {
-            setNativeEqualizerBand(band, level)
+            setNativeEqualizerBand(band.toInt(), level.toFloat())
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("DSP_ERROR", e.message)
         }
     }
 
-    @ReactMethod
-    fun setFullEqualizer(gains: ReadableArray, sessionId: Int, promise: Promise) {
+    override fun setFullEqualizer(gains: ReadableArray, sessionId: Double, promise: Promise) {
         // C (follow-up logcat-4): ukur durasi NATIVE apply (masuk setter →
         // sebelum promise.resolve) — pemisah "waktu native" vs "hilir
         // resolve" untuk apply 0,8–2,5 dtk di JS. Bila native ≈ 0 ms
@@ -164,8 +188,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setBassBoost(strength: Float, sessionId: Int, promise: Promise) {
+    override fun setBassBoost(strength: Double, sessionId: Double, promise: Promise) {
         // C (follow-up logcat-4): ukur durasi NATIVE — lihat komentar di
         // setFullEqualizer.
         val t0 = System.nanoTime()
@@ -190,7 +213,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             // di UI (-12..+12 dB). Normalisasi di sini, bukan di JS, supaya
             // API native tetap ber-dB — sama seperti `setVirtualizer` yang
             // membagi 1000 sebelum memanggil `setNativeStereoWide`.
-            val gainDb = strength / 1000.0f * kMaxBassBoostDb
+            val gainDb = strength.toFloat() / 1000.0f * kMaxBassBoostDb
             setNativeBassBoost(gainDb)
             Log.i(TAG, "[DSP-TIMING] setBassBoost native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
@@ -199,8 +222,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setVirtualizer(strength: Float, sessionId: Int, promise: Promise) {
+    override fun setVirtualizer(strength: Double, sessionId: Double, promise: Promise) {
         // C (follow-up logcat-4): ukur durasi NATIVE — lihat komentar di
         // setFullEqualizer.
         val t0 = System.nanoTime()
@@ -228,7 +250,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             // Sengaja BUKAN 0.0..2.0: kalau begitu, nilai default 0 (dan posisi
             // 50%) akan melebur stereo jadi mono hanya karena user menyalakan
             // EQ. Melebar tidak boleh menghilangkan stereo.
-            val width = 1.0f + strength / 1000.0f
+            val width = 1.0f + strength.toFloat() / 1000.0f
             setNativeStereoWide(width)
             Log.i(TAG, "[DSP-TIMING] setVirtualizer strength=$strength width=$width native=${(System.nanoTime() - t0) / 1_000_000}ms wall=${System.currentTimeMillis()}")
             promise.resolve(true)
@@ -237,8 +259,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setReverbPreset(preset: Int, sessionId: Int, promise: Promise) {
+    override fun setReverbPreset(preset: Double, sessionId: Double, promise: Promise) {
         // C (follow-up logcat-4): ukur durasi NATIVE — lihat komentar di
         // setFullEqualizer.
         //
@@ -254,7 +275,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             promise.resolve(false); return
         }
         try {
-            setNativeReverbPreset(preset)
+            setNativeReverbPreset(preset.toInt())
             Log.i(TAG, "[DSP-TIMING] setReverbPreset native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
         } catch (e: Exception) {
@@ -262,8 +283,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setHrtfEnabled(enabled: Boolean, sessionId: Int, promise: Promise) {
+    override fun setHrtfEnabled(enabled: Boolean, sessionId: Double, promise: Promise) {
         // HRTF (2026-11-19): virtual speaker ±30° (HRTFNode sesudah
         // reverb, sebelum gain). Toggle sendiri, DI LUAR preset EQ.
         // C (follow-up logcat-4): ukur durasi NATIVE — lihat komentar di
@@ -283,8 +303,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setCrossfadeSeconds(seconds: Float, sessionId: Int, promise: Promise) {
+    override fun setCrossfadeSeconds(seconds: Double, sessionId: Double, promise: Promise) {
         // Crossfade (2026-11-20): durasi transisi antar lagu, detik
         // 0..12 (0 = mati). Diteruskan ke PlaybackController via JNI —
         // fade track hidup di sana, bukan di rantai DSP. sessionId
@@ -296,7 +315,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             promise.resolve(false); return
         }
         try {
-            setNativeCrossfadeSeconds(seconds)
+            setNativeCrossfadeSeconds(seconds.toFloat())
             Log.i(TAG, "[DSP-TIMING] setCrossfadeSeconds seconds=$seconds native=${(System.nanoTime() - t0) / 1_000_000}ms wall=${System.currentTimeMillis()}")
             promise.resolve(true)
         } catch (e: Exception) {
@@ -304,8 +323,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setGaplessEnabled(enabled: Boolean, sessionId: Int, promise: Promise) {
+    override fun setGaplessEnabled(enabled: Boolean, sessionId: Double, promise: Promise) {
         // Gapless (2026-11-20): pre-roll track berikutnya + trim
         // priming/padding encoder. Diteruskan ke PlaybackController via
         // JNI — pre-roll + trim hidup di sana, bukan di rantai DSP.
@@ -332,8 +350,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     // loadConvolverIr resolve status kLoad* ConvolverNode (0 = Ok,
     // 1 = FileError, 2 = FormatError, 3 = TooLong, 4 = Silent,
     // 5 = RateError); pemanggil WAJIB memeriksa.
-    @ReactMethod
-    fun setConvolverEnabled(enabled: Boolean, sessionId: Int, promise: Promise) {
+    override fun setConvolverEnabled(enabled: Boolean, sessionId: Double, promise: Promise) {
         val t0 = System.nanoTime()
         if (!engineAvailable) {
             Log.i(TAG, "[DSP-TIMING] setConvolverEnabled enabled=$enabled native=${(System.nanoTime() - t0) / 1_000_000}ms (engine unavailable)")
@@ -348,8 +365,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun loadConvolverIr(path: String, promise: Promise) {
+    override fun loadConvolverIr(path: String, promise: Promise) {
         if (!engineAvailable) {
             promise.resolve(1); return
         }
@@ -360,8 +376,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun clearConvolverIr(promise: Promise) {
+    override fun clearConvolverIr(promise: Promise) {
         if (!engineAvailable) {
             promise.resolve(false); return
         }
@@ -373,8 +388,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun getConvolverIrInfo(promise: Promise) {
+    override fun getConvolverIrInfo(promise: Promise) {
         if (!engineAvailable) {
             val empty = Arguments.createMap()
             empty.putBoolean("loaded", false)
@@ -396,8 +410,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setEqEnabled(enabled: Boolean, sessionId: Int, promise: Promise) {
+    override fun setEqEnabled(enabled: Boolean, sessionId: Double, promise: Promise) {
         // Master EQ (P0-1, 2026-11-19): sakelar master "Pemrosesan DSP".
         // false = DSPChain passthrough bit-exact (DSPConfig.enabled).
         // sessionId diterima demi kompatibilitas API tapi diabaikan
@@ -416,8 +429,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun releaseAllFX(promise: Promise) {
+    override fun releaseAllFX(promise: Promise) {
         // Tidak ada alokasi efek khusus; bisa dianggap sukses
         promise.resolve(true)
     }
@@ -433,8 +445,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     // mengabaikannya; tidak ada AudioEffect yang dibuat dengan ID ini).
     private var cachedAudioSessionId: Int? = null
 
-    @ReactMethod
-    fun createAudioSession(promise: Promise) {
+    override fun createAudioSession(promise: Promise) {
         try {
             val isNew = cachedAudioSessionId == null
             val sessionId = cachedAudioSessionId ?: generateAudioSessionId().also {
@@ -455,8 +466,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     // di logcat supaya "efek tidak jalan" (mis. Solfeggio/retune) bisa
     // dilacak, bukan ditebak. setMasterGain SUDAH Promise (P1-9,
     // 2026-11-19) sehingga tidak termasuk di sini lagi.
-    @ReactMethod
-    fun setMasterGain(gain: Float, promise: Promise) {
+    override fun setMasterGain(gain: Double, promise: Promise) {
         // P1-9 (2026-11-19): Promise<boolean> supaya keberhasilan apply
         // bisa diverifikasi seperti setter lain. Pola setHrtfEnabled:
         // engine-unavailable -> resolve(false), bukan reject.
@@ -466,7 +476,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             promise.resolve(false); return
         }
         try {
-            setNativeMasterGain(gain)
+            setNativeMasterGain(gain.toFloat())
             Log.i(TAG, "[DSP-TIMING] setMasterGain gain=$gain native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
         } catch (e: Exception) {
@@ -474,17 +484,16 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun applyDspEffects(
+    override fun applyDspEffects(
         gains: ReadableArray,
-        bass: Float,
-        virtualizer: Float,
-        reverb: Int,
+        bass: Double,
+        virtualizer: Double,
+        reverb: Double,
         hrtf: Boolean,
-        crossfade: Float,
+        crossfade: Double,
         convolverEnabled: Boolean,
-        masterGain: Float,
-        sessionId: Int,
+        masterGain: Double,
+        sessionId: Double,
         promise: Promise,
     ) {
         // (2026-11-20, fix drag pile-up logcat #9): SATU panggilan
@@ -508,13 +517,13 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
             val count = minOf(gains.size(), 10)
             val bands = FloatArray(count) { i -> gains.getDouble(i).toFloat() }
             setNativeEqualizerBands(bands)
-            setNativeBassBoost(bass / 1000.0f * kMaxBassBoostDb)
-            setNativeStereoWide(1.0f + virtualizer / 1000.0f)
-            setNativeReverbPreset(reverb)
+            setNativeBassBoost(bass.toFloat() / 1000.0f * kMaxBassBoostDb)
+            setNativeStereoWide(1.0f + virtualizer.toFloat() / 1000.0f)
+            setNativeReverbPreset(reverb.toInt())
             setNativeHrtfEnabled(hrtf)
-            setNativeCrossfadeSeconds(crossfade)
+            setNativeCrossfadeSeconds(crossfade.toFloat())
             setNativeConvolverEnabled(convolverEnabled)
-            setNativeMasterGain(masterGain)
+            setNativeMasterGain(masterGain.toFloat())
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
         } catch (e: Exception) {
@@ -522,14 +531,12 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setBalance(balance: Float) {
-        if (engineAvailable) setNativeBalance(balance)
+    override fun setBalance(balance: Double) {
+        if (engineAvailable) setNativeBalance(balance.toFloat())
         else Log.w(TAG, "setBalance dibuang: engine native tidak tersedia")
     }
 
-    @ReactMethod
-    fun setExclusiveMode(enabled: Boolean) {
+    override fun setExclusiveMode(enabled: Boolean) {
         if (engineAvailable) toggleNativeExclusiveMode(enabled)
         else Log.w(TAG, "setExclusiveMode dibuang: engine native tidak tersedia")
     }
@@ -550,8 +557,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
     // Resolve true hanya bila USB benar-benar streaming. Tidak ada UI
     // toggle di ronde ini (menunggu bukti device); pemakaian lewat API
     // modul ini.
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun isUsbDirectAvailable(): Boolean {
+    override fun isUsbDirectAvailable(): Boolean {
         return try {
             usbDirectManager.findAudioDevices().isNotEmpty()
         } catch (e: Exception) {
@@ -560,8 +566,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setUsbDirectEnabled(enabled: Boolean, promise: Promise) {
+    override fun setUsbDirectEnabled(enabled: Boolean, promise: Promise) {
         if (!enabled) {
             try {
                 usbDirectManager.close()
@@ -645,9 +650,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
      * sakelar DSP produksi mati (lihat setDSPProcessingEnabled), pilihan ini
      * tersimpan tapi belum berpengaruh ke PCM.
      */
-    @ReactMethod
-    fun setProcessingMode(mode: Int) {
-        if (engineAvailable) setNativeProcessingMode(mode)
+    override fun setProcessingMode(mode: Double) {
+        if (engineAvailable) setNativeProcessingMode(mode.toInt())
         else Log.w(TAG, "setProcessingMode dibuang: engine native tidak tersedia")
     }
 
@@ -663,8 +667,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
      * yang gagal dibaca, tidak ada satu pun filter yang dipasang. Pemanggil
      * harus memeriksa hasilnya dan memberi tahu user.
      */
-    @ReactMethod
-    fun loadHeadphonePreset(presetText: String, promise: Promise) {
+    override fun loadHeadphonePreset(presetText: String, promise: Promise) {
         if (!engineAvailable) {
             promise.reject("DSP_UNAVAILABLE", "Engine tidak tersedia")
             return
@@ -687,8 +690,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
      *
      * Resolve jumlah filter aktif, atau `-1` kalau preset ditolak.
      */
-    @ReactMethod
-    fun validateHeadphonePreset(presetText: String, promise: Promise) {
+    override fun validateHeadphonePreset(presetText: String, promise: Promise) {
         if (!engineAvailable) {
             promise.resolve(-1)
             return
@@ -701,8 +703,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun clearHeadphonePreset(promise: Promise) {
+    override fun clearHeadphonePreset(promise: Promise) {
         if (!engineAvailable) {
             promise.reject("DSP_UNAVAILABLE", "Engine tidak tersedia")
             return
@@ -716,14 +717,12 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
         }
     }
 
-    @ReactMethod
-    fun setHeadphoneCorrectionEnabled(enabled: Boolean) {
+    override fun setHeadphoneCorrectionEnabled(enabled: Boolean) {
         if (engineAvailable) setNativeHeadphoneCorrectionEnabled(enabled)
         else Log.w(TAG, "setHeadphoneCorrectionEnabled dibuang: engine native tidak tersedia")
     }
 
-    @ReactMethod
-    fun isHeadphoneCorrectionEnabled(promise: Promise) {
+    override fun isHeadphoneCorrectionEnabled(promise: Promise) {
         if (!engineAvailable) {
             promise.resolve(false)
             return
@@ -744,63 +743,53 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : ReactContextBaseJ
      * secara kebetulan. Menyalakannya mengubah suara yang keluar - karena itu
      * terpisah dan bisa dibalik tanpa build ulang.
      */
-    @ReactMethod
-    fun setDSPProcessingEnabled(enabled: Boolean) {
+    override fun setDSPProcessingEnabled(enabled: Boolean) {
         if (engineAvailable) setNativeDSPProcessingEnabled(enabled)
         else Log.w(TAG, "setDSPProcessingEnabled dibuang: engine native tidak tersedia")
     }
 
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun isDSPProcessingEnabled(): Boolean =
+    override fun isDSPProcessingEnabled(): Boolean =
         if (engineAvailable) nativeIsDSPProcessingEnabled() else false
 
     // 🔥 Status stream AKTUAL — bukan yang diminta.
     // AAudio bisa menolak exclusive; UI butuh tahu untuk jujur ke user
     // bahwa bit-perfect tidak tercapai. Lihat docs/WORKFLOW.md.
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun isExclusiveModeActive(): Boolean =
+    override fun isExclusiveModeActive(): Boolean =
         if (engineAvailable) nativeIsExclusiveModeActive() else false
 
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getActualSampleRate(): Int =
-        if (engineAvailable) nativeGetActualSampleRate() else 0
+    override fun getActualSampleRate(): Double =
+        if (engineAvailable) nativeGetActualSampleRate().toDouble() else 0.0
 
     // F2 (2026-11-16): laju HARDWARE stream. 0 = belum dibuka / tidak
     // diketahui — UI menampilkan "—", bukan menebak.
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getHardwareSampleRate(): Int =
-        if (engineAvailable) nativeGetHardwareSampleRate() else 0
+    override fun getHardwareSampleRate(): Double =
+        if (engineAvailable) nativeGetHardwareSampleRate().toDouble() else 0.0
 
     // C3.3 (Batch 18 susulan): laju stream == laju file? Fallback true
     // bila engine belum tersedia — jangan menuduh resampling saat status
     // belum bisa dibaca (cabang unavailable yang bicara).
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun isRateHonored(): Boolean =
+    override fun isRateHonored(): Boolean =
         if (engineAvailable) nativeIsRateHonored() else true
 
-    // ===================== ADDITIONAL REACT METHODS =====================
+    // ===================== ADDITIONAL METHODS =====================
 
-    @ReactMethod
-    fun setLimiterEnabled(enabled: Boolean) {
+    override fun setLimiterEnabled(enabled: Boolean) {
         if (engineAvailable) setNativeLimiterEnabled(enabled)
         else Log.w(TAG, "setLimiterEnabled dibuang: engine native tidak tersedia")
     }
 
-    @ReactMethod
-    fun setSolfeggioFreq(freq: Float) {
-        if (engineAvailable) setNativeSolfeggioFreq(freq)
+    override fun setSolfeggioFreq(freq: Double) {
+        if (engineAvailable) setNativeSolfeggioFreq(freq.toFloat())
         else Log.w(TAG, "setSolfeggioFreq dibuang: engine native tidak tersedia")
     }
 
-    @ReactMethod
-    fun setBrainwaveFreq(freq: Float) {
-        if (engineAvailable) setNativeBrainwaveFreq(freq)
+    override fun setBrainwaveFreq(freq: Double) {
+        if (engineAvailable) setNativeBrainwaveFreq(freq.toFloat())
         else Log.w(TAG, "setBrainwaveFreq dibuang: engine native tidak tersedia")
     }
 
-    @ReactMethod
-    fun setResonanceIntensity(intensity: Float) {
-        if (engineAvailable) setNativeResonanceIntensity(intensity)
+    override fun setResonanceIntensity(intensity: Double) {
+        if (engineAvailable) setNativeResonanceIntensity(intensity.toFloat())
         else Log.w(TAG, "setResonanceIntensity dibuang: engine native tidak tersedia")
     }
 

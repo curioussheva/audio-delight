@@ -10,6 +10,7 @@ import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ExpoReactHostFactory
 import com.pristineaudio.PristineAudioPackage
+import com.pristineaudio.PristineAudioTurboPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -26,6 +27,8 @@ class MainApplication : Application(), ReactApplication {
             context = applicationContext,
             packageList = PackageList(this).packages.apply {
                 add(PristineAudioPackage())
+                // E4 (2026-12-01): paket TurboModule — NativeDSPModule.
+                add(PristineAudioTurboPackage())
             }
         )
     }
