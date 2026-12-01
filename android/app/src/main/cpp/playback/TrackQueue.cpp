@@ -1,6 +1,7 @@
 #include "TrackQueue.h"
 
 #include <algorithm>
+#include <android/log.h>
 
 namespace pristine::playback {
 
@@ -308,9 +309,19 @@ TrackQueue::advanceAndGet() {
 
     std::lock_guard lock(mMutex);
 
+    // Log indeks (2026-12-01): satu baris indeks lama -> baru + URI,
+    // supaya urutan antrean bisa diobservasi dari logcat. Sesi 17:26
+    // sempat diduga "indeks basi satu langkah", tapi ternyata pergantian
+    // mode user (shuffle ON 17:30:10, repeat One 17:30:22) — tanpa log
+    // indeks hal seperti itu tidak bisa diputuskan dari log.
+    const size_t oldIndex = mCurrentIndex;
     if (!stepForwardLocked(false)) {
         return std::nullopt;
     }
+    __android_log_print(ANDROID_LOG_INFO, "TrackQueue",
+                        "advanceAndGet: %zu -> %zu uri=%s",
+                        oldIndex, mCurrentIndex,
+                        activeAt(mCurrentIndex).uri.c_str());
 
     return activeAt(mCurrentIndex);
 }
@@ -320,9 +331,14 @@ TrackQueue::advanceManualAndGet() {
 
     std::lock_guard lock(mMutex);
 
+    const size_t oldIndex = mCurrentIndex;
     if (!stepForwardLocked(true)) {
         return std::nullopt;
     }
+    __android_log_print(ANDROID_LOG_INFO, "TrackQueue",
+                        "advanceManualAndGet: %zu -> %zu uri=%s",
+                        oldIndex, mCurrentIndex,
+                        activeAt(mCurrentIndex).uri.c_str());
 
     return activeAt(mCurrentIndex);
 }
@@ -332,9 +348,14 @@ TrackQueue::retreatAndGet() {
 
     std::lock_guard lock(mMutex);
 
+    const size_t oldIndex = mCurrentIndex;
     if (!stepBackLocked()) {
         return std::nullopt;
     }
+    __android_log_print(ANDROID_LOG_INFO, "TrackQueue",
+                        "retreatAndGet: %zu -> %zu uri=%s",
+                        oldIndex, mCurrentIndex,
+                        activeAt(mCurrentIndex).uri.c_str());
 
     return activeAt(mCurrentIndex);
 }
