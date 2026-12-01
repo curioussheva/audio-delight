@@ -78,6 +78,23 @@ android {
         prefab true
     }
 
+    // E4 (2026-12-01): sumber codegen untuk kompilasi KOTLIN.
+    //
+    // Plugin RN hanya mendaftarkan `build/generated/source/codegen/java`
+    // ke source set JAVA (`main.java.srcDir`) — kompilasi Kotlin
+    // (`compileReleaseKotlin`) TIDAK melihatnya, sehingga Kotlin yang
+    // meng-extend spec hasil codegen (`NativeDSPModuleSpec`) gagal
+    // dengan "Unresolved reference" (build Preview 46554955921).
+    // Daftarkan direktori yang sama ke source set Kotlin supaya kotlinc
+    // bisa me-resolve kelas spec. Urutan tugas sudah dijamin plugin
+    // (preBuild -> generateCodegenArtifactsFromSchema); ini hanya soal
+    // visibilitas source, bukan dependensi tugas.
+    sourceSets {
+        main {
+            kotlin.srcDirs += layout.buildDirectory.dir("generated/source/codegen/java")
+        }
+    }
+
     externalNativeBuild {
         cmake {
             path "src/main/cpp/CMakeLists.txt"
