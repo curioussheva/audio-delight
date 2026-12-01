@@ -141,4 +141,19 @@ describe("analyzeSong — fallback copy content:// untuk file SD card", () => {
     );
     expect(errorSpy).toHaveBeenCalled();
   });
+
+  it("log #29, item 3: sukses analisis mencetak nama file + bit depth + sample rate", async () => {
+    copyMock.mockResolvedValue(undefined);
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+
+    await audioAnalyzer.analyzeSong(LULLABY);
+
+    const lines = logSpy.mock.calls.map((c) => String(c[0]));
+    const hit = lines.find((l) => l.includes("[Analyzer] analisis selesai"));
+    expect(hit).toBeDefined();
+    expect(hit).toContain("_Lullaby_ _ Loreena McKennitt(MP3_320K).mp3");
+    expect(hit).toContain("16-bit");
+    expect(hit).toContain("44100 Hz");
+    logSpy.mockRestore();
+  });
 });

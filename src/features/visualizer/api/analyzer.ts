@@ -453,6 +453,15 @@ export class AudioAnalyzerService {
         warnings.push(`[FFT] ${note}`);
       }
 
+      // Log #29, item 3: cetak hasil analisis ke logcat supaya bukti
+      // fix SD terbaca tanpa cek visual — nama file + bit depth +
+      // sample rate + codec + durasi. Satu baris per lagu yang
+      // dianalisis (volume sama dengan log native "analyzeFile selesai"
+      // yang sudah ada per file).
+      console.log(
+        `[Analyzer] analisis selesai: "${song.filename ?? song.title ?? song.id}" — ${bitDepth}-bit / ${sampleRate} Hz / ${codec} / ${durationSec.toFixed(1)} dtk`,
+      );
+
       return {
         songId: song.id,
         isLossless: isLikelyLossless,
