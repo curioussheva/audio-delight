@@ -111,6 +111,27 @@ const clampMasterGain = (g: number): number =>
     Math.max(MASTER_GAIN_MIN, Number.isFinite(g) ? g : MASTER_GAIN_DEFAULT),
   );
 
+// Stereo balance (2026-12-01): −1 = kiri penuh, 0 = tengah, +1 = kanan
+// penuh. Rentang sama dengan clamp native AudioState (C-P2) — nilai di
+// luar itu memberi gain kanal NEGATIF (inversi fasa), jadi clamp di sini
+// bukan kosmetik. Bukan bagian profil preset (seperti master gain).
+export const BALANCE_MIN = -1;
+export const BALANCE_MAX = 1;
+export const BALANCE_DEFAULT = 0;
+export const clampBalance = (b: number): number =>
+  Math.min(
+    BALANCE_MAX,
+    Math.max(BALANCE_MIN, Number.isFinite(b) ? b : BALANCE_DEFAULT),
+  );
+
+/** Format balance buat label slider: "Tengah", "Kiri 50", "Kanan 50". */
+export const formatBalance = (b: number): string => {
+  const clamped = clampBalance(b);
+  if (clamped === 0) return "Tengah";
+  const pct = Math.round(Math.abs(clamped) * 100);
+  return `${clamped < 0 ? "Kiri" : "Kanan"} ${pct}`;
+};
+
 const getCurrentSessionId = async (): Promise<number> => {
   try {
     if (!NativeDSPModule?.createAudioSession) {
@@ -160,6 +181,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     virtualizerLevel,
     reverbPreset,
     masterGain,
+    balance,
     audioSessionId,
     activePresetId,
   } = state;
@@ -177,6 +199,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     scalarPending?.virtualizerLevel ?? virtualizerLevel;
   const effReverbPreset = scalarPending?.reverbPreset ?? reverbPreset;
   const effMasterGain = scalarPending?.masterGain ?? masterGain;
+  const effBalance = scalarPending?.balance ?? balance;
 
   if (!NativeDSPModule || !isEQEnabled) return false;
 
@@ -238,6 +261,13 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   const gain = getEffectiveMasterGain(
     clampMasterGain(effMasterGain ?? MASTER_GAIN_DEFAULT),
   );
+  // Stereo balance (2026-12-01): −1..+1, 0 = tengah. TIDAK digate
+  // sakelar efek — balance bukan efek yang bisa OFF (seperti master
+  // gain); yang di-gate hanya pengiriman ke native (isEQEnabled di
+  // atas): rantai DSP yang membawa balance hanya hidup di mode DSP
+  // saat EQ menyala, jadi di bit-perfect balance tidak berpengaruh
+  // (sama seperti master gain).
+  const balanceValue = clampBalance(effBalance ?? BALANCE_DEFAULT);
 
   // Nilai efek yang dicetak di log "[DSP] Applied" (follow-up logcat
   // 14:47, 2026-11-19): nilai TERKIRIM ke native (sudah di-clamp;
@@ -247,7 +277,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     isConvolverEnabled: boolean;
     ir?: { name: string } | null;
   }) =>
-    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gain=${gain.toFixed(2)} gains=[${gains.join(",")}]`;
+    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} gains=[${gains.join(",")}]`;
 
   // (2026-11-20, fix logcat #9) — JALUR BATCH: satu panggilan native
   // `applyDspEffects` untuk seluruh apply, pengganti Promise.all 8
@@ -342,6 +372,10 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     // belum punya metode ini (mirip guard `?.setFullEqualizer` di
     // eqApplyPusher); tanpa itu TypeError membuat apply gagal total.
     ["setMasterGain", async () => NativeDSPModule?.setMasterGain?.(gain)],
+    // Stereo balance (2026-12-01): setter void tanpa sessionId
+    // (engine global, seperti master gain) — undefined = berhasil
+    // menurut wrapper di bawah.
+    ["setBalance", async () => NativeDSPModule?.setBalance?.(balanceValue)],
   ];
   // Diagnostik (verifikasi 2nd opinion, 2026-11-19): ukur durasi apply —
   // timing log membuktikan/membantah dugaan "apply DSP lambat/berat" dari
@@ -410,9 +444,9 @@ const EQ_STORE_THROTTLE_MS = 100;
 const MASTER_GAIN_NATIVE_THROTTLE_MS = 100;
 
 // (2026-11-20, fix logcat #9, bagian 3) — SATU jendela + SATU timer
-// bersama untuk keempat slider drag (bass/widener/reverb/master gain):
-// satu set() sudah membawa semua field, jadi drag dua slider dalam
-// satu jendela tetap satu flush. Thumb TIDAK bergantung pada store ini
+// bersama untuk kelima slider drag (bass/widener/reverb/master
+// gain/balance): satu set() sudah membawa semua field, jadi drag dua
+// slider dalam satu jendela tetap satu flush. Thumb TIDAK bergantung pada store ini
 // (Reanimated shared value di UI thread mengikuti jari), jadi yang
 // di-throttle hanya re-render layar + teks nilai — keduanya mengejar
 // nilai akhir via trailing flush. Yang TIDAK di-throttle: dorongan ke
@@ -424,6 +458,7 @@ type ScalarPatch = Partial<{
   virtualizerLevel: number;
   reverbPreset: number;
   masterGain: number;
+  balance: number;
 }>;
 
 // EQ-1/EQ-13 — keempat pusher throttle store, semuanya instans
@@ -442,6 +477,9 @@ type ScalarPatch = Partial<{
 // - eqApplyPusher: throttle apply ke native (J1-2) — mode FLAG
 //   (payload void; snapshot dibaca ulang saat fire, pending dulu).
 // - masterGainPusher: throttle dorongan setMasterGain (P1-9).
+// - balancePusher: throttle dorongan setBalance (2026-12-01) —
+//   pola sama seperti masterGainPusher (leading + trailing, 100 ms,
+//   tanpa sessionId, tanpa ReplayGain).
 // Store-set tidak di-gate (isGated () => false); dorongan native
 // memakai gate default (isDragActive).
 const bandsPusher = createThrottledPusher<
@@ -526,6 +564,27 @@ const masterGainPusher = createThrottledPusher<number, number>({
         }
       } catch (e) {
         console.error("[EQ Store] setMasterGain gagal:", e);
+      }
+    })();
+  },
+});
+
+// Stereo balance (2026-12-01): throttle dorongan setBalance — pola
+// sama seperti masterGainPusher di atas (leading + trailing, 100 ms,
+// satu util `createThrottledPusher`). Setter void (bukan Promise):
+// tidak ada nilai balik yang dinilai, rejection hanya dicatat.
+const balancePusher = createThrottledPusher<number, number>({
+  throttleMs: MASTER_GAIN_NATIVE_THROTTLE_MS,
+  onTick: (kind) => noteThrottleTick("balance", kind),
+  send: (balance) => {
+    // Fire-and-forget (N23) tapi rejection dicatat — jangan jadi
+    // unhandled. IIFE dikembalikan supaya util melacaknya sebagai
+    // in-flight (gate Opsi 3).
+    return (async () => {
+      try {
+        NativeDSPModule?.setBalance?.(balance);
+      } catch (e) {
+        console.error("[EQ Store] setBalance gagal:", e);
       }
     })();
   },
@@ -647,6 +706,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
       reverbPreset: 0,
       virtualizerLevel: 0,
       masterGain: MASTER_GAIN_DEFAULT,
+      balance: BALANCE_DEFAULT,
       audioSessionId: -1,
       isInitialized: false,
       eqEnabledBeforeBitPerfect: null,
@@ -877,6 +937,24 @@ export const useEqualizerStore = create<EqualizerStore>()(
         }
       },
 
+      // Stereo balance (2026-12-01): mesin native-nya SUDAH lengkap
+      // sejak lama (spec setBalance -> Kotlin -> JNI -> AudioEngine ->
+      // AudioState clamp [-1,1] -> AudioPipeline mDspConfig.balance di
+      // ujung rantai), tapi NOL pemanggil di src/ — slider ini yang
+      // pertama. Tanpa sessionId: balance itu global engine (seperti
+      // master gain), jadi yang di-gate hanya isEQEnabled. State selalu
+      // disimpan (niat user); dorongan ke native yang gagal hanya
+      // dicatat (pola N23). Tidak masuk profil preset (lihat komentar
+      // BALANCE_* di atas).
+      setBalance: async (balance: number) => {
+        const clamped = clampBalance(balance);
+        // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
+        scalarPusher.push({ balance: clamped });
+        if (get().isEQEnabled) {
+          balancePusher.push(clamped);
+        }
+      },
+
       setReverb: async (preset: number) => {
         const clamped = Math.min(6, Math.max(0, preset));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
@@ -936,6 +1014,14 @@ export const useEqualizerStore = create<EqualizerStore>()(
       // RG terbaru) + store skalar ikut di-flush.
       flushMasterGainDrag: () => {
         masterGainPusher.flush();
+        scalarPusher.flush();
+      },
+
+      // (Item 7) Sama seperti flushMasterGainDrag, untuk balance:
+      // dorongan native pending dikirim SEKARANG + store skalar ikut
+      // di-flush.
+      flushBalanceDrag: () => {
+        balancePusher.flush();
         scalarPusher.flush();
       },
 
@@ -1049,6 +1135,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
           virtualizerLevel: 0,
           reverbPreset: 0,
           masterGain: MASTER_GAIN_DEFAULT,
+          balance: BALANCE_DEFAULT,
         });
         if (get().isEQEnabled) {
           await applyAllEffectsToNative(get(), "resetToDefault");
@@ -1085,6 +1172,9 @@ export const useEqualizerStore = create<EqualizerStore>()(
         if (s.masterGain !== undefined) {
           s.masterGain = clampMasterGain(s.masterGain);
         }
+        if (s.balance !== undefined) {
+          s.balance = clampBalance(s.balance);
+        }
         return s;
       },
       partialize: (state) => ({
@@ -1095,6 +1185,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
         virtualizerLevel: state.virtualizerLevel,
         reverbPreset: state.reverbPreset,
         masterGain: state.masterGain,
+        balance: state.balance,
         isEQEnabled: state.isEQEnabled,
         isBassEnabled: state.isBassEnabled,
         isVirtualizerEnabled: state.isVirtualizerEnabled,

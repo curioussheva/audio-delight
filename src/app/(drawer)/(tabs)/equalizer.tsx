@@ -18,6 +18,7 @@ import {
   LayoutAnimation,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import Slider from "@react-native-community/slider";
 import {
   Save,
   Share2,
@@ -73,6 +74,9 @@ import {
   dbToGain,
   gainToDb,
   formatMasterGainDb,
+  formatBalance,
+  BALANCE_MIN,
+  BALANCE_MAX,
   MASTER_GAIN_DB_MIN,
   MASTER_GAIN_DB_RANGE,
 } from "@/features/equalizer/store/equalizerStore";
@@ -931,6 +935,7 @@ const EqEffectsCard = memo(() => {
     virtualizerLevel,
     reverbPreset,
     masterGain,
+    balance,
     isBassEnabled,
     isVirtualizerEnabled,
     isReverbEnabled,
@@ -943,9 +948,11 @@ const EqEffectsCard = memo(() => {
     setVirtualizer,
     setReverb,
     setMasterGain,
+    setBalance,
     flushBassBoostDrag,
     flushVirtualizerDrag,
     flushMasterGainDrag,
+    flushBalanceDrag,
   } = useEqEffectsState();
   const showToast = useToastStore((s) => s.showToast);
 
@@ -954,6 +961,15 @@ const EqEffectsCard = memo(() => {
   const handleMasterGainChange = useCallback(
     (v: number) => setMasterGain(dbToGain(v + MASTER_GAIN_DB_MIN)),
     [setMasterGain],
+  );
+
+  // Stereo balance (2026-12-01): slider horizontal L↔R di bawah
+  // fader vertikal — balance itu arah horizontal, fader vertikal akan
+  // membingungkan (atas = kanan?). Tanpa MiniSwitch (seperti master
+  // gain): balance bukan efek yang bisa OFF; 0 = tengah.
+  const handleBalanceChange = useCallback(
+    (v: number) => setBalance(v),
+    [setBalance],
   );
 
   // HRTF — virtual speaker (langkah 7, 2026-11-19): toggle sendiri di
@@ -1168,6 +1184,71 @@ const EqEffectsCard = memo(() => {
                 maxValue={MASTER_GAIN_DB_RANGE}
                 formatValue={formatMasterGainSliderValue}
               />
+            </View>
+          </View>
+
+          {/* STEREO BALANCE (2026-12-01): slider horizontal L↔R di
+              bawah fader vertikal — satu baris sendiri karena balance
+              itu arah horizontal. Tanpa switch (bukan efek yang bisa
+              OFF); 0 = tengah. Di-gate isEQEnabled seperti master
+              gain: di bit-perfect / EQ mati, rantai DSP yang membawa
+              balance tidak jalan. */}
+          <View
+            style={[
+              styles.balanceRow,
+              { borderTopColor: colors.border.medium },
+            ]}
+          >
+            <View style={styles.balanceLabels}>
+              <Text
+                style={[
+                  styles.balanceLabel,
+                  { color: colors.text.secondary },
+                ]}
+              >
+                STEREO BALANCE
+              </Text>
+              <Text
+                style={[
+                  styles.balanceValue,
+                  { color: colors.text.primary },
+                ]}
+              >
+                {formatBalance(balance)}
+              </Text>
+            </View>
+            <View style={styles.balanceSliderRow}>
+              <Text
+                style={[
+                  styles.balanceEnd,
+                  { color: colors.text.tertiary },
+                ]}
+              >
+                KIRI
+              </Text>
+              <Slider
+                style={styles.balanceSlider}
+                minimumValue={BALANCE_MIN}
+                maximumValue={BALANCE_MAX}
+                step={0.01}
+                value={balance}
+                onValueChange={handleBalanceChange}
+                onSlidingComplete={flushBalanceDrag}
+                minimumTrackTintColor={masterColor}
+                maximumTrackTintColor={colors.background.tertiary}
+                thumbTintColor={masterColor}
+                disabled={isDSPDisabled || !isEQEnabled}
+                accessibilityLabel="Stereo balance"
+                accessibilityRole="adjustable"
+              />
+              <Text
+                style={[
+                  styles.balanceEnd,
+                  { color: colors.text.tertiary },
+                ]}
+              >
+                KANAN
+              </Text>
             </View>
           </View>
         </View>
@@ -2126,6 +2207,29 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
   },
+  // STEREO BALANCE (2026-12-01): baris horizontal di bawah fader
+  // vertikal, dalam kartu efek yang sama.
+  balanceRow: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    paddingHorizontal: 8,
+  },
+  balanceLabels: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 8,
+  },
+  balanceLabel: { fontSize: 10, fontWeight: "bold", letterSpacing: 1 },
+  balanceValue: { fontSize: 13, fontWeight: "900" },
+  balanceSliderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  balanceSlider: { flex: 1 },
+  balanceEnd: { fontSize: 10, fontWeight: "bold", letterSpacing: 1 },
   reverbRow: {
     flexDirection: "row",
     alignItems: "center",

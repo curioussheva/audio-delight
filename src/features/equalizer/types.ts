@@ -46,6 +46,10 @@ export interface EqualizerStore {
   // Master gain linear 0,251..3,98 = skala dB -12..+12 (1.0 = netral, 0 dB).
   // Bukan bagian profil preset.
   masterGain: number;
+  // Stereo balance −1..+1 (−1 = kiri penuh, 0 = tengah, +1 = kanan penuh).
+  // Mesin native sudah lengkap (setBalance); bukan bagian profil preset
+  // (seperti master gain: level output global, bukan kurva).
+  balance: number;
   audioSessionId: number;
   isInitialized: boolean;
   // Preferensi isEQEnabled sebelum DSP Guard mematikannya saat masuk
@@ -72,6 +76,7 @@ export interface EqualizerStore {
   setVirtualizer: (level: number) => Promise<void>;
   setReverb: (preset: number) => Promise<void>;
   setMasterGain: (gain: number) => Promise<void>;
+  setBalance: (balance: number) => Promise<void>;
   setBandGain: (index: number, gain: number) => void;
   setBandsGain: (gains: number[]) => Promise<void>; // Ditambahkan untuk Full EQ Apply
 
@@ -82,6 +87,7 @@ export interface EqualizerStore {
   flushBassBoostDrag: () => void;
   flushVirtualizerDrag: () => void;
   flushMasterGainDrag: () => void;
+  flushBalanceDrag: () => void;
 
   // Preset Management
   applyPreset: (presetId: string) => void;

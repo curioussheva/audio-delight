@@ -200,6 +200,7 @@ export const useEqEffectsState = () => {
   const virtualizerLevel = useEqualizerStore((s) => s.virtualizerLevel);
   const reverbPreset = useEqualizerStore((s) => s.reverbPreset);
   const masterGain = useEqualizerStore((s) => s.masterGain);
+  const balance = useEqualizerStore((s) => s.balance);
   const isBassEnabled = useEqualizerStore((s) => s.isBassEnabled);
   const isVirtualizerEnabled = useEqualizerStore((s) => s.isVirtualizerEnabled);
   const isReverbEnabled = useEqualizerStore((s) => s.isReverbEnabled);
@@ -214,6 +215,7 @@ export const useEqEffectsState = () => {
   const setVirtualizerStore = useEqualizerStore((s) => s.setVirtualizer);
   const setReverbStore = useEqualizerStore((s) => s.setReverb);
   const setMasterGainStore = useEqualizerStore((s) => s.setMasterGain);
+  const setBalanceStore = useEqualizerStore((s) => s.setBalance);
   const flushBassBoostDragStore = useEqualizerStore(
     (s) => s.flushBassBoostDrag,
   );
@@ -222,6 +224,9 @@ export const useEqEffectsState = () => {
   );
   const flushMasterGainDragStore = useEqualizerStore(
     (s) => s.flushMasterGainDrag,
+  );
+  const flushBalanceDragStore = useEqualizerStore(
+    (s) => s.flushBalanceDrag,
   );
 
   const setBassEnabled = useCallback(
@@ -273,6 +278,13 @@ export const useEqEffectsState = () => {
     },
     [isDSPDisabled, setMasterGainStore],
   );
+  const setBalance = useCallback(
+    (val: number) => {
+      if (isDSPDisabled) return;
+      setBalanceStore(val);
+    },
+    [isDSPDisabled, setBalanceStore],
+  );
   const flushBassBoostDrag = useCallback(() => {
     if (isDSPDisabled) return;
     flushBassBoostDragStore();
@@ -285,6 +297,10 @@ export const useEqEffectsState = () => {
     if (isDSPDisabled) return;
     flushMasterGainDragStore();
   }, [isDSPDisabled, flushMasterGainDragStore]);
+  const flushBalanceDrag = useCallback(() => {
+    if (isDSPDisabled) return;
+    flushBalanceDragStore();
+  }, [isDSPDisabled, flushBalanceDragStore]);
 
   return useMemo(
     () => ({
@@ -292,6 +308,7 @@ export const useEqEffectsState = () => {
       virtualizerLevel,
       reverbPreset,
       masterGain,
+      balance,
       isBassEnabled,
       isVirtualizerEnabled,
       isReverbEnabled,
@@ -304,15 +321,18 @@ export const useEqEffectsState = () => {
       setVirtualizer,
       setReverb,
       setMasterGain,
+      setBalance,
       flushBassBoostDrag,
       flushVirtualizerDrag,
       flushMasterGainDrag,
+      flushBalanceDrag,
     }),
     [
       bassStrength,
       virtualizerLevel,
       reverbPreset,
       masterGain,
+      balance,
       isBassEnabled,
       isVirtualizerEnabled,
       isReverbEnabled,
@@ -325,9 +345,11 @@ export const useEqEffectsState = () => {
       setVirtualizer,
       setReverb,
       setMasterGain,
+      setBalance,
       flushBassBoostDrag,
       flushVirtualizerDrag,
       flushMasterGainDrag,
+      flushBalanceDrag,
     ],
   );
 };

@@ -32,6 +32,8 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setHrtfEnabled: jest.fn(async () => true),
     // Master gain: Promise<boolean> di native (P1-9, 2026-11-19).
     setMasterGain: jest.fn(async () => true),
+    // Stereo balance: void di native (2026-12-01).
+    setBalance: jest.fn(),
     // Sakelar master native (P0, 2026-11-19).
     setEqEnabled: jest.fn(async () => true),
     releaseAllFX: jest.fn(async () => true),
@@ -748,6 +750,97 @@ describe("Master gain (2026-11-19) — store + native + log [DSP] Applied", () =
     await store.getState().setMasterGain(0.5);
     await store.getState().resetToDefault();
     expect(store.getState().masterGain).toBe(1.0);
+  });
+});
+
+describe("Stereo balance (2026-12-01) — store + native + log [DSP] Applied", () => {
+  const native = () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("@/features/equalizer/api/nativeInterface").NativeDSPModule as {
+      setBalance: jest.Mock;
+    };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("default 0 (tengah)", () => {
+    const store = loadStore();
+    expect(store.getState().balance).toBe(0);
+  });
+
+  it("setBalance menyimpan + mendorong ke native saat EQ menyala", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    await store.getState().setEQEnabled(true);
+    jest.clearAllMocks();
+
+    await store.getState().setBalance(-0.5);
+
+    expect(store.getState().balance).toBe(-0.5);
+    expect(native().setBalance).toHaveBeenCalledWith(-0.5);
+  });
+
+  it("clamp −1..+1: 2 -> 1, -2 -> -1", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    await store.getState().setEQEnabled(true);
+
+    await store.getState().setBalance(2);
+    expect(store.getState().balance).toBe(1);
+    expect(native().setBalance).toHaveBeenLastCalledWith(1);
+
+    // Throttle native 100 ms: tunggu jendela lewat supaya panggilan
+    // kedua jadi leading lagi, bukan trailing yang tertunda.
+    await new Promise((r) => setTimeout(r, 120));
+    await store.getState().setBalance(-2);
+    expect(store.getState().balance).toBe(-1);
+    expect(native().setBalance).toHaveBeenLastCalledWith(-1);
+  });
+
+  it("EQ mati -> native tidak dipanggil, tapi state tetap disimpan", async () => {
+    const store = loadStore();
+    await store.getState().setBalance(0.4);
+    expect(store.getState().balance).toBe(0.4);
+    expect(native().setBalance).not.toHaveBeenCalled();
+  });
+
+  it("nyalakan EQ lagi -> balance ikut ter-restore + tercatat di log [DSP] Applied", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    await store.getState().setBalance(-0.5);
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    jest.clearAllMocks();
+
+    await store.getState().setEQEnabled(true);
+
+    expect(native().setBalance).toHaveBeenCalledWith(-0.5);
+    const applied = logSpy.mock.calls
+      .map((c) => String(c[0]))
+      .find((s) => s.includes("[DSP] Applied"));
+    expect(applied).toContain("bal=-0.50");
+    logSpy.mockRestore();
+  });
+
+  it("resetToDefault mengembalikan balance ke 0", async () => {
+    const store = loadStore();
+    await store.getState().setBalance(0.6);
+    await store.getState().resetToDefault();
+    expect(store.getState().balance).toBe(0);
+  });
+
+  it("formatBalance + clampBalance: 0 -> Tengah, -0.5 -> Kiri 50, 0.25 -> Kanan 25", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { clampBalance, formatBalance } = require("@/features/equalizer/store/equalizerStore") as {
+      clampBalance: (b: number) => number;
+      formatBalance: (b: number) => string;
+    };
+    expect(formatBalance(0)).toBe("Tengah");
+    expect(formatBalance(-0.5)).toBe("Kiri 50");
+    expect(formatBalance(0.25)).toBe("Kanan 25");
+    expect(clampBalance(2)).toBe(1);
+    expect(clampBalance(-2)).toBe(-1);
+    expect(clampBalance(NaN)).toBe(0);
   });
 });
 

@@ -40,7 +40,9 @@ export type ThrottleName =
   // effectPusher (leading + trailing, 100 ms), satu nama per setter.
   | "bass"
   | "widener"
-  | "reverb";
+  | "reverb"
+  // (2026-12-01) stereo balance — throttle dorongan setBalance.
+  | "balance";
 
 /** Hasil satu tick throttle. */
 export type ThrottleOutcome = "fired" | "trailing" | "dropped" | "skipped";
@@ -80,6 +82,7 @@ let throttleCounts: Record<ThrottleName, ThrottleCounts> = {
   bass: emptyCounts(),
   widener: emptyCounts(),
   reverb: emptyCounts(),
+  balance: emptyCounts(),
 };
 let throttleActivitySinceSummary: Record<ThrottleName, boolean> = {
   bands: false,
@@ -88,6 +91,7 @@ let throttleActivitySinceSummary: Record<ThrottleName, boolean> = {
   bass: false,
   widener: false,
   reverb: false,
+  balance: false,
 };
 let throttleLastSummaryAt: Record<ThrottleName, number> = {
   bands: 0,
@@ -96,6 +100,7 @@ let throttleLastSummaryAt: Record<ThrottleName, number> = {
   bass: 0,
   widener: 0,
   reverb: 0,
+  balance: 0,
 };
 
 let setterInFlight: Record<DragSetterName, number> = {
@@ -240,6 +245,7 @@ export function getThrottleCounts(): Record<ThrottleName, ThrottleCounts> {
     bass: { ...throttleCounts.bass },
     widener: { ...throttleCounts.widener },
     reverb: { ...throttleCounts.reverb },
+    balance: { ...throttleCounts.balance },
   };
 }
 
@@ -263,6 +269,7 @@ export function resetDragDiagState(): void {
     bass: emptyCounts(),
     widener: emptyCounts(),
     reverb: emptyCounts(),
+    balance: emptyCounts(),
   };
   throttleActivitySinceSummary = {
     bands: false,
@@ -271,6 +278,7 @@ export function resetDragDiagState(): void {
     bass: false,
     widener: false,
     reverb: false,
+    balance: false,
   };
   throttleLastSummaryAt = {
     bands: 0,
@@ -279,6 +287,7 @@ export function resetDragDiagState(): void {
     bass: 0,
     widener: 0,
     reverb: 0,
+    balance: 0,
   };
   setterInFlight = { setVirtualizer: 0, setBassBoost: 0, setReverb: 0 };
   setterOverlaps = { setVirtualizer: 0, setBassBoost: 0, setReverb: 0 };
