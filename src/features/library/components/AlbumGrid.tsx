@@ -41,6 +41,14 @@ import {
   getGroupedAlbums,
   type Album,
 } from "@/features/library/utils/albumGrouping";
+// Log #29, item 4: AlbumGrid satu-satunya pemakai cover yang belum
+// memakai negative cache URI artwork gagal (SongRow, Player,
+// FloatingPlayer sudah) — URI mati yang sudah terbukti di daftar lagu
+// dicoba lagi tiap tab Albums dibuka. Pola sama dengan ketiganya.
+import {
+  isFailedArtworkUri,
+  markArtworkUriFailed,
+} from "@/features/library/utils/failedArtworkUris";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const COLS = 2;
@@ -88,7 +96,8 @@ const AlbumTile = memo(
     // FlashList (ScreenList) yang mendaur ulang sel, jadi reset ini
     // juga menahan artwork basi dari sel daur ulang.
     useEffect(() => setImgError(false), [item.artwork]);
-    const showImage = !!item.artwork && !imgError;
+    const showImage =
+      !!item.artwork && !imgError && !isFailedArtworkUri(item.artwork);
 
     const handlePress = useCallback(() => {
       if (Platform.OS !== "web")
@@ -119,7 +128,12 @@ const AlbumTile = memo(
               contentFit="cover"
               transition={250}
               cachePolicy="memory-disk"
-              onError={() => setImgError(true)}
+              onError={() => {
+                // Catat URI gagal ke negative cache (pola SongRow)
+                // supaya tab/detail lain tidak mencoba lagi.
+                markArtworkUriFailed(item.artwork);
+                setImgError(true);
+              }}
             />
           ) : (
             <Disc3
@@ -320,7 +334,10 @@ export const AlbumGrid = memo(function AlbumGrid({
   }
 
   // ── Detail View ──
-  const showHeroImage = !!selectedAlbum.artwork && !heroImgError;
+  const showHeroImage =
+    !!selectedAlbum.artwork &&
+    !heroImgError &&
+    !isFailedArtworkUri(selectedAlbum.artwork);
 
   // LIST-6/7: baris lagu detail kini SongRow (variant album) — onPress
   // stabil dari hook + long-press dari induk, diteruskan langsung
@@ -393,7 +410,10 @@ export const AlbumGrid = memo(function AlbumGrid({
                   style={StyleSheet.absoluteFillObject}
                   contentFit="cover"
                   transition={300}
-                  onError={() => setHeroImgError(true)}
+                  onError={() => {
+                    markArtworkUriFailed(selectedAlbum.artwork);
+                    setHeroImgError(true);
+                  }}
                 />
               ) : (
                 <Disc3 size={80} color={colors.text.disabled} strokeWidth={1} />

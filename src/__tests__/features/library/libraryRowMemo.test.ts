@@ -245,6 +245,19 @@ describe("LIST-3 — reset imgError saat uri berubah + recyclingKey", () => {
       "useEffect(() => setImgError(false), [item.artwork])",
     );
   });
+
+  it("AlbumGrid (log #29, item 4): tile + hero memakai negative cache artwork gagal", () => {
+    // AlbumGrid satu-satunya pemakai cover yang belum memakai cache
+    // ini (SongRow, Player, FloatingPlayer sudah) — URI mati yang
+    // sudah terbukti di daftar lagu dicoba lagi tiap tab Albums dibuka.
+    const grid = readSource(
+      "../../../features/library/components/AlbumGrid.tsx",
+    );
+    expect(grid).toContain("isFailedArtworkUri(item.artwork)");
+    expect(grid).toContain("markArtworkUriFailed(item.artwork)");
+    expect(grid).toContain("isFailedArtworkUri(selectedAlbum.artwork)");
+    expect(grid).toContain("markArtworkUriFailed(selectedAlbum.artwork)");
+  });
 });
 
 describe("detail playlist — onRemove stabil supaya komparator SongRow hidup", () => {
