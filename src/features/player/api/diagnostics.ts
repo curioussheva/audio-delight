@@ -4,9 +4,13 @@
  */
 
 import { NativeModules } from "react-native";
+// (E5, 2026-12-01) Fallback dulu `NativeModules.NativePlaybackModule`
+// (jalur legacy) — kini spec TurboModule
+// (TurboModuleRegistry.getEnforcing); modul bermigrasi ke TurboModule
+// dan tidak lagi terdaftar di package legacy.
+import NativePlaybackModule from "@/specs/NativePlaybackModule";
 
 const NativePlaybackService = NativeModules.NativePlaybackService;
-const NativePlaybackModule = NativeModules.NativePlaybackModule;
 
 function getService() {
   return NativePlaybackService || NativePlaybackModule || null;

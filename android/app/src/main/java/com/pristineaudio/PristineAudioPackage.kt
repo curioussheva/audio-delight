@@ -7,7 +7,6 @@ import com.facebook.react.uimanager.ViewManager
 
 import com.pristineaudio.visualizer.NativeVisualizerBridge
 import com.pristineaudio.MediaStoreModule
-import com.pristineaudio.audio.NativePlaybackModule
 import com.pristineaudio.audio.NativeDeviceModule
 import com.pristineaudio.audio.NativeAnalyzerModule
 import com.pristineaudio.playback.NativePlaybackService
@@ -17,9 +16,10 @@ class PristineAudioPackage : ReactPackage {
         return listOf(
             // E4 (2026-12-01): NativeDSPModule PINDAH ke PristineAudioTurboPackage
             // (TurboModule) — jangan daftarkan lagi di sini (pendaftaran ganda).
+            // E5 (2026-12-01): NativePlaybackModule PINDAH juga (TurboModule,
+            // needsEagerInit=true) — jangan daftarkan lagi di sini.
             NativeVisualizerBridge(reactContext),
             MediaStoreModule(reactContext),
-            NativePlaybackModule(reactContext),
             NativeDeviceModule(reactContext),
             NativeAnalyzerModule(reactContext),
             NativePlaybackService(reactContext)

@@ -1,21 +1,60 @@
 package com.pristineaudio.audio
 
 import com.facebook.react.bridge.*
-import com.facebook.react.module.annotations.ReactModule
+import com.pristineaudio.app.NativePlaybackModuleSpec
 import com.pristineaudio.NativeLibrary
 import com.pristineaudio.playback.PlaybackNativeBridge
 
-@ReactModule(name = NativePlaybackModule.NAME)
+// =====================================================
+// MIGRASI TURBOMODULE (E5, 2026-12-01) — modul KEDUA yang bermigrasi
+// (sesudah NativeDSPModule, E4).
+// =====================================================
+//
+// Dulu: ReactContextBaseJavaModule + @ReactMethod (jalur interop legacy).
+// Kini: mengimplementasikan generated spec codegen
+// (com.pristineaudio.app.NativePlaybackModuleSpec, dari
+// src/specs/NativePlaybackModule.ts) dan didaftarkan lewat
+// PristineAudioTurboPackage (BaseReactPackage) — BUKAN lagi lewat
+// PristineAudioPackage legacy. Tidak ada perubahan perilaku: semua bodi
+// method disalin persis; yang berubah hanya signature (codegen meng-emit
+// `double` untuk semua `number` TS) dan konversi di perbatasan:
+//
+//   - Int lama (setRepeatMode, jumpTo)            -> param Double + .toInt()
+//   - Float lama (setPlaybackRate, setPitchRatio)  -> param Double + .toFloat()
+//   - getStatus/getCurrentIndex/getQueueSize       -> return Double (.toDouble())
+//   - getPosition (Double) / seek (Double)         -> tidak ada konversi
+//
+// @ReactMethod TIDAK ditulis di override: JavaModuleWrapper.findMethods()
+// membaca anotasi dari kelas spec abstrak (superclass), bukan dari
+// subclass — begitu pola codegen RN 0.83 bekerja. getName() juga sudah
+// diimplementasikan spec (NAME = "NativePlaybackModule").
+//
+// PERBEDAAN PENTING vs E4 (DSP): modul ini didaftarkan dengan
+// needsEagerInit = true di PristineAudioTurboPackage — BUKAN lazy.
+// Alasannya: companion `instance` di bawah adalah SATU-SATUNYA jalan
+// perintah transport dari service / notifikasi / headset
+// (PlaybackNativeBridge → *FromService → JNI), dan JS TIDAK PERNAH
+// memanggil modul ini langsung (0 importer spec; jalur JS →
+// NativePlaybackService → bridge). Dengan lazy, instance tetap null
+// sampai JS pertama memanggil modul ini — yang tidak pernah terjadi —
+// sehingga semua perintah dari notifikasi/headset mati diam-diam.
+// Eager init (ReactInstanceManager.java:1505-1508) membuat modul saat
+// ReactContext dibuat, persis seperti registrasi legacy dulu.
+//
+// getCurrentTrackInfo TETAP Kotlin-only (getCurrentTrackInfoFromService,
+// dipakai PlaybackNativeBridge → MediaSessionManager untuk metadata
+// notifikasi headless) — 0 pemanggil JS, jadi tidak diekspos ke spec.
+// Event native→JS tetap lewat PlaybackNativeBridge → RCTDeviceEventEmitter
+// global (bukan lewat modul ini); addListener/removeListeners tidak ada.
 class NativePlaybackModule(
-    // 🔥 Simpan param constructor ke field: param constructor hanya bisa
-    // diakses di init block / initializer, BUKAN di getter property.
-    private val context: ReactApplicationContext
-) :
-    ReactContextBaseJavaModule(context) {
+    context: ReactApplicationContext
+) : NativePlaybackModuleSpec(context) {
 
     companion object {
-        const val NAME = "NativePlaybackModule"
-
+        // (E5) NAME dihapus — nama kini dari spec
+        // (NativePlaybackModuleSpec.NAME = "NativePlaybackModule").
+        // `instance` DIPERTAHANKAN: load-bearing untuk PlaybackNativeBridge
+        // (service / notifikasi / headset) — lihat catatan eager di atas.
         @Volatile
         var instance: NativePlaybackModule? = null
     }
@@ -111,7 +150,7 @@ class NativePlaybackModule(
     // getReactApplicationContext() yang menabrak method protected di superclass
     // ("Accidental override"). Pakai nama lain.
     val reactContext: ReactApplicationContext
-        get() = context
+        get() = reactApplicationContext
 
     // 🔥 Callback native→JS: decoder EOF. Di-emit dari C++ (thread decoder).
     // Tidak boleh crash kalau JS belum siap — bridge tolak kalau instance null.
@@ -184,14 +223,12 @@ class NativePlaybackModule(
     // mengembalikan nullptr di jalur FindClass gagal ganda (APK rusak).
     private external fun nativeGetCurrentTrackInfo(): Array<String>?
 
-    override fun getName() = NAME
-
-    // ========== React methods ==========
+    // ========== React methods (override spec; TANPA @ReactMethod —
+    // anotasi dibaca dari kelas spec abstrak, lihat header) ==========
     // play() mengembalikan Promise: kegagalan dekoder (mis. URI yang belum
     // di-resolve) harus sampai ke JS. Sebelumnya void, sehingga UI tetap
     // menampilkan "sedang diputar" padahal play() gagal di native.
-    @ReactMethod
-    fun play(promise: Promise) {
+    override fun play(promise: Promise) {
         if (!ensureNativeReady()) {
             promise.reject("NATIVE_UNAVAILABLE", "Engine native belum termuat")
             return
@@ -208,58 +245,49 @@ class NativePlaybackModule(
         }
     }
 
-    @ReactMethod
-    fun pause() {
+    override fun pause() {
         if (!ensureNativeReady()) return
         nativePause()
     }
 
-    @ReactMethod
-    fun stop() {
+    override fun stop() {
         if (!ensureNativeReady()) return
         nativeStop()
     }
 
-    @ReactMethod
-    fun seek(positionMs: Double) {
+    override fun seek(positionMs: Double) {
         if (!ensureNativeReady()) return
         nativeSeek(positionMs.toLong())
     }
 
-    @ReactMethod
-    fun next() {
+    override fun next() {
         if (!ensureNativeReady()) return
         nativeNext()
     }
 
-    @ReactMethod
-    fun previous() {
+    override fun previous() {
         if (!ensureNativeReady()) return
         nativePrevious()
     }
 
-    @ReactMethod
-    fun setShuffle(enabled: Boolean) {
+    override fun setShuffle(enabled: Boolean) {
         if (!ensureNativeReady()) return
         nativeSetShuffle(enabled)
     }
 
-    @ReactMethod
-    fun setRepeatMode(mode: Int) {
+    override fun setRepeatMode(mode: Double) {
         if (!ensureNativeReady()) return
-        nativeSetRepeatMode(mode)
+        nativeSetRepeatMode(mode.toInt())
     }
 
     // 🔥 FIX (2026-11-10, P-M9): laju playback (WSOLA time-stretch).
-    @ReactMethod
-    fun setPlaybackRate(rate: Double) {
+    override fun setPlaybackRate(rate: Double) {
         if (!ensureNativeReady()) return
         nativeSetPlaybackRate(rate.toFloat())
     }
 
     // 🔥 FASE R (2026-11-11): retune — rasio pitch (phase vocoder).
-    @ReactMethod
-    fun setPitchRatio(ratio: Double) {
+    override fun setPitchRatio(ratio: Double) {
         if (!ensureNativeReady()) return
         nativeSetPitchRatio(ratio.toFloat())
     }
@@ -272,14 +300,15 @@ class NativePlaybackModule(
     // buildRateArray modul ikut terhapus — hanya dipakai setQueue ini.)
 
     // Non-void return → WAJIB isBlockingSynchronousMethod = true
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getPosition(): Double = if (ensureNativeReady()) nativeGetPosition().toDouble() else 0.0
+    // (anotasi ada di spec; method sinkron tetap sinkron).
+    // (E5) getStatus/getCurrentIndex/getQueueSize kini return Double —
+    // codegen meng-emit `double` untuk semua `number` TS; JS menerima
+    // `number` (48000.0 === 48000), jadi aman.
+    override fun getPosition(): Double = if (ensureNativeReady()) nativeGetPosition().toDouble() else 0.0
 
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getStatus(): Int = if (ensureNativeReady()) nativeGetStatus() else 0
+    override fun getStatus(): Double = if (ensureNativeReady()) nativeGetStatus().toDouble() else 0.0
 
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getQueue(): WritableArray {
+    override fun getQueue(): WritableArray {
         val queue = if (ensureNativeReady()) nativeGetQueue() else emptyArray<String>()
         val array = Arguments.createArray()
         for (item in queue) {
@@ -288,26 +317,22 @@ class NativePlaybackModule(
         return array
     }
 
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getCurrentTrack(): String = if (ensureNativeReady()) nativeGetCurrentTrack() else ""
+    override fun getCurrentTrack(): String = if (ensureNativeReady()) nativeGetCurrentTrack() else ""
 
     // Indeks trek aktif menurut NATIVE. -1 kalau queue kosong.
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getCurrentIndex(): Int = if (ensureNativeReady()) nativeGetCurrentIndex() else -1
+    override fun getCurrentIndex(): Double = if (ensureNativeReady()) nativeGetCurrentIndex().toDouble() else -1.0
 
-    @ReactMethod(isBlockingSynchronousMethod = true)
-    fun getQueueSize(): Int = if (ensureNativeReady()) nativeGetQueueSize() else 0
+    override fun getQueueSize(): Double = if (ensureNativeReady()) nativeGetQueueSize().toDouble() else 0.0
 
     // Pindah ke indeks tertentu di queue native. Promise, bukan sync, karena
     // ini memuat trek (menyentuh disk) dan bisa gagal.
-    @ReactMethod
-    fun jumpTo(index: Int, promise: Promise) {
+    override fun jumpTo(index: Double, promise: Promise) {
         if (!ensureNativeReady()) {
             promise.reject("NATIVE_UNAVAILABLE", "Engine native belum termuat")
             return
         }
         try {
-            if (nativeJumpTo(index)) {
+            if (nativeJumpTo(index.toInt())) {
                 promise.resolve(null)
             } else {
                 promise.reject("JUMP_FAILED", "nativeJumpTo($index) gagal - indeks tidak valid?")
