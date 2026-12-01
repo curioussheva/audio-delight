@@ -476,6 +476,19 @@ private:
     std::atomic<bool> prerollEof_{false};
     std::atomic<bool> prerollFailed_{false};
 
+    // Opsi 1 (2026-12-01): snapshot ekor saat pre-roll mulai.
+    // Drain-wait processAdvance selesai saat render sudah mengonsumsi
+    // seluruh ekor track A — BUKAN saat antrean kosong, karena antrean
+    // berisi ekor A + audio B dan tidak pernah kosong sampai B ikut EOF.
+    // drainTailSamples_ = isi antrean (sampel, semua milik A) saat
+    // pre-roll mulai; drainReadBase_ = readCount monotonik saat itu.
+    // Ekor habis bila totalSamplesRead() - drainReadBase_ >=
+    // drainTailSamples_. 0 = tidak ada snapshot (advance ini belum
+    // pre-roll / sudah di-reset). Ditulis thread advance
+    // (maybeStartPreroll) + cancelPreroll, dibaca drain-wait — atomik.
+    std::atomic<size_t> drainTailSamples_{0};
+    std::atomic<uint64_t> drainReadBase_{0};
+
     // 🔥 FIX (2026-11-11, D-M3): serialisasi loadTrack() antar thread.
     //
     // loadTrack() dipanggil dari thread JS (next/previous/play) DAN dari

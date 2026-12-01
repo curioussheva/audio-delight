@@ -76,6 +76,17 @@ public:
     size_t freeSamples() const noexcept;
     size_t capacitySamples() const noexcept;
 
+    // Opsi 1 (2026-12-01): total sampel yang sudah dibaca render sejak
+    // awal — readCount_ monotonik (lihat header). Dipakai drain-wait
+    // processAdvance untuk tahu kapan ekor track A habis dikonsumsi
+    // saat pre-roll aktif: tanpa ini antrean tidak pernah kosong
+    // (audio B sudah antre di sana) dan advance menggantung sampai
+    // akhir lagu B. RT safe (satu atomic load).
+    size_t totalSamplesRead() const noexcept {
+        return static_cast<size_t>(
+            readCount_.load(std::memory_order_relaxed));
+    }
+
 private:
     std::vector<float> buffer_;
     const size_t capacity_;

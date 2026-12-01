@@ -2106,6 +2106,17 @@ void PlaybackController::maybeStartPreroll(const std::string& finishedUri) {
     }
     if (!decoderFinished_.load(std::memory_order_acquire)) return;
 
+    // Opsi 1 (2026-12-01): snapshot ekor A SEBELUM worker B dibangun.
+    // Saat ini antrean hanya berisi ekor A (decoder A EOF-idle, belum
+    // ada produsen lain) — konsumsi FIFO menjamin T sampel pertama
+    // yang dibaca render sesudah titik ini adalah ekor A itu sendiri.
+    // buildDecoderWorker() men-start thread B, jadi snapshot sesudah
+    // build bisa ikut menghitung sampel B.
+    drainTailSamples_.store(pcmQueue_->availableSamples(),
+                            std::memory_order_release);
+    drainReadBase_.store(pcmQueue_->totalSamplesRead(),
+                         std::memory_order_release);
+
     auto worker = buildDecoderWorker(*next);
     if (!worker) {
         __android_log_print(ANDROID_LOG_WARN, "PlaybackController",
@@ -2144,6 +2155,11 @@ void PlaybackController::cancelPreroll() {
     }
     prerollEof_.store(false, std::memory_order_release);
     prerollFailed_.store(false, std::memory_order_release);
+    // Opsi 1: snapshot ekor ikut di-reset — tanpa ini drain-wait
+    // advance berikutnya bisa membaca snapshot basi (tail > 0 dari
+    // advance lama yang ekornya sudah habis) dan langsung break.
+    drainTailSamples_.store(0, std::memory_order_release);
+    drainReadBase_.store(0, std::memory_order_release);
     if (worker) {
         __android_log_print(ANDROID_LOG_INFO, "PlaybackController",
                             "gapless pre-roll: dibatalkan");
@@ -2424,6 +2440,13 @@ std::optional<std::string> PlaybackController::processAdvance(
     const std::string& finishedUri, uint64_t gen) {
     if (!queue_) return std::nullopt;
 
+    // Opsi 1 (2026-12-01): snapshot ekor dari advance sebelumnya tidak
+    // boleh terbawa — tanpa reset, drain-wait advance ini bisa langsung
+    // break di iterasi pertama (ekor lama sudah habis dikonsumsi) dan
+    // memotong ekor track yang sedang berjalan.
+    drainTailSamples_.store(0, std::memory_order_release);
+    drainReadBase_.store(0, std::memory_order_release);
+
     // 🔥 FIX (2026-11-10, P-M1): TUNGGU ekor track habis dimainkan dulu.
     //
     // Sebelumnya scheduleAdvance langsung loadTrack → pcmQueue_->clear()
@@ -2471,6 +2494,30 @@ std::optional<std::string> PlaybackController::processAdvance(
         }
         if (!pcmQueue_) return std::nullopt;
         if (pcmQueue_->availableSamples() == 0) break;
+        // Opsi 1 (2026-12-01): pre-roll aktif = antrean berisi ekor A +
+        // audio B — kondisi di atas tidak terjangkau sampai B ikut EOF,
+        // jadi advance menggantung sampai akhir lagu B (bug 2026-12-01:
+        // 3/3 auto-advance gagal, 0 emit). Drain JUGA selesai saat
+        // render sudah mengonsumsi seluruh ekor A (dihitung dari
+        // readCount monotonik sejak pre-roll mulai): konsumsi FIFO,
+        // jadi semua sampel A sudah terdengar di titik ini dan handoff
+        // bisa jalan tepat di seam. Guard total >= base menutup
+        // clear() yang melompatkan readCount (lihat PCMQueue::clear).
+        const size_t tail =
+            drainTailSamples_.load(std::memory_order_acquire);
+        if (tail > 0) {
+            const uint64_t total = pcmQueue_->totalSamplesRead();
+            const uint64_t base =
+                drainReadBase_.load(std::memory_order_acquire);
+            if (total >= base && total - base >= tail) {
+                __android_log_print(
+                    ANDROID_LOG_INFO, "PlaybackController",
+                    "scheduleAdvance: drain selesai (ekor A habis, %zu "
+                    "sampel dikonsumsi)",
+                    tail);
+                break;
+            }
+        }
         // Gapless (2026-11-20): pre-roll track berikutnya saat ekor
         // tinggal ~2 dtk (cek + ambang di dalam maybeStartPreroll —
         // panggilan tiap 20 ms ini murah bila syarat belum terpenuhi).
