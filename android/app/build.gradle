@@ -140,6 +140,28 @@ kotlin {
     }
 }
 
+// E4 (2026-12-01): wiring LANGSUNG tugas kompilasi Kotlin (percobaan 3).
+//
+// Dua percobaan source-set GAGAL dengan error yang sama persis
+// (build 46554955921 tanpa wiring; 46557958186 via
+// android.sourceSets.main.kotlin.srcDirs; 46560628207 via
+// kotlin.sourceSets.main.kotlin.srcDir): kotlinc tetap tidak
+// me-resolve `NativeDSPModuleSpec`, padahal
+// :app:generateCodegenArtifactsFromSchema jalan sebelum
+// :app:preBuild di setiap run. Pola pembanding yang terbukti jalan
+// (react-native-screens) TIDAK memakai wiring codegen-dir sama
+// sekali — spec-nya di-commit di repo (src/paper/java) sehingga
+// terbaca sebagai source biasa. Karena wiring source-set tidak
+// menembus di KGP 2.0.21 + AGP 8.6.0 ini, daftarkan direktori
+// codegen LANGSUNG sebagai source tugas KotlinCompile (melewati
+// semantik source set) + dependensi eksplisit ke tugas codegen.
+// Bila ini pun gagal, fallback berikutnya: commit spec hasil
+// codegen ke repo (pola screens), bukan wiring keempat.
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+    dependsOn("generateCodegenArtifactsFromSchema")
+    source(layout.buildDirectory.dir("generated/source/codegen/java"))
+}
+
 // =============================================
 // DEPENDENCIES
 // =============================================
