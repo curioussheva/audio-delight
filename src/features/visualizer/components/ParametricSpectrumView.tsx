@@ -154,6 +154,13 @@ export const ParametricSpectrumView: React.FC<
   const isFocused = useIsFocused();
   const appActiveRef = useRef(AppState.currentState === "active");
   const focusedRef = useRef(isFocused);
+  // F2b (log #29): cermin AppState di JS thread — dipakai gate
+  // readyToDraw (Canvas lepas saat background, bukan hanya saat tidak
+  // fokus). appActiveRef tetap dipakai isSuspendedSV; state ini hanya
+  // untuk gate render.
+  const [appActive, setAppActive] = useState(
+    AppState.currentState === "active",
+  );
   const isSuspendedSV = useSharedValue(
     AppState.currentState !== "active" || !isFocused,
   );
@@ -203,6 +210,8 @@ export const ParametricSpectrumView: React.FC<
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       appActiveRef.current = nextState === "active";
+      // F2b: cerminkan juga ke state supaya gate readyToDraw ikut.
+      setAppActive(nextState === "active");
       isSuspendedSV.value = !appActiveRef.current || !focusedRef.current;
       if (appActiveRef.current) {
         lastPeakMs.value = 0;
@@ -219,21 +228,24 @@ export const ParametricSpectrumView: React.FC<
     isSuspendedSV.value = !appActiveRef.current || !isFocused;
   }, [isFocused]);
 
-  // F2 (item 27): tunda gambar pertama sampai surface siap — Canvas
-  // baru di-render satu frame sesudah layar fokus. Onset kegagalan
-  // updateAndRelease #28 adalah +0,6 dtk sesudah start, saat surface
-  // native Canvas belum attach; menahan Canvas sampai frame pertama
-  // sesudah fokus menutup jendela itu. Saat tidak fokus, Canvas
-  // dilepas (F1 menahan redraw; ini melepas surface-nya sekalian).
+  // F2 (item 27) + F2b (log #29): tunda gambar pertama sampai surface
+  // siap — Canvas baru di-render satu frame sesudah layar fokus DAN
+  // app foreground. F2b: saat app ke background, route tetap "fokus"
+  // di navigator, jadi gate fokus saja tidak melepas Canvas — badai
+  // updateAndRelease 21/dtk di log #29 (106×/4,5 dtk, 42×/3,2 dtk).
+  // Lepas Canvas juga saat background (readyToDraw false) supaya
+  // surface dilepas dengan bersih; mount ulang satu frame sesudah
+  // kembali foreground. Saat tidak fokus, Canvas dilepas (F1 menahan
+  // redraw; ini melepas surface-nya sekalian).
   const [readyToDraw, setReadyToDraw] = useState(false);
   useEffect(() => {
-    if (!isFocused) {
+    if (!isFocused || !appActive) {
       setReadyToDraw(false);
       return;
     }
     const raf = requestAnimationFrame(() => setReadyToDraw(true));
     return () => cancelAnimationFrame(raf);
-  }, [isFocused]);
+  }, [isFocused, appActive]);
 
   // U-P1-29: JANGAN tampilkan animasi sinus palsu seolah spektrum live
   // saat FFT native tidak mengembalikan data. Bar diam di lantai (0.05)

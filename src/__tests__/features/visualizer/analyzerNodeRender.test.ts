@@ -124,4 +124,15 @@ describe("analyzer node render", () => {
     expect(parametric).toContain("const [readyToDraw, setReadyToDraw]");
     expect(parametric).toContain("{readyToDraw && (");
   });
+
+  test("F2b (log #29): Canvas lepas juga saat AppState background", () => {
+    // Badai updateAndRelease 21/dtk saat background: route tetap
+    // "fokus" di navigator, jadi gate fokus saja tidak melepas Canvas.
+    // readyToDraw juga false bila AppState bukan active.
+    const parametric = read(
+      "../../../features/visualizer/components/ParametricSpectrumView.tsx",
+    );
+    expect(parametric).toContain("if (!isFocused || !appActive) {");
+    expect(parametric).toContain("}, [isFocused, appActive]);");
+  });
 });
