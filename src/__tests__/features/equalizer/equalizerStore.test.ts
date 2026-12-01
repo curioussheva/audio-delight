@@ -379,6 +379,8 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0,
       false,
       1,
+      0,
+      0,
       7,
     );
     const n = native();
@@ -388,10 +390,44 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
     expect(n.setReverbPreset).not.toHaveBeenCalled();
     expect(n.setHrtfEnabled).not.toHaveBeenCalled();
     expect(n.setMasterGain).not.toHaveBeenCalled();
+    // Balance + crossfeed ikut batch (fix celah restore 2026-12-01):
+    // setter individual keduanya juga diam di jalur ini.
+    expect(n.setBalance).not.toHaveBeenCalled();
+    expect(n.setCrossfeedStrength).not.toHaveBeenCalled();
     // IR dimuat dulu (toggle ikut batch), restoreToNative TIDAK dipakai
     // jalur ini.
     expect(mockConvolverState.preloadConvolverIr).toHaveBeenCalled();
     expect(mockConvolverState.restoreToNative).not.toHaveBeenCalled();
+  });
+
+  it("batch membawa balance + crossfeed persist (fix celah restore 2026-12-01)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setBalance(-0.5);
+    await store.getState().setCrossfeedStrength(0.6);
+    jest.clearAllMocks();
+
+    await store.getState().setEQEnabled(true);
+
+    expect(batch).toHaveBeenCalledWith(
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      0,
+      0,
+      0,
+      false,
+      0,
+      false,
+      1,
+      -0.5,
+      0.6,
+      7,
+    );
+    // Jalur batch: setter individual keduanya diam — nilai sampai ke
+    // native lewat batch, tanpa user menggeser slider.
+    const n = native();
+    expect(n.setBalance).not.toHaveBeenCalled();
+    expect(n.setCrossfeedStrength).not.toHaveBeenCalled();
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -560,6 +596,8 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       0,
       false,
       1,
+      0,
+      0,
       7,
     );
   });

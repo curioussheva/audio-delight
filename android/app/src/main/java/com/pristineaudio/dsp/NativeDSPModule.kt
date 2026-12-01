@@ -494,17 +494,26 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         crossfade: Double,
         convolverEnabled: Boolean,
         masterGain: Double,
+        balance: Double,
+        crossfeedStrength: Double,
         sessionId: Double,
         promise: Promise,
     ) {
         // (2026-11-20, fix drag pile-up logcat #9): SATU panggilan
         // bridge untuk seluruh apply — pengganti Promise.all 8 setter di
         // applyAllEffectsToNative. Round-trip idle median ~1,2 dtk membuat
-        // 8 round-trip per apply mahal; di sini 8 nilai diterapkan lewat
+        // 8 round-trip per apply mahal; di sini 10 nilai diterapkan lewat
         // JNI yang sama dengan setter individual (konversi satuan
         // disalin persis: bass 0..1000 -> 0..kMaxBassBoostDb dB,
-        // virtualizer 0..1000 -> width 1.0..2.0, gains max 10 band).
-        // Urutan = urutan array effects di applyAllEffectsToNative.
+        // virtualizer 0..1000 -> width 1.0..2.0, gains max 10 band;
+        // balance -1..1 dan crossfeed 0..1 diteruskan apa adanya —
+        // clamp sudah di JS (clampBalance/clampCrossfeedStrength) dan
+        // di AudioState). Balance + crossfeed masuk batch 2026-12-01
+        // (fix celah restore jalur batch, opsi (a)): sebelumnya keduanya
+        // hanya ada di jalur legacy, jadi nilai persist tidak sampai ke
+        // native saat boot / EQ dinyalakan.
+        // Urutan = urutan array effects di applyAllEffectsToNative
+        // (balance + crossfeed terakhir, seperti di sana).
         // IR convolver TIDAK dimuat di sini — JS memuatnya dulu bila ada
         // (preloadConvolverIr), lalu toggle-nya ikut batch ini.
         // sessionId diterima demi kompatibilitas API tapi diabaikan
@@ -525,6 +534,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeCrossfadeSeconds(crossfade.toFloat())
             setNativeConvolverEnabled(convolverEnabled)
             setNativeMasterGain(masterGain.toFloat())
+            setNativeBalance(balance.toFloat())
+            setNativeCrossfeedStrength(crossfeedStrength.toFloat())
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
         } catch (e: Exception) {

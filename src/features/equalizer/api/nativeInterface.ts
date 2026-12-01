@@ -13,6 +13,7 @@ export interface NativeDSPInterface {
   setHrtfEnabled(enabled: boolean, sessionId: number): Promise<boolean>;
   // applyDspEffects (2026-11-20, fix logcat #9): satu panggilan native
   // untuk seluruh apply — lihat spec untuk kontrak + fallback APK lama.
+  // Balance + crossfeed masuk batch 2026-12-01 (fix celah restore).
   applyDspEffects(
     gains: number[],
     bass: number,
@@ -22,6 +23,8 @@ export interface NativeDSPInterface {
     crossfade: number,
     convolverEnabled: boolean,
     masterGain: number,
+    balance: number,
+    crossfeedStrength: number,
     sessionId: number,
   ): Promise<boolean>;
   // Master EQ (P0-1, 2026-11-19): sakelar master "Pemrosesan DSP".

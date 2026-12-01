@@ -340,6 +340,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
         crossfade,
         conv.isConvolverEnabled,
         gain,
+        balanceValue,
+        crossfeedValue,
         finalSessionId,
       );
       const batchMs = performance.now() - batchStartedAt;
