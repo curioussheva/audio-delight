@@ -467,6 +467,13 @@ void AudioEngine::setMonoEnabled(
     mState.setMonoEnabled(value);
 }
 
+void AudioEngine::setSwapChannelsEnabled(
+    bool value
+) {
+
+    mState.setSwapChannelsEnabled(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

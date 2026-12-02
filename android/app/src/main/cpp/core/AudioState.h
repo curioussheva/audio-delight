@@ -228,6 +228,14 @@ public:
         return mMonoEnabled.load(std::memory_order_acquire);
     }
 
+    inline void setSwapChannelsEnabled(bool value) {
+        mSwapChannelsEnabled.store(value, std::memory_order_release);
+    }
+
+    inline bool swapChannelsEnabled() const {
+        return mSwapChannelsEnabled.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -851,6 +859,9 @@ private:
 
     std::atomic<bool>
         mMonoEnabled{false};
+
+    std::atomic<bool>
+        mSwapChannelsEnabled{false};
 
     std::atomic<float>
         mStereoWidth{1.0f};

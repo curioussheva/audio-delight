@@ -197,15 +197,31 @@ export const DspChannelCard = memo(() => {
   const disabled = useUtilityDisabled();
   const monoEnabled = useEqualizerStore((s) => s.monoEnabled);
   const setMonoEnabled = useEqualizerStore((s) => s.setMonoEnabled);
+  const swapChannelsEnabled = useEqualizerStore(
+    (s) => s.swapChannelsEnabled,
+  );
+  const setSwapChannelsEnabled = useEqualizerStore(
+    (s) => s.setSwapChannelsEnabled,
+  );
   const onMono = useCallback(
     (v: boolean) => setMonoEnabled(v),
     [setMonoEnabled],
+  );
+  const onSwap = useCallback(
+    (v: boolean) => setSwapChannelsEnabled(v),
+    [setSwapChannelsEnabled],
   );
   return (
     <UtilityCard
       title="KANAL"
       caption="Utilitas kanal di luar preset. Mono diterapkan di akhir rantai spasial."
     >
+      <UtilityToggleRow
+        label="TUKAR KANAL L/R"
+        value={swapChannelsEnabled}
+        disabled={disabled}
+        onChange={onSwap}
+      />
       <UtilityToggleRow
         label="MONO DOWNMIX"
         value={monoEnabled}

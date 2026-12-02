@@ -175,6 +175,10 @@ public:
         float strength
     );
 
+    void setSwapChannelsEnabled(
+        bool value
+    );
+
     void setMonoEnabled(
         bool value
     );

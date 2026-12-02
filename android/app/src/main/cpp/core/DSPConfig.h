@@ -129,6 +129,9 @@ struct DSPConfig {
     bool monoEnabled =
         false;
 
+    bool swapChannelsEnabled =
+        false;
+
     // (Field immersiveEnabled/solfeggioFreq/brainwaveFreq/resonanceIntensity/
     // dihapus 2026-11-10: tidak pernah dibaca — ImmersiveStage
     // membaca parameter langsung dari DSPParameters, bukan lewat DSPConfig.
@@ -181,6 +184,8 @@ struct DSPConfig {
         lowPassHz = 20000.0f;
 
         monoEnabled = false;
+
+        swapChannelsEnabled = false;
 
         headphoneCorrectionEnabled =
             false;

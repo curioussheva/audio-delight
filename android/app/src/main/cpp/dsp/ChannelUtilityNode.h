@@ -26,6 +26,8 @@ private:
 
     bool mMonoTarget = false;
     float mMonoAmount = 0.0f;
+    bool mSwapTarget = false;
+    float mSwapAmount = 0.0f;
 
     static constexpr float kSmooth = 0.002f;
     static constexpr float kSettledEps = 1e-4f;

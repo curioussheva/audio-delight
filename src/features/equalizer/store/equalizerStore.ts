@@ -229,6 +229,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     highPassHz,
     lowPassHz,
     monoEnabled,
+    swapChannelsEnabled,
     crossfeedStrength,
   } = state;
 
@@ -333,6 +334,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   const highPassHzValue = clampHighPassHz(scalarPending?.highPassHz ?? highPassHz ?? 0);
   const lowPassHzValue = clampLowPassHz(scalarPending?.lowPassHz ?? lowPassHz ?? 20000);
   const monoEnabledValue = monoEnabled ?? false;
+  const swapChannelsEnabledValue = swapChannelsEnabled ?? false;
   // Nilai efek yang dicetak di log "[DSP] Applied" (follow-up logcat
   // 14:47, 2026-11-19): nilai TERKIRIM ke native (sudah di-clamp;
   // 0 bila sakelar efeknya OFF) + activePresetId — jadi logcat
@@ -341,7 +343,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     isConvolverEnabled: boolean;
     ir?: { name: string } | null;
   }) =>
-    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} monoEnabled=${monoEnabledValue} gains=[${gains.join(",")}]`;
+    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} monoEnabled=${monoEnabledValue} swapChannelsEnabled=${swapChannelsEnabledValue} gains=[${gains.join(",")}]`;
 
   // (2026-11-20, fix logcat #9) — JALUR BATCH: satu panggilan native
   // `applyDspEffects` untuk seluruh apply, pengganti Promise.all 8
@@ -377,6 +379,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
         highPassHzValue,
         lowPassHzValue,
         monoEnabledValue,
+        swapChannelsEnabledValue,
         gaplessEnabled,
         finalSessionId,
       );
@@ -450,6 +453,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     // global, seperti balance) — undefined = berhasil menurut wrapper
     // di bawah.
     ["setCrossfeedStrength", async () => NativeDSPModule?.setCrossfeedStrength?.(crossfeedValue)],
+    ["setSwapChannelsEnabled", async () => NativeDSPModule?.setSwapChannelsEnabled?.(swapChannelsEnabledValue)],
     ["setMonoEnabled", async () => NativeDSPModule?.setMonoEnabled?.(monoEnabledValue)],
     ["setLowPassHz", async () => NativeDSPModule?.setLowPassHz?.(lowPassHzValue)],
     ["setHighPassHz", async () => NativeDSPModule?.setHighPassHz?.(highPassHzValue)],
@@ -845,6 +849,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
       highPassHz: 0,
       lowPassHz: 20000,
       monoEnabled: false,
+      swapChannelsEnabled: false,
       audioSessionId: -1,
       isInitialized: false,
       eqEnabledBeforeBitPerfect: null,
@@ -1140,6 +1145,17 @@ export const useEqualizerStore = create<EqualizerStore>()(
         }
       },
 
+      setSwapChannelsEnabled: async (value: boolean) => {
+        set({ swapChannelsEnabled: value });
+        if (get().isEQEnabled) {
+          try {
+            NativeDSPModule?.setSwapChannelsEnabled?.(value);
+          } catch (e) {
+            console.error("[EQ Store] setSwapChannelsEnabled gagal:", e);
+          }
+        }
+      },
+
       setReverb: async (preset: number) => {
         const clamped = Math.min(6, Math.max(0, preset));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
@@ -1336,6 +1352,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
           masterGain: MASTER_GAIN_DEFAULT,
           balance: BALANCE_DEFAULT,
           crossfeedStrength: CROSSFEED_DEFAULT,
+          swapChannelsEnabled: false,
           monoEnabled: false,
           lowPassHz: 20000,
           highPassHz: 0,
@@ -1390,6 +1407,9 @@ export const useEqualizerStore = create<EqualizerStore>()(
         if (s.monoEnabled !== undefined) {
           s.monoEnabled = s.monoEnabled === true;
         }
+        if (s.swapChannelsEnabled !== undefined) {
+          s.swapChannelsEnabled = s.swapChannelsEnabled === true;
+        }
         return s;
       },
       partialize: (state) => ({
@@ -1402,6 +1422,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
         masterGain: state.masterGain,
         balance: state.balance,
         crossfeedStrength: state.crossfeedStrength,
+        swapChannelsEnabled: state.swapChannelsEnabled,
         monoEnabled: state.monoEnabled,
         lowPassHz: state.lowPassHz,
         highPassHz: state.highPassHz,

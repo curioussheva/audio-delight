@@ -417,6 +417,19 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeMonoEnabled(
     });
 }
 
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeSwapChannelsEnabled(
+    JNIEnv* env,
+    jobject,
+    jboolean value
+) {
+    pristine::jni::guardedVoid(env, "setNativeSwapChannelsEnabled", [&] {
+
+    EngineManager::get()
+        .setSwapChannelsEnabled(value);
+    });
+}
+
 // =====================================================
 // LIMITER
 // =====================================================

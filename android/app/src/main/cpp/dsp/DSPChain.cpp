@@ -220,6 +220,13 @@ void DSPChain::buildGraph() {
     // Node ini melewati buffer tanpa perubahan kalau koreksi dimatikan atau
     // belum ada preset terpasang (lihat applyConfig).
 
+    // Utilitas kanal awal (swap/invert/delay) sebelum koreksi.
+    mGraph.addNode(
+        std::make_unique<ChannelUtilityNode>(
+            ChannelUtilityNode::Stage::Early
+        )
+    );
+
     mGraph.addNode(
         std::make_unique<
             HeadphoneCorrectionNode

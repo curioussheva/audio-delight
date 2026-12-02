@@ -1519,6 +1519,15 @@ void EngineManager::setMonoEnabled(
     );
 }
 
+void EngineManager::setSwapChannelsEnabled(
+    bool value
+) {
+
+    mEngine.setSwapChannelsEnabled(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {

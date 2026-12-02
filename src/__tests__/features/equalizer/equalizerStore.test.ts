@@ -36,6 +36,7 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setBalance: jest.fn(),
     // Crossfeed: void di native (2026-12-01).
     setCrossfeedStrength: jest.fn(),
+    setSwapChannelsEnabled: jest.fn(),
     setMonoEnabled: jest.fn(),
     setLowPassHz: jest.fn(),
     setHighPassHz: jest.fn(),
@@ -387,6 +388,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0,
       20000,
       false,
+      false,
       true,
       7,
     );
@@ -430,6 +432,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0.6,
       0,
       20000,
+      false,
       false,
       true,
       7,
@@ -475,6 +478,17 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
     await store.getState().setEQEnabled(true);
     expect(batch.mock.calls[0]).toContain(true);
     expect(native().setMonoEnabled).not.toHaveBeenCalled();
+  });
+
+  it("batch membawa swap kanal persist (2026-12-02)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setSwapChannelsEnabled(true);
+    jest.clearAllMocks();
+    await store.getState().setEQEnabled(true);
+    expect(batch.mock.calls[0]).toContain(true);
+    expect(native().setSwapChannelsEnabled).not.toHaveBeenCalled();
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -647,6 +661,7 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       0,
       0,
       20000,
+      false,
       false,
       true,
       7,
