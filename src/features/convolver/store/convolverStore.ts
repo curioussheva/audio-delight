@@ -28,9 +28,11 @@ import {
   pickIrFile,
   saveIrFile,
   deleteIrFile,
+  writeBuiltinIrFile,
   toNativePath,
   convolverIrErrorMessage,
 } from "../api/irFile";
+import { getBuiltinIrPreset } from "../data/builtinIrPresetLookup";
 import type { ConvolverIrMeta } from "../api/irFile";
 
 // EQ-20: path IR yang SUDAH dimuat di engine saat ini (level modul,
@@ -71,6 +73,17 @@ export interface ConvolverStore {
     canceled?: boolean;
     error?: string;
   }>;
+  /**
+   * Pilih preset IR bawaan -> tulis dari base64 bundel ke
+   * `convolver/presets/<id>.wav` (sekali saja, lalu dipakai lagi) ->
+   * muat ke native lewat jalur yang sama dengan loadIr. File custom
+   * user tetap bisa dipakai — preset tidak merusak alur itu.
+   * Return ok=false + error bila id tidak dikenal / tulis / load gagal.
+   */
+  selectBuiltinPreset: (id: string) => Promise<{
+    ok: boolean;
+    error?: string;
+  }>;
   /** Hapus IR dari native + hapus file + bersihkan state. */
   clearIr: () => Promise<void>;
   /**
@@ -95,44 +108,18 @@ export interface ConvolverStore {
 
 export const useConvolverStore = create<ConvolverStore>()(
   persist(
-    (set, get) => ({
-      isConvolverEnabled: false,
-      ir: null,
-      lastError: null,
-
-      setConvolverEnabled: async (enabled: boolean) => {
-        set({ isConvolverEnabled: enabled });
-        // EQ-17: satu helper pushDsp — tanpa createAudioSession
-        // sendiri per perubahan (dulu 2 janji async: sesi + setter).
-        await pushDsp("Convolver", (sessionId) =>
-          NativeDSPModule.setConvolverEnabled(enabled, sessionId),
-        );
-      },
-
-      loadIr: async () => {
-        let picked: Awaited<ReturnType<typeof pickIrFile>>;
-        try {
-          picked = await pickIrFile();
-        } catch (e) {
-          const error = "Gagal membuka pemilih file.";
-          set({ lastError: error });
-          console.error("[Convolver Store] pickIrFile gagal:", e);
-          return { ok: false, error };
-        }
-        if (!picked) {
-          return { ok: false, canceled: true };
-        }
-
-        let destPath: string;
-        try {
-          destPath = await saveIrFile(picked.uri, picked.name);
-        } catch (e) {
-          const error = "Gagal menyimpan file IR.";
-          set({ lastError: error });
-          console.error("[Convolver Store] saveIrFile gagal:", e);
-          return { ok: false, error };
-        }
-
+    (set, get) => {
+      /**
+       * Aktifkan file IR yang sudah ada di disk: muat ke native +
+       * baca info + simpan meta. Dipakai loadIr (file custom) dan
+       * selectBuiltinPreset (preset bawaan) — satu jalur, satu perilaku
+       * gagal: load/info gagal -> hapus file tujuan + error (pola
+       * loadIr lama, dipertahankan verbatim).
+       */
+      const activateIrFile = async (
+        destPath: string,
+        displayName: string,
+      ): Promise<{ ok: boolean; error?: string }> => {
         let status: number;
         try {
           status = await NativeDSPModule.loadConvolverIr(
@@ -172,7 +159,7 @@ export const useConvolverStore = create<ConvolverStore>()(
         }
         set({
           ir: {
-            name: picked.name,
+            name: displayName,
             path: destPath,
             sampleRateHz: info.sampleRateHz,
             taps: info.taps,
@@ -183,6 +170,68 @@ export const useConvolverStore = create<ConvolverStore>()(
         // Baru saja dimuat ke native lewat loadConvolverIr di atas.
         irLoadedPath = destPath;
         return { ok: true };
+      };
+
+      return {
+      isConvolverEnabled: false,
+      ir: null,
+      lastError: null,
+
+      setConvolverEnabled: async (enabled: boolean) => {
+        set({ isConvolverEnabled: enabled });
+        // EQ-17: satu helper pushDsp — tanpa createAudioSession
+        // sendiri per perubahan (dulu 2 janji async: sesi + setter).
+        await pushDsp("Convolver", (sessionId) =>
+          NativeDSPModule.setConvolverEnabled(enabled, sessionId),
+        );
+      },
+
+      loadIr: async () => {
+        let picked: Awaited<ReturnType<typeof pickIrFile>>;
+        try {
+          picked = await pickIrFile();
+        } catch (e) {
+          const error = "Gagal membuka pemilih file.";
+          set({ lastError: error });
+          console.error("[Convolver Store] pickIrFile gagal:", e);
+          return { ok: false, error };
+        }
+        if (!picked) {
+          return { ok: false, canceled: true };
+        }
+
+        let destPath: string;
+        try {
+          destPath = await saveIrFile(picked.uri, picked.name);
+        } catch (e) {
+          const error = "Gagal menyimpan file IR.";
+          set({ lastError: error });
+          console.error("[Convolver Store] saveIrFile gagal:", e);
+          return { ok: false, error };
+        }
+
+        return activateIrFile(destPath, picked.name);
+      },
+
+      selectBuiltinPreset: async (id: string) => {
+        const preset = getBuiltinIrPreset(id);
+        if (!preset) {
+          const error = "Preset IR tidak ditemukan.";
+          set({ lastError: error });
+          return { ok: false, error };
+        }
+
+        let destPath: string;
+        try {
+          destPath = await writeBuiltinIrFile(preset.id, preset.base64);
+        } catch (e) {
+          const error = "Gagal menyiapkan file IR bawaan.";
+          set({ lastError: error });
+          console.error("[Convolver Store] writeBuiltinIrFile gagal:", e);
+          return { ok: false, error };
+        }
+
+        return activateIrFile(destPath, preset.name);
       },
 
       clearIr: async () => {
@@ -243,7 +292,8 @@ export const useConvolverStore = create<ConvolverStore>()(
           ),
         );
       },
-    }),
+      };
+    },
     {
       name: "convolver-storage",
       storage: createJSONStorage(() => AsyncStorage),

@@ -17,6 +17,7 @@
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { ConvolverIrStatus } from "@/specs/NativeDSPModule";
+import { CONVOLVER_PRESETS_DIR_NAME } from "../data/builtinIrPresetLookup";
 
 export interface ConvolverIrMeta {
   /** Nama asli file (dari picker, untuk tampil di UI). */
@@ -33,6 +34,11 @@ export interface ConvolverIrMeta {
 
 /** Subdirektori IR di dalam documentDirectory. */
 export const CONVOLVER_DIR_NAME = "convolver";
+
+// Subdirektori preset IR bawaan (`convolver/presets/`) — konstanta
+// didefinisikan di data/builtinIrPresetLookup (modul murni) dan diimpor
+// dari sana; lihat komentar di sana. Jangan menduplikasi string
+// "presets".
 
 /**
  * Kupas prefix `file://` dari URI expo-file-system menjadi path
@@ -132,4 +138,35 @@ export async function deleteIrFile(path: string): Promise<void> {
   } catch (e) {
     console.error("[Convolver] deleteIrFile gagal:", e);
   }
+}
+
+/**
+ * Tulis preset IR bawaan (base64 bundel) ke penyimpanan persisten app.
+ * Return path tujuan (file://).
+ *
+ * File sudah ada = pakai lagi, jangan tulis ulang (base64 yang sama,
+ * tulis ulang hanya buang waktu). Nama file = `<id>.wav` di subdirektori
+ * `convolver/presets/` — path ini yang dipakai lookup preset aktif.
+ */
+export async function writeBuiltinIrFile(
+  id: string,
+  base64: string,
+): Promise<string> {
+  const baseDir = FileSystem.documentDirectory;
+  if (!baseDir) {
+    throw new Error("documentDirectory tidak tersedia");
+  }
+  const dir = `${baseDir}${CONVOLVER_DIR_NAME}/${CONVOLVER_PRESETS_DIR_NAME}/`;
+  const dirInfo = await FileSystem.getInfoAsync(dir);
+  if (!dirInfo.exists) {
+    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+  }
+  const dest = `${dir}${id}.wav`;
+  const existing = await FileSystem.getInfoAsync(dest);
+  if (!existing.exists) {
+    await FileSystem.writeAsStringAsync(dest, base64, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+  }
+  return dest;
 }
