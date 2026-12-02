@@ -61,6 +61,7 @@ export interface EqualizerStore {
   invertRightEnabled: boolean;
   leftDelayMs: number;
   rightDelayMs: number;
+  ditherEnabled: boolean;
   audioSessionId: number;
   isInitialized: boolean;
   // Preferensi isEQEnabled sebelum DSP Guard mematikannya saat masuk
@@ -97,6 +98,7 @@ export interface EqualizerStore {
   setInvertRightEnabled: (value: boolean) => Promise<void>;
   setLeftDelayMs: (value: number) => Promise<void>;
   setRightDelayMs: (value: number) => Promise<void>;
+  setDitherEnabled: (value: boolean) => Promise<void>;
   setBandGain: (index: number, gain: number) => void;
   setBandsGain: (gains: number[]) => Promise<void>; // Ditambahkan untuk Full EQ Apply
 

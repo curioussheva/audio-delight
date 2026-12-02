@@ -144,6 +144,9 @@ struct DSPConfig {
     float rightDelayMs =
         0.0f;
 
+    bool ditherEnabled =
+        false;
+
     // (Field immersiveEnabled/solfeggioFreq/brainwaveFreq/resonanceIntensity/
     // dihapus 2026-11-10: tidak pernah dibaca — ImmersiveStage
     // membaca parameter langsung dari DSPParameters, bukan lewat DSPConfig.
@@ -206,6 +209,8 @@ struct DSPConfig {
         leftDelayMs = 0.0f;
 
         rightDelayMs = 0.0f;
+
+        ditherEnabled = false;
 
         headphoneCorrectionEnabled =
             false;

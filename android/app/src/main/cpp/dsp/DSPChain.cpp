@@ -6,6 +6,7 @@
 #include "DSPChain.h"
 
 #include "ChannelUtilityNode.h"
+#include "DitherNode.h"
 #include "convolution/IRLoader.h"
 #include "dynamics/LimiterNode.h"
 #include "filters/FilterNode.h"
@@ -410,6 +411,11 @@ void DSPChain::buildGraph() {
         std::make_unique<
             LimiterNode
         >()
+    );
+
+    // DITHER (2026-12-02): tahap terakhir sesudah limiter.
+    mGraph.addNode(
+        std::make_unique<DitherNode>()
     );
 }
 

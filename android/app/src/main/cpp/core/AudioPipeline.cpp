@@ -433,6 +433,7 @@ bool dspConfigEquals(
     // yang sama persis: tanpa ini slider crossfeed tidak terkirim ke
     // rantai.
     if (a.crossfeedStrength != b.crossfeedStrength) return false;
+    if (a.ditherEnabled != b.ditherEnabled) return false;
     if (a.rightDelayMs != b.rightDelayMs) return false;
     if (a.leftDelayMs != b.leftDelayMs) return false;
     if (a.invertRightEnabled != b.invertRightEnabled) return false;
@@ -558,6 +559,7 @@ void AudioPipeline::applyDSPConfig(
     mDspConfig.hrtfEnabled = params.hrtfEnabled;
     mDspConfig.convolverEnabled = params.convolverEnabled;
     mDspConfig.crossfeedStrength = params.crossfeedStrength;
+    mDspConfig.ditherEnabled = params.ditherEnabled;
     mDspConfig.rightDelayMs = params.rightDelayMs;
     mDspConfig.leftDelayMs = params.leftDelayMs;
     mDspConfig.invertRightEnabled = params.invertRightEnabled;

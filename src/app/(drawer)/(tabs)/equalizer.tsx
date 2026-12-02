@@ -86,6 +86,7 @@ import {
 import { PresetChip } from "@/features/equalizer/components/PresetChip";
 import {
   DspChannelCard,
+  DspDynamicsCard,
   DspFilterCard,
 } from "@/features/equalizer/components/DspUtilityControls";
 import { SavePresetModal } from "@/features/equalizer/components/SavePresetModal";
@@ -1382,6 +1383,7 @@ const EqEffectsCard = memo(() => {
 
         <DspFilterCard />
         <DspChannelCard />
+        <DspDynamicsCard />
 
         {/* HRTF — VIRTUAL SPEAKER (langkah 7, 2026-11-19).
             BUKAN pelebar stereo: widener melebarkan sumbu L–R

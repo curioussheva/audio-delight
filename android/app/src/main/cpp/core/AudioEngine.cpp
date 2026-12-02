@@ -502,6 +502,13 @@ void AudioEngine::setRightDelayMs(
     mState.setRightDelayMs(value);
 }
 
+void AudioEngine::setDitherEnabled(
+    bool value
+) {
+
+    mState.setDitherEnabled(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

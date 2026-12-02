@@ -236,6 +236,7 @@ public:
     void setMasterGain(float gain);
     void setBalance(float balance);
     void setCrossfeedStrength(float strength);
+    void setDitherEnabled(bool value);
     void setRightDelayMs(float value);
     void setLeftDelayMs(float value);
     void setInvertRightEnabled(bool value);

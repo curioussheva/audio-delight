@@ -482,6 +482,19 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeRightDelayMs(
     });
 }
 
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeDitherEnabled(
+    JNIEnv* env,
+    jobject,
+    jboolean value
+) {
+    pristine::jni::guardedVoid(env, "setNativeDitherEnabled", [&] {
+
+    EngineManager::get()
+        .setDitherEnabled(value);
+    });
+}
+
 // =====================================================
 // LIMITER
 // =====================================================

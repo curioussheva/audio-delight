@@ -299,6 +299,29 @@ export const DspChannelCard = memo(() => {
   );
 });
 
+export const DspDynamicsCard = memo(() => {
+  const disabled = useUtilityDisabled();
+  const ditherEnabled = useEqualizerStore((s) => s.ditherEnabled);
+  const setDitherEnabled = useEqualizerStore((s) => s.setDitherEnabled);
+  const onDither = useCallback(
+    (v: boolean) => setDitherEnabled(v),
+    [setDitherEnabled],
+  );
+  return (
+    <UtilityCard
+      title="DINAMIKA"
+      caption="Di luar preset. Dither TPDF 16-bit diterapkan paling akhir."
+    >
+      <UtilityToggleRow
+        label="DITHER TPDF 16-BIT"
+        value={ditherEnabled}
+        disabled={disabled}
+        onChange={onDither}
+      />
+    </UtilityCard>
+  );
+});
+
 const styles = StyleSheet.create({
   card: {
     borderRadius: BASE_RADIUS.xl,

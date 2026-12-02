@@ -274,6 +274,14 @@ public:
         return mRightDelayMs.load(std::memory_order_acquire);
     }
 
+    inline void setDitherEnabled(bool value) {
+        mDitherEnabled.store(value, std::memory_order_release);
+    }
+
+    inline bool ditherEnabled() const {
+        return mDitherEnabled.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -912,6 +920,9 @@ private:
 
     std::atomic<float>
         mRightDelayMs{0.0f};
+
+    std::atomic<bool>
+        mDitherEnabled{false};
 
     std::atomic<float>
         mStereoWidth{1.0f};

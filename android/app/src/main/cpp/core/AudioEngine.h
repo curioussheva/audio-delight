@@ -175,6 +175,10 @@ public:
         float strength
     );
 
+    void setDitherEnabled(
+        bool value
+    );
+
     void setRightDelayMs(
         float value
     );

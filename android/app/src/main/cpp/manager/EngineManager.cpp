@@ -1564,6 +1564,15 @@ void EngineManager::setRightDelayMs(
     );
 }
 
+void EngineManager::setDitherEnabled(
+    bool value
+) {
+
+    mEngine.setDitherEnabled(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {
