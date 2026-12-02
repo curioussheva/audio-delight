@@ -2,6 +2,7 @@ package com.pristineaudio
 
 import com.pristineaudio.app.NativeAnalyzerModuleSpec
 import com.pristineaudio.app.NativeDSPModuleSpec
+import com.pristineaudio.app.NativeMediaStoreModuleSpec
 import com.pristineaudio.app.NativePlaybackModuleSpec
 import com.pristineaudio.app.NativePlaybackServiceSpec
 import com.pristineaudio.app.NativeVisualizerBridgeSpec
@@ -10,6 +11,7 @@ import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
+import com.pristineaudio.MediaStoreModule
 import com.pristineaudio.audio.NativeAnalyzerModule
 import com.pristineaudio.audio.NativePlaybackModule
 import com.pristineaudio.dsp.NativeDSPModule
@@ -18,10 +20,10 @@ import com.pristineaudio.visualizer.NativeVisualizerBridge
 
 // =====================================================
 // PAKET TURBOMODULE (E4, 2026-12-01; E5, 2026-12-01; E6, 2026-12-01;
-// E7, 2026-12-01; E8, 2026-12-02) — modul yang sudah bermigrasi:
+// E7, 2026-12-01; E8, 2026-12-02; E9, 2026-12-02) — modul yang sudah bermigrasi:
 // NativeDSPModule (E4), NativePlaybackModule (E5),
 // NativePlaybackService (E6), NativeVisualizerBridge (E7),
-// NativeAnalyzerModule (E8).
+// NativeAnalyzerModule (E8), MediaStoreModule (E9).
 // =====================================================
 //
 // Codegen (`type: "modules"`) TIDAK menghasilkan file *Package —
@@ -60,11 +62,18 @@ import com.pristineaudio.visualizer.NativeVisualizerBridge
 // Kotlin, tanpa event native→JS (spec hanya analyzeFile); JS
 // (spectralAnalysis.ts, satu pemanggil) satu-satunya pemanggil — analisis
 // offline, modul dibuat saat JS pertama memanggil.
+// MediaStore LAZY (false, E9) — sama: companion hanya NAME (tanpa
+// `instance`), 0 referensi `MediaStoreModule.` sebagai kelas di tree
+// Kotlin, tanpa event native→JS (spec hanya queryAudioFiles +
+// getAlbumArtUri); JS (wrapper native/MediaStoreModule.ts, dipakai
+// scanner/enricher/dll.) satu-satunya pemanggil. onCatalystInstanceDestroy
+// (shutdown scanExecutor, F12) dipertahankan di kelasnya.
 class PristineAudioTurboPackage : BaseReactPackage() {
     override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? {
         return when (name) {
             NativeAnalyzerModuleSpec.NAME -> NativeAnalyzerModule(reactContext)
             NativeDSPModuleSpec.NAME -> NativeDSPModule(reactContext)
+            NativeMediaStoreModuleSpec.NAME -> MediaStoreModule(reactContext)
             NativePlaybackModuleSpec.NAME -> NativePlaybackModule(reactContext)
             NativePlaybackServiceSpec.NAME -> NativePlaybackService(reactContext)
             NativeVisualizerBridgeSpec.NAME -> NativeVisualizerBridge(reactContext)
@@ -93,6 +102,17 @@ class PristineAudioTurboPackage : BaseReactPackage() {
                     false, // needsEagerInit — lazy, dibuat saat JS pertama memanggil
                     false, // isCxxModule
                     ReactModuleInfo.classIsTurboModule(NativeDSPModule::class.java),
+                ),
+                NativeMediaStoreModuleSpec.NAME to ReactModuleInfo(
+                    NativeMediaStoreModuleSpec.NAME,
+                    MediaStoreModule::class.java.name,
+                    false, // canOverrideExistingModule
+                    false, // needsEagerInit — LAZY (E9): JS satu-satunya
+                    // pemanggil (wrapper native/MediaStoreModule.ts);
+                    // tidak ada dependensi instance dari Kotlin/Java,
+                    // tanpa event native→JS (lihat catatan di atas)
+                    false, // isCxxModule
+                    ReactModuleInfo.classIsTurboModule(MediaStoreModule::class.java),
                 ),
                 NativePlaybackModuleSpec.NAME to ReactModuleInfo(
                     NativePlaybackModuleSpec.NAME,

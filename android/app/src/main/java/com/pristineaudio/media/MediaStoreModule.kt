@@ -8,14 +8,49 @@ import android.provider.MediaStore
 import android.media.MediaMetadataRetriever
 import android.os.Process
 import com.facebook.react.bridge.*
-import com.facebook.react.module.annotations.ReactModule
+import com.pristineaudio.app.NativeMediaStoreModuleSpec
 import java.util.concurrent.Executors
 
-class MediaStoreModule(private val reactContext: ReactApplicationContext) :
-    ReactContextBaseJavaModule(reactContext) {
+// ============================================================
+// MIGRASI TURBOMODULE (E9, 2026-12-02) — modul KEENAM yang bermigrasi
+// (sesudah DSP E4, Playback E5, PlaybackService E6,
+// VisualizerBridge E7, Analyzer E8).
+// ============================================================
+//
+// Dulu: ReactContextBaseJavaModule + @ReactMethod (jalur interop legacy).
+// Kini: mengimplementasikan generated spec codegen
+// (com.pristineaudio.app.NativeMediaStoreModuleSpec, dari
+// src/specs/NativeMediaStoreModule.ts) dan didaftarkan lewat
+// PristineAudioTurboPackage (BaseReactPackage) — BUKAN lagi lewat
+// PristineAudioPackage legacy. Tidak ada perubahan perilaku: bodi method
+// disalin persis; signature cocok persis dengan spec codegen
+// (queryAudioFiles(Promise), getAlbumArtUri(String, Promise) — TIDAK ada
+// param `number` TS, jadi TIDAK ada konversi double→Int di perbatasan).
+//
+// @ReactMethod TIDAK ditulis di override: JavaModuleWrapper.findMethods()
+// membaca anotasi dari kelas spec abstrak (superclass), bukan dari
+// subclass — begitu pola codegen RN 0.83 bekerja. getName() juga sudah
+// diimplementasikan spec (NAME = "MediaStoreModule").
+//
+// TEMUAN NAMA FILE (E9): spec lama `src/specs/MediaStoreModule.ts`
+// TIDAK PERNAH dilihat codegen — `filterJSFile` (combine-utils.js)
+// mensyaratkan nama file `^(Native.+|.+NativeComponent)`; satu-satunya
+// spec yang melanggar. File di-rename ke NativeMediaStoreModule.ts;
+// NAMA MODUL tetap "MediaStoreModule" (string getEnforcing — spec hasil
+// generate: class NativeMediaStoreModuleSpec, NAME = "MediaStoreModule").
+// Importer JS cuma satu (wrapper native/MediaStoreModule.ts) — path
+// import-nya diperbarui, pemakaian tidak berubah.
+//
+// needsEagerInit = false (LAZY, seperti E4/E6/E7/E8): tidak ada pihak
+// Kotlin/Java yang bergantung pada instance modul ini — companion hanya
+// NAME (tanpa `instance`), 0 referensi `MediaStoreModule.` sebagai kelas
+// di tree Kotlin, tidak ada event native→JS (spec hanya 2 method).
+// JS (wrapper native/MediaStoreModule.ts, dipakai scanner/enricher/dll.)
+// satu-satunya pemanggil — lazy aman, paritas lifecycle dengan legacy
+// terjaga (modul dibuat saat JS pertama memanggil).
 
-    companion object { const val NAME = "MediaStoreModule" }
-    override fun getName() = NAME
+class MediaStoreModule(private val reactContext: ReactApplicationContext) :
+    NativeMediaStoreModuleSpec(reactContext) {
 
     // F2: query + MediaMetadataRetriever per lagu adalah kerja berat dan
     // sinkron — jalan di executor latar sendiri (pola yang sama dengan
@@ -64,8 +99,7 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
 }
 
 
-    @ReactMethod
-    fun queryAudioFiles(promise: Promise) {
+    override fun queryAudioFiles(promise: Promise) {
         scanExecutor.execute { queryAudioFilesInternal(promise) }
     }
 
@@ -254,8 +288,7 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun getAlbumArtUri(albumId: String, promise: Promise) {
+    override fun getAlbumArtUri(albumId: String, promise: Promise) {
         val uri = ContentUris.withAppendedId(
             Uri.parse("content://media/external/audio/albumart"),
             albumId.toLongOrNull() ?: 0L

@@ -1,4 +1,4 @@
-import MediaStoreModule from "../../../specs/MediaStoreModule";
+import MediaStoreModule from "../../../specs/NativeMediaStoreModule";
 
 
 export interface NativeSong {
