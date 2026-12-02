@@ -150,6 +150,27 @@ struct DSPConfig {
     float loudnessStrength =
         0.0f;
 
+    bool compressorEnabled =
+        false;
+
+    float compressorThresholdDb =
+        -18.0f;
+
+    float compressorRatio =
+        4.0f;
+
+    float compressorAttackMs =
+        10.0f;
+
+    float compressorReleaseMs =
+        200.0f;
+
+    float compressorKneeDb =
+        6.0f;
+
+    float compressorMakeupDb =
+        0.0f;
+
     // (Field immersiveEnabled/solfeggioFreq/brainwaveFreq/resonanceIntensity/
     // dihapus 2026-11-10: tidak pernah dibaca — ImmersiveStage
     // membaca parameter langsung dari DSPParameters, bukan lewat DSPConfig.
@@ -216,6 +237,20 @@ struct DSPConfig {
         ditherEnabled = false;
 
         loudnessStrength = 0.0f;
+
+        compressorEnabled = false;
+
+        compressorThresholdDb = -18.0f;
+
+        compressorRatio = 4.0f;
+
+        compressorAttackMs = 10.0f;
+
+        compressorReleaseMs = 200.0f;
+
+        compressorKneeDb = 6.0f;
+
+        compressorMakeupDb = 0.0f;
 
         headphoneCorrectionEnabled =
             false;

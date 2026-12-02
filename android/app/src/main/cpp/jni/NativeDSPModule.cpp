@@ -508,6 +508,97 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeLoudnessStrength(
     });
 }
 
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCompressorEnabled(
+    JNIEnv* env,
+    jobject,
+    jboolean value
+) {
+    pristine::jni::guardedVoid(env, "setNativeCompressorEnabled", [&] {
+
+    EngineManager::get()
+        .setCompressorEnabled(value);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCompressorThresholdDb(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeCompressorThresholdDb", [&] {
+
+    EngineManager::get()
+        .setCompressorThresholdDb(value);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCompressorRatio(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeCompressorRatio", [&] {
+
+    EngineManager::get()
+        .setCompressorRatio(value);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCompressorAttackMs(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeCompressorAttackMs", [&] {
+
+    EngineManager::get()
+        .setCompressorAttackMs(value);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCompressorReleaseMs(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeCompressorReleaseMs", [&] {
+
+    EngineManager::get()
+        .setCompressorReleaseMs(value);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCompressorKneeDb(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeCompressorKneeDb", [&] {
+
+    EngineManager::get()
+        .setCompressorKneeDb(value);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCompressorMakeupDb(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeCompressorMakeupDb", [&] {
+
+    EngineManager::get()
+        .setCompressorMakeupDb(value);
+    });
+}
+
 // =====================================================
 // LIMITER
 // =====================================================

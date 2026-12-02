@@ -516,6 +516,55 @@ void AudioEngine::setLoudnessStrength(
     mState.setLoudnessStrength(value);
 }
 
+void AudioEngine::setCompressorEnabled(
+    bool value
+) {
+
+    mState.setCompressorEnabled(value);
+}
+
+void AudioEngine::setCompressorThresholdDb(
+    float value
+) {
+
+    mState.setCompressorThresholdDb(value);
+}
+
+void AudioEngine::setCompressorRatio(
+    float value
+) {
+
+    mState.setCompressorRatio(value);
+}
+
+void AudioEngine::setCompressorAttackMs(
+    float value
+) {
+
+    mState.setCompressorAttackMs(value);
+}
+
+void AudioEngine::setCompressorReleaseMs(
+    float value
+) {
+
+    mState.setCompressorReleaseMs(value);
+}
+
+void AudioEngine::setCompressorKneeDb(
+    float value
+) {
+
+    mState.setCompressorKneeDb(value);
+}
+
+void AudioEngine::setCompressorMakeupDb(
+    float value
+) {
+
+    mState.setCompressorMakeupDb(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

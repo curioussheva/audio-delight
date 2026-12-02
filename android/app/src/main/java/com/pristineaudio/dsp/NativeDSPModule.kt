@@ -100,6 +100,13 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun setNativeEqEnabled(enabled: Boolean)
     private external fun setNativeBalance(balance: Float)
     private external fun setNativeCrossfeedStrength(strength: Float)
+    private external fun setNativeCompressorMakeupDb(value: Float)
+    private external fun setNativeCompressorKneeDb(value: Float)
+    private external fun setNativeCompressorReleaseMs(value: Float)
+    private external fun setNativeCompressorAttackMs(value: Float)
+    private external fun setNativeCompressorRatio(value: Float)
+    private external fun setNativeCompressorThresholdDb(value: Float)
+    private external fun setNativeCompressorEnabled(value: Boolean)
     private external fun setNativeLoudnessStrength(value: Float)
     private external fun setNativeDitherEnabled(value: Boolean)
     private external fun setNativeRightDelayMs(value: Float)
@@ -516,6 +523,13 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         rightDelayMs: Double,
         ditherEnabled: Boolean,
         loudnessStrength: Double,
+        compressorEnabled: Boolean,
+        compressorThresholdDb: Double,
+        compressorRatio: Double,
+        compressorAttackMs: Double,
+        compressorReleaseMs: Double,
+        compressorKneeDb: Double,
+        compressorMakeupDb: Double,
         gaplessEnabled: Boolean,
         sessionId: Double,
         promise: Promise,
@@ -569,6 +583,13 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeRightDelayMs(rightDelayMs.toFloat())
             setNativeDitherEnabled(ditherEnabled)
             setNativeLoudnessStrength(loudnessStrength.toFloat())
+            setNativeCompressorEnabled(compressorEnabled)
+            setNativeCompressorThresholdDb(compressorThresholdDb.toFloat())
+            setNativeCompressorRatio(compressorRatio.toFloat())
+            setNativeCompressorAttackMs(compressorAttackMs.toFloat())
+            setNativeCompressorReleaseMs(compressorReleaseMs.toFloat())
+            setNativeCompressorKneeDb(compressorKneeDb.toFloat())
+            setNativeCompressorMakeupDb(compressorMakeupDb.toFloat())
             setNativeGaplessEnabled(gaplessEnabled)
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
@@ -637,6 +658,41 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setLoudnessStrength(value: Double) {
         if (engineAvailable) setNativeLoudnessStrength(value.toFloat())
         else Log.w(TAG, "setLoudnessStrength dibuang: engine native tidak tersedia")
+    }
+
+    override fun setCompressorEnabled(value: Boolean) {
+        if (engineAvailable) setNativeCompressorEnabled(value)
+        else Log.w(TAG, "setCompressorEnabled dibuang: engine native tidak tersedia")
+    }
+
+    override fun setCompressorThresholdDb(value: Double) {
+        if (engineAvailable) setNativeCompressorThresholdDb(value.toFloat())
+        else Log.w(TAG, "setCompressorThresholdDb dibuang: engine native tidak tersedia")
+    }
+
+    override fun setCompressorRatio(value: Double) {
+        if (engineAvailable) setNativeCompressorRatio(value.toFloat())
+        else Log.w(TAG, "setCompressorRatio dibuang: engine native tidak tersedia")
+    }
+
+    override fun setCompressorAttackMs(value: Double) {
+        if (engineAvailable) setNativeCompressorAttackMs(value.toFloat())
+        else Log.w(TAG, "setCompressorAttackMs dibuang: engine native tidak tersedia")
+    }
+
+    override fun setCompressorReleaseMs(value: Double) {
+        if (engineAvailable) setNativeCompressorReleaseMs(value.toFloat())
+        else Log.w(TAG, "setCompressorReleaseMs dibuang: engine native tidak tersedia")
+    }
+
+    override fun setCompressorKneeDb(value: Double) {
+        if (engineAvailable) setNativeCompressorKneeDb(value.toFloat())
+        else Log.w(TAG, "setCompressorKneeDb dibuang: engine native tidak tersedia")
+    }
+
+    override fun setCompressorMakeupDb(value: Double) {
+        if (engineAvailable) setNativeCompressorMakeupDb(value.toFloat())
+        else Log.w(TAG, "setCompressorMakeupDb dibuang: engine native tidak tersedia")
     }
 
     override fun setExclusiveMode(enabled: Boolean) {

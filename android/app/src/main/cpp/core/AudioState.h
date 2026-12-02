@@ -293,6 +293,80 @@ public:
         return mLoudnessStrength.load(std::memory_order_acquire);
     }
 
+    inline void setCompressorEnabled(bool value) {
+        mCompressorEnabled.store(value, std::memory_order_release);
+    }
+
+    inline bool compressorEnabled() const {
+        return mCompressorEnabled.load(std::memory_order_acquire);
+    }
+
+    inline void setCompressorThresholdDb(float value) {
+        mCompressorThresholdDb.store(
+            clampFinite(value, -36.0f, 0.0f, -18.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float compressorThresholdDb() const {
+        return mCompressorThresholdDb.load(std::memory_order_acquire);
+    }
+
+    inline void setCompressorRatio(float value) {
+        mCompressorRatio.store(
+            clampFinite(value, 1.0f, 20.0f, 4.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float compressorRatio() const {
+        return mCompressorRatio.load(std::memory_order_acquire);
+    }
+
+    inline void setCompressorAttackMs(float value) {
+        mCompressorAttackMs.store(
+            clampFinite(value, 1.0f, 100.0f, 10.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float compressorAttackMs() const {
+        return mCompressorAttackMs.load(std::memory_order_acquire);
+    }
+
+    inline void setCompressorReleaseMs(float value) {
+        mCompressorReleaseMs.store(
+            clampFinite(value, 50.0f, 1000.0f, 200.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float compressorReleaseMs() const {
+        return mCompressorReleaseMs.load(std::memory_order_acquire);
+    }
+
+    inline void setCompressorKneeDb(float value) {
+        mCompressorKneeDb.store(
+            clampFinite(value, 0.0f, 24.0f, 6.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float compressorKneeDb() const {
+        return mCompressorKneeDb.load(std::memory_order_acquire);
+    }
+
+    inline void setCompressorMakeupDb(float value) {
+        mCompressorMakeupDb.store(
+            clampFinite(value, 0.0f, 12.0f, 0.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float compressorMakeupDb() const {
+        return mCompressorMakeupDb.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -937,6 +1011,27 @@ private:
 
     std::atomic<float>
         mLoudnessStrength{0.0f};
+
+    std::atomic<bool>
+        mCompressorEnabled{false};
+
+    std::atomic<float>
+        mCompressorThresholdDb{-18.0f};
+
+    std::atomic<float>
+        mCompressorRatio{4.0f};
+
+    std::atomic<float>
+        mCompressorAttackMs{10.0f};
+
+    std::atomic<float>
+        mCompressorReleaseMs{200.0f};
+
+    std::atomic<float>
+        mCompressorKneeDb{6.0f};
+
+    std::atomic<float>
+        mCompressorMakeupDb{0.0f};
 
     std::atomic<float>
         mStereoWidth{1.0f};

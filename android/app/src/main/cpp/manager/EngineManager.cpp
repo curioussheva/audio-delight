@@ -1582,6 +1582,69 @@ void EngineManager::setLoudnessStrength(
     );
 }
 
+void EngineManager::setCompressorEnabled(
+    bool value
+) {
+
+    mEngine.setCompressorEnabled(
+        value
+    );
+}
+
+void EngineManager::setCompressorThresholdDb(
+    float value
+) {
+
+    mEngine.setCompressorThresholdDb(
+        value
+    );
+}
+
+void EngineManager::setCompressorRatio(
+    float value
+) {
+
+    mEngine.setCompressorRatio(
+        value
+    );
+}
+
+void EngineManager::setCompressorAttackMs(
+    float value
+) {
+
+    mEngine.setCompressorAttackMs(
+        value
+    );
+}
+
+void EngineManager::setCompressorReleaseMs(
+    float value
+) {
+
+    mEngine.setCompressorReleaseMs(
+        value
+    );
+}
+
+void EngineManager::setCompressorKneeDb(
+    float value
+) {
+
+    mEngine.setCompressorKneeDb(
+        value
+    );
+}
+
+void EngineManager::setCompressorMakeupDb(
+    float value
+) {
+
+    mEngine.setCompressorMakeupDb(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {

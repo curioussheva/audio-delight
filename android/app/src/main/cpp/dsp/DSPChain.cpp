@@ -9,6 +9,7 @@
 #include "DitherNode.h"
 #include "LoudnessNode.h"
 #include "convolution/IRLoader.h"
+#include "dynamics/CompressorNode.h"
 #include "dynamics/LimiterNode.h"
 #include "filters/FilterNode.h"
 #include "headphone/CrossfeedProcessor.h"
@@ -407,6 +408,11 @@ void DSPChain::buildGraph() {
         std::make_unique<
             GainNode
         >()
+    );
+
+    // KOMPRESOR (2026-12-02): sesudah gain, sebelum limiter.
+    mGraph.addNode(
+        std::make_unique<CompressorNode>()
     );
 
     // =========================================

@@ -309,6 +309,42 @@ export const DspDynamicsCard = memo(() => {
     (s) => s.setLoudnessStrength,
   );
   const flushUtilityDrag = useEqualizerStore((s) => s.flushUtilityDrag);
+  const compressorEnabled = useEqualizerStore((s) => s.compressorEnabled);
+  const compressorThresholdDb = useEqualizerStore(
+    (s) => s.compressorThresholdDb,
+  );
+  const compressorRatio = useEqualizerStore((s) => s.compressorRatio);
+  const compressorAttackMs = useEqualizerStore(
+    (s) => s.compressorAttackMs,
+  );
+  const compressorReleaseMs = useEqualizerStore(
+    (s) => s.compressorReleaseMs,
+  );
+  const compressorKneeDb = useEqualizerStore((s) => s.compressorKneeDb);
+  const compressorMakeupDb = useEqualizerStore(
+    (s) => s.compressorMakeupDb,
+  );
+  const setCompressorEnabled = useEqualizerStore(
+    (s) => s.setCompressorEnabled,
+  );
+  const setCompressorThresholdDb = useEqualizerStore(
+    (s) => s.setCompressorThresholdDb,
+  );
+  const setCompressorRatio = useEqualizerStore(
+    (s) => s.setCompressorRatio,
+  );
+  const setCompressorAttackMs = useEqualizerStore(
+    (s) => s.setCompressorAttackMs,
+  );
+  const setCompressorReleaseMs = useEqualizerStore(
+    (s) => s.setCompressorReleaseMs,
+  );
+  const setCompressorKneeDb = useEqualizerStore(
+    (s) => s.setCompressorKneeDb,
+  );
+  const setCompressorMakeupDb = useEqualizerStore(
+    (s) => s.setCompressorMakeupDb,
+  );
   const onDither = useCallback(
     (v: boolean) => setDitherEnabled(v),
     [setDitherEnabled],
@@ -316,6 +352,34 @@ export const DspDynamicsCard = memo(() => {
   const onLoudness = useCallback(
     (v: number) => setLoudnessStrength(v),
     [setLoudnessStrength],
+  );
+  const onCompressor = useCallback(
+    (v: boolean) => setCompressorEnabled(v),
+    [setCompressorEnabled],
+  );
+  const onThreshold = useCallback(
+    (v: number) => setCompressorThresholdDb(v),
+    [setCompressorThresholdDb],
+  );
+  const onRatio = useCallback(
+    (v: number) => setCompressorRatio(v),
+    [setCompressorRatio],
+  );
+  const onAttack = useCallback(
+    (v: number) => setCompressorAttackMs(v),
+    [setCompressorAttackMs],
+  );
+  const onRelease = useCallback(
+    (v: number) => setCompressorReleaseMs(v),
+    [setCompressorReleaseMs],
+  );
+  const onKnee = useCallback(
+    (v: number) => setCompressorKneeDb(v),
+    [setCompressorKneeDb],
+  );
+  const onMakeup = useCallback(
+    (v: number) => setCompressorMakeupDb(v),
+    [setCompressorMakeupDb],
   );
   return (
     <UtilityCard
@@ -331,6 +395,78 @@ export const DspDynamicsCard = memo(() => {
         step={0.01}
         disabled={disabled}
         onChange={onLoudness}
+        onComplete={flushUtilityDrag}
+      />
+      <UtilityToggleRow
+        label="KOMPRESOR"
+        value={compressorEnabled}
+        disabled={disabled}
+        onChange={onCompressor}
+      />
+      <UtilitySliderRow
+        label="THRESHOLD"
+        value={compressorThresholdDb}
+        formatted={`${Math.round(compressorThresholdDb)} dB`}
+        min={-36}
+        max={0}
+        step={1}
+        disabled={disabled || !compressorEnabled}
+        onChange={onThreshold}
+        onComplete={flushUtilityDrag}
+      />
+      <UtilitySliderRow
+        label="RATIO"
+        value={compressorRatio}
+        formatted={`${compressorRatio.toFixed(1)}:1`}
+        min={1}
+        max={20}
+        step={0.5}
+        disabled={disabled || !compressorEnabled}
+        onChange={onRatio}
+        onComplete={flushUtilityDrag}
+      />
+      <UtilitySliderRow
+        label="ATTACK"
+        value={compressorAttackMs}
+        formatted={`${Math.round(compressorAttackMs)} ms`}
+        min={1}
+        max={100}
+        step={1}
+        disabled={disabled || !compressorEnabled}
+        onChange={onAttack}
+        onComplete={flushUtilityDrag}
+      />
+      <UtilitySliderRow
+        label="RELEASE"
+        value={compressorReleaseMs}
+        formatted={`${Math.round(compressorReleaseMs)} ms`}
+        min={50}
+        max={1000}
+        step={10}
+        disabled={disabled || !compressorEnabled}
+        onChange={onRelease}
+        onComplete={flushUtilityDrag}
+      />
+      <UtilitySliderRow
+        label="KNEE"
+        value={compressorKneeDb}
+        formatted={`${Math.round(compressorKneeDb)} dB`}
+        min={0}
+        max={24}
+        step={1}
+        disabled={disabled || !compressorEnabled}
+        onChange={onKnee}
+        onComplete={flushUtilityDrag}
+      />
+      <UtilitySliderRow
+        label="MAKEUP GAIN"
+        value={compressorMakeupDb}
+        formatted={`+${compressorMakeupDb.toFixed(1)} dB`}
+        min={0}
+        max={12}
+        step={0.5}
+        disabled={disabled || !compressorEnabled}
+        onChange={onMakeup}
         onComplete={flushUtilityDrag}
       />
       <UtilityToggleRow

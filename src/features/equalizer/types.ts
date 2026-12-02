@@ -63,6 +63,13 @@ export interface EqualizerStore {
   rightDelayMs: number;
   ditherEnabled: boolean;
   loudnessStrength: number;
+  compressorEnabled: boolean;
+  compressorThresholdDb: number;
+  compressorRatio: number;
+  compressorAttackMs: number;
+  compressorReleaseMs: number;
+  compressorKneeDb: number;
+  compressorMakeupDb: number;
   audioSessionId: number;
   isInitialized: boolean;
   // Preferensi isEQEnabled sebelum DSP Guard mematikannya saat masuk
@@ -101,6 +108,13 @@ export interface EqualizerStore {
   setRightDelayMs: (value: number) => Promise<void>;
   setDitherEnabled: (value: boolean) => Promise<void>;
   setLoudnessStrength: (value: number) => Promise<void>;
+  setCompressorEnabled: (value: boolean) => Promise<void>;
+  setCompressorThresholdDb: (value: number) => Promise<void>;
+  setCompressorRatio: (value: number) => Promise<void>;
+  setCompressorAttackMs: (value: number) => Promise<void>;
+  setCompressorReleaseMs: (value: number) => Promise<void>;
+  setCompressorKneeDb: (value: number) => Promise<void>;
+  setCompressorMakeupDb: (value: number) => Promise<void>;
   setBandGain: (index: number, gain: number) => void;
   setBandsGain: (gains: number[]) => Promise<void>; // Ditambahkan untuk Full EQ Apply
 

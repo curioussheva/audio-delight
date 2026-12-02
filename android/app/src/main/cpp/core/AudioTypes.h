@@ -242,6 +242,27 @@ struct DSPParameters {
     float loudnessStrength =
         0.0f;
 
+    bool compressorEnabled =
+        false;
+
+    float compressorThresholdDb =
+        -18.0f;
+
+    float compressorRatio =
+        4.0f;
+
+    float compressorAttackMs =
+        10.0f;
+
+    float compressorReleaseMs =
+        200.0f;
+
+    float compressorKneeDb =
+        6.0f;
+
+    float compressorMakeupDb =
+        0.0f;
+
     // Master EQ (P0-1, 2026-11-19): sakelar master "Pemrosesan DSP".
     // true = rantai DSP jalan normal; false = DSPChain passthrough
     // (DSPConfig.enabled = false). Default true = perilaku sekarang

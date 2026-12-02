@@ -36,6 +36,13 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setBalance: jest.fn(),
     // Crossfeed: void di native (2026-12-01).
     setCrossfeedStrength: jest.fn(),
+    setCompressorMakeupDb: jest.fn(),
+    setCompressorKneeDb: jest.fn(),
+    setCompressorReleaseMs: jest.fn(),
+    setCompressorAttackMs: jest.fn(),
+    setCompressorRatio: jest.fn(),
+    setCompressorThresholdDb: jest.fn(),
+    setCompressorEnabled: jest.fn(),
     setLoudnessStrength: jest.fn(),
     setDitherEnabled: jest.fn(),
     setRightDelayMs: jest.fn(),
@@ -401,6 +408,13 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0,
       false,
       0,
+      false,
+      -18,
+      4,
+      10,
+      200,
+      6,
+      0,
       true,
       7,
     );
@@ -451,6 +465,13 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0,
       0,
       false,
+      0,
+      false,
+      -18,
+      4,
+      10,
+      200,
+      6,
       0,
       true,
       7,
@@ -569,6 +590,35 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       bassDb: 0,
       trebleDb: 0,
     });
+  });
+
+  it("batch + rumus kompresor (2026-12-02)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setCompressorEnabled(true);
+    await store.getState().setCompressorThresholdDb(-12);
+    await store.getState().setCompressorRatio(2);
+    await store.getState().setCompressorAttackMs(5);
+    await store.getState().setCompressorReleaseMs(100);
+    await store.getState().setCompressorKneeDb(0);
+    await store.getState().setCompressorMakeupDb(3);
+    jest.clearAllMocks();
+    await store.getState().setEQEnabled(true);
+    const args = batch.mock.calls[0];
+    expect(args).toContain(-12);
+    expect(args).toContain(2);
+    expect(args).toContain(5);
+    expect(args).toContain(100);
+    expect(args).toContain(3);
+    expect(native().setCompressorEnabled).not.toHaveBeenCalled();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require("@/features/equalizer/store/equalizerStore");
+    expect(mod.compressorGainReductionDb(-24, -18, 4, 6)).toBe(0);
+    expect(mod.compressorGainReductionDb(-6, -18, 4, 0)).toBeCloseTo(9);
+    expect(mod.compressorGainReductionDb(-18, -18, 4, 6)).toBeCloseTo(
+      0.5625,
+    );
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -748,6 +798,13 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       0,
       0,
       false,
+      0,
+      false,
+      -18,
+      4,
+      10,
+      200,
+      6,
       0,
       true,
       7,

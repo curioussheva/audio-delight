@@ -433,6 +433,13 @@ bool dspConfigEquals(
     // yang sama persis: tanpa ini slider crossfeed tidak terkirim ke
     // rantai.
     if (a.crossfeedStrength != b.crossfeedStrength) return false;
+    if (a.compressorMakeupDb != b.compressorMakeupDb) return false;
+    if (a.compressorKneeDb != b.compressorKneeDb) return false;
+    if (a.compressorReleaseMs != b.compressorReleaseMs) return false;
+    if (a.compressorAttackMs != b.compressorAttackMs) return false;
+    if (a.compressorRatio != b.compressorRatio) return false;
+    if (a.compressorThresholdDb != b.compressorThresholdDb) return false;
+    if (a.compressorEnabled != b.compressorEnabled) return false;
     if (a.loudnessStrength != b.loudnessStrength) return false;
     if (a.ditherEnabled != b.ditherEnabled) return false;
     if (a.rightDelayMs != b.rightDelayMs) return false;
@@ -560,6 +567,13 @@ void AudioPipeline::applyDSPConfig(
     mDspConfig.hrtfEnabled = params.hrtfEnabled;
     mDspConfig.convolverEnabled = params.convolverEnabled;
     mDspConfig.crossfeedStrength = params.crossfeedStrength;
+    mDspConfig.compressorMakeupDb = params.compressorMakeupDb;
+    mDspConfig.compressorKneeDb = params.compressorKneeDb;
+    mDspConfig.compressorReleaseMs = params.compressorReleaseMs;
+    mDspConfig.compressorAttackMs = params.compressorAttackMs;
+    mDspConfig.compressorRatio = params.compressorRatio;
+    mDspConfig.compressorThresholdDb = params.compressorThresholdDb;
+    mDspConfig.compressorEnabled = params.compressorEnabled;
     mDspConfig.loudnessStrength = params.loudnessStrength;
     mDspConfig.ditherEnabled = params.ditherEnabled;
     mDspConfig.rightDelayMs = params.rightDelayMs;

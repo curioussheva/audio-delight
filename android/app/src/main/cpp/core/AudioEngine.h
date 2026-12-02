@@ -175,6 +175,34 @@ public:
         float strength
     );
 
+    void setCompressorMakeupDb(
+        float value
+    );
+
+    void setCompressorKneeDb(
+        float value
+    );
+
+    void setCompressorReleaseMs(
+        float value
+    );
+
+    void setCompressorAttackMs(
+        float value
+    );
+
+    void setCompressorRatio(
+        float value
+    );
+
+    void setCompressorThresholdDb(
+        float value
+    );
+
+    void setCompressorEnabled(
+        bool value
+    );
+
     void setLoudnessStrength(
         float value
     );

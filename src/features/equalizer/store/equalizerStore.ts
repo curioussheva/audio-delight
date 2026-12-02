@@ -208,6 +208,44 @@ export const loudnessCompensationDb = (
   return { bassDb: 8 * amount, trebleDb: 5 * amount };
 };
 
+// Kompresor (2026-12-02): stereo-linked, soft knee, di luar preset.
+// Default threshold -18 dB, ratio 4:1, attack 10 ms, release 200 ms,
+// knee 6 dB, makeup 0 dB. Helper gain reduction cermin CompressorNode.
+const clampRange = (
+  value: number,
+  min: number,
+  max: number,
+  fallback: number,
+): number =>
+  Math.min(max, Math.max(min, Number.isFinite(value) ? value : fallback));
+export const clampCompressorThresholdDb = (v: number): number =>
+  clampRange(v, -36, 0, -18);
+export const clampCompressorRatio = (v: number): number =>
+  clampRange(v, 1, 20, 4);
+export const clampCompressorAttackMs = (v: number): number =>
+  clampRange(v, 1, 100, 10);
+export const clampCompressorReleaseMs = (v: number): number =>
+  clampRange(v, 50, 1000, 200);
+export const clampCompressorKneeDb = (v: number): number =>
+  clampRange(v, 0, 24, 6);
+export const clampCompressorMakeupDb = (v: number): number =>
+  clampRange(v, 0, 12, 0);
+export const compressorGainReductionDb = (
+  levelDb: number,
+  thresholdDb: number,
+  ratio: number,
+  kneeDb: number,
+): number => {
+  const over = levelDb - clampCompressorThresholdDb(thresholdDb);
+  const slope = 1 - 1 / clampCompressorRatio(ratio);
+  const knee = clampCompressorKneeDb(kneeDb);
+  if (knee <= 0) return over > 0 ? over * slope : 0;
+  if (over <= -knee / 2) return 0;
+  if (over >= knee / 2) return over * slope;
+  const x = over + knee / 2;
+  return (slope * x * x) / (2 * knee);
+};
+
 const getCurrentSessionId = async (): Promise<number> => {
   try {
     if (!NativeDSPModule?.createAudioSession) {
@@ -270,6 +308,13 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     rightDelayMs,
     ditherEnabled,
     loudnessStrength,
+    compressorEnabled,
+    compressorThresholdDb,
+    compressorRatio,
+    compressorAttackMs,
+    compressorReleaseMs,
+    compressorKneeDb,
+    compressorMakeupDb,
     crossfeedStrength,
   } = state;
 
@@ -381,6 +426,13 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   const rightDelayMsValue = clampChannelDelayMs(scalarPending?.rightDelayMs ?? rightDelayMs ?? 0);
   const ditherEnabledValue = ditherEnabled ?? false;
   const loudnessStrengthValue = clampLoudnessStrength(scalarPending?.loudnessStrength ?? loudnessStrength ?? 0);
+  const compressorEnabledValue = compressorEnabled ?? false;
+  const compressorThresholdDbValue = clampCompressorThresholdDb(scalarPending?.compressorThresholdDb ?? compressorThresholdDb ?? -18);
+  const compressorRatioValue = clampCompressorRatio(scalarPending?.compressorRatio ?? compressorRatio ?? 4);
+  const compressorAttackMsValue = clampCompressorAttackMs(scalarPending?.compressorAttackMs ?? compressorAttackMs ?? 10);
+  const compressorReleaseMsValue = clampCompressorReleaseMs(scalarPending?.compressorReleaseMs ?? compressorReleaseMs ?? 200);
+  const compressorKneeDbValue = clampCompressorKneeDb(scalarPending?.compressorKneeDb ?? compressorKneeDb ?? 6);
+  const compressorMakeupDbValue = clampCompressorMakeupDb(scalarPending?.compressorMakeupDb ?? compressorMakeupDb ?? 0);
   // Nilai efek yang dicetak di log "[DSP] Applied" (follow-up logcat
   // 14:47, 2026-11-19): nilai TERKIRIM ke native (sudah di-clamp;
   // 0 bila sakelar efeknya OFF) + activePresetId — jadi logcat
@@ -389,7 +441,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     isConvolverEnabled: boolean;
     ir?: { name: string } | null;
   }) =>
-    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} monoEnabled=${monoEnabledValue} swapChannelsEnabled=${swapChannelsEnabledValue} invertLeftEnabled=${invertLeftEnabledValue} invertRightEnabled=${invertRightEnabledValue} leftDelayMs=${leftDelayMsValue} rightDelayMs=${rightDelayMsValue} ditherEnabled=${ditherEnabledValue} loudnessStrength=${loudnessStrengthValue} gains=[${gains.join(",")}]`;
+    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} monoEnabled=${monoEnabledValue} swapChannelsEnabled=${swapChannelsEnabledValue} invertLeftEnabled=${invertLeftEnabledValue} invertRightEnabled=${invertRightEnabledValue} leftDelayMs=${leftDelayMsValue} rightDelayMs=${rightDelayMsValue} ditherEnabled=${ditherEnabledValue} loudnessStrength=${loudnessStrengthValue} compressorEnabled=${compressorEnabledValue} compressorThresholdDb=${compressorThresholdDbValue} compressorRatio=${compressorRatioValue} compressorAttackMs=${compressorAttackMsValue} compressorReleaseMs=${compressorReleaseMsValue} compressorKneeDb=${compressorKneeDbValue} compressorMakeupDb=${compressorMakeupDbValue} gains=[${gains.join(",")}]`;
 
   // (2026-11-20, fix logcat #9) — JALUR BATCH: satu panggilan native
   // `applyDspEffects` untuk seluruh apply, pengganti Promise.all 8
@@ -432,6 +484,13 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
         rightDelayMsValue,
         ditherEnabledValue,
         loudnessStrengthValue,
+        compressorEnabledValue,
+        compressorThresholdDbValue,
+        compressorRatioValue,
+        compressorAttackMsValue,
+        compressorReleaseMsValue,
+        compressorKneeDbValue,
+        compressorMakeupDbValue,
         gaplessEnabled,
         finalSessionId,
       );
@@ -505,6 +564,13 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     // global, seperti balance) — undefined = berhasil menurut wrapper
     // di bawah.
     ["setCrossfeedStrength", async () => NativeDSPModule?.setCrossfeedStrength?.(crossfeedValue)],
+    ["setCompressorMakeupDb", async () => NativeDSPModule?.setCompressorMakeupDb?.(compressorMakeupDbValue)],
+    ["setCompressorKneeDb", async () => NativeDSPModule?.setCompressorKneeDb?.(compressorKneeDbValue)],
+    ["setCompressorReleaseMs", async () => NativeDSPModule?.setCompressorReleaseMs?.(compressorReleaseMsValue)],
+    ["setCompressorAttackMs", async () => NativeDSPModule?.setCompressorAttackMs?.(compressorAttackMsValue)],
+    ["setCompressorRatio", async () => NativeDSPModule?.setCompressorRatio?.(compressorRatioValue)],
+    ["setCompressorThresholdDb", async () => NativeDSPModule?.setCompressorThresholdDb?.(compressorThresholdDbValue)],
+    ["setCompressorEnabled", async () => NativeDSPModule?.setCompressorEnabled?.(compressorEnabledValue)],
     ["setLoudnessStrength", async () => NativeDSPModule?.setLoudnessStrength?.(loudnessStrengthValue)],
     ["setDitherEnabled", async () => NativeDSPModule?.setDitherEnabled?.(ditherEnabledValue)],
     ["setRightDelayMs", async () => NativeDSPModule?.setRightDelayMs?.(rightDelayMsValue)],
@@ -603,6 +669,12 @@ type ScalarPatch = Partial<{
   leftDelayMs: number;
   rightDelayMs: number;
   loudnessStrength: number;
+  compressorThresholdDb: number;
+  compressorRatio: number;
+  compressorAttackMs: number;
+  compressorReleaseMs: number;
+  compressorKneeDb: number;
+  compressorMakeupDb: number;
   crossfeedStrength: number;
 }>;
 
@@ -792,6 +864,12 @@ const lowPassHzPusher = createUtilityPusher("setLowPassHz");
 const leftDelayMsPusher = createUtilityPusher("setLeftDelayMs");
 const rightDelayMsPusher = createUtilityPusher("setRightDelayMs");
 const loudnessStrengthPusher = createUtilityPusher("setLoudnessStrength");
+const compressorThresholdDbPusher = createUtilityPusher("setCompressorThresholdDb");
+const compressorRatioPusher = createUtilityPusher("setCompressorRatio");
+const compressorAttackMsPusher = createUtilityPusher("setCompressorAttackMs");
+const compressorReleaseMsPusher = createUtilityPusher("setCompressorReleaseMs");
+const compressorKneeDbPusher = createUtilityPusher("setCompressorKneeDb");
+const compressorMakeupDbPusher = createUtilityPusher("setCompressorMakeupDb");
 // (logcat #9) — throttle + fire-and-forget untuk tiga setter drag yang
 // dulu TANPA throttle (`setBassBoost` / `setVirtualizer` / `setReverb`:
 // tiap tick langsung `await` native → 41 janji tak ter-resolve, overlap
@@ -920,6 +998,13 @@ export const useEqualizerStore = create<EqualizerStore>()(
       rightDelayMs: 0,
       ditherEnabled: false,
       loudnessStrength: 0,
+      compressorEnabled: false,
+      compressorThresholdDb: -18,
+      compressorRatio: 4,
+      compressorAttackMs: 10,
+      compressorReleaseMs: 200,
+      compressorKneeDb: 6,
+      compressorMakeupDb: 0,
       audioSessionId: -1,
       isInitialized: false,
       eqEnabledBeforeBitPerfect: null,
@@ -1283,6 +1368,65 @@ export const useEqualizerStore = create<EqualizerStore>()(
         }
       },
 
+      setCompressorEnabled: async (value: boolean) => {
+        set({ compressorEnabled: value });
+        if (get().isEQEnabled) {
+          try {
+            NativeDSPModule?.setCompressorEnabled?.(value);
+          } catch (e) {
+            console.error("[EQ Store] setCompressorEnabled gagal:", e);
+          }
+        }
+      },
+
+      setCompressorThresholdDb: async (value: number) => {
+        const clamped = clampCompressorThresholdDb(value);
+        scalarPusher.push({ compressorThresholdDb: clamped });
+        if (get().isEQEnabled) {
+          compressorThresholdDbPusher.push(clamped);
+        }
+      },
+
+      setCompressorRatio: async (value: number) => {
+        const clamped = clampCompressorRatio(value);
+        scalarPusher.push({ compressorRatio: clamped });
+        if (get().isEQEnabled) {
+          compressorRatioPusher.push(clamped);
+        }
+      },
+
+      setCompressorAttackMs: async (value: number) => {
+        const clamped = clampCompressorAttackMs(value);
+        scalarPusher.push({ compressorAttackMs: clamped });
+        if (get().isEQEnabled) {
+          compressorAttackMsPusher.push(clamped);
+        }
+      },
+
+      setCompressorReleaseMs: async (value: number) => {
+        const clamped = clampCompressorReleaseMs(value);
+        scalarPusher.push({ compressorReleaseMs: clamped });
+        if (get().isEQEnabled) {
+          compressorReleaseMsPusher.push(clamped);
+        }
+      },
+
+      setCompressorKneeDb: async (value: number) => {
+        const clamped = clampCompressorKneeDb(value);
+        scalarPusher.push({ compressorKneeDb: clamped });
+        if (get().isEQEnabled) {
+          compressorKneeDbPusher.push(clamped);
+        }
+      },
+
+      setCompressorMakeupDb: async (value: number) => {
+        const clamped = clampCompressorMakeupDb(value);
+        scalarPusher.push({ compressorMakeupDb: clamped });
+        if (get().isEQEnabled) {
+          compressorMakeupDbPusher.push(clamped);
+        }
+      },
+
       setReverb: async (preset: number) => {
         const clamped = Math.min(6, Math.max(0, preset));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
@@ -1479,6 +1623,13 @@ export const useEqualizerStore = create<EqualizerStore>()(
           masterGain: MASTER_GAIN_DEFAULT,
           balance: BALANCE_DEFAULT,
           crossfeedStrength: CROSSFEED_DEFAULT,
+          compressorMakeupDb: 0,
+          compressorKneeDb: 6,
+          compressorReleaseMs: 200,
+          compressorAttackMs: 10,
+          compressorRatio: 4,
+          compressorThresholdDb: -18,
+          compressorEnabled: false,
           loudnessStrength: 0,
           ditherEnabled: false,
           rightDelayMs: 0,
@@ -1561,6 +1712,27 @@ export const useEqualizerStore = create<EqualizerStore>()(
         if (s.loudnessStrength !== undefined) {
           s.loudnessStrength = clampLoudnessStrength(s.loudnessStrength);
         }
+        if (s.compressorEnabled !== undefined) {
+          s.compressorEnabled = s.compressorEnabled === true;
+        }
+        if (s.compressorThresholdDb !== undefined) {
+          s.compressorThresholdDb = clampCompressorThresholdDb(s.compressorThresholdDb);
+        }
+        if (s.compressorRatio !== undefined) {
+          s.compressorRatio = clampCompressorRatio(s.compressorRatio);
+        }
+        if (s.compressorAttackMs !== undefined) {
+          s.compressorAttackMs = clampCompressorAttackMs(s.compressorAttackMs);
+        }
+        if (s.compressorReleaseMs !== undefined) {
+          s.compressorReleaseMs = clampCompressorReleaseMs(s.compressorReleaseMs);
+        }
+        if (s.compressorKneeDb !== undefined) {
+          s.compressorKneeDb = clampCompressorKneeDb(s.compressorKneeDb);
+        }
+        if (s.compressorMakeupDb !== undefined) {
+          s.compressorMakeupDb = clampCompressorMakeupDb(s.compressorMakeupDb);
+        }
         return s;
       },
       partialize: (state) => ({
@@ -1573,6 +1745,13 @@ export const useEqualizerStore = create<EqualizerStore>()(
         masterGain: state.masterGain,
         balance: state.balance,
         crossfeedStrength: state.crossfeedStrength,
+        compressorMakeupDb: state.compressorMakeupDb,
+        compressorKneeDb: state.compressorKneeDb,
+        compressorReleaseMs: state.compressorReleaseMs,
+        compressorAttackMs: state.compressorAttackMs,
+        compressorRatio: state.compressorRatio,
+        compressorThresholdDb: state.compressorThresholdDb,
+        compressorEnabled: state.compressorEnabled,
         loudnessStrength: state.loudnessStrength,
         ditherEnabled: state.ditherEnabled,
         rightDelayMs: state.rightDelayMs,

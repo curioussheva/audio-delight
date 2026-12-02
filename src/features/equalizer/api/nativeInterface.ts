@@ -36,6 +36,13 @@ export interface NativeDSPInterface {
     rightDelayMs: number,
     ditherEnabled: boolean,
     loudnessStrength: number,
+    compressorEnabled: boolean,
+    compressorThresholdDb: number,
+    compressorRatio: number,
+    compressorAttackMs: number,
+    compressorReleaseMs: number,
+    compressorKneeDb: number,
+    compressorMakeupDb: number,
     gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
@@ -55,6 +62,13 @@ export interface NativeDSPInterface {
   // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1, 0 = mati.
   // Setter void tanpa sessionId (engine global, seperti setBalance).
   setCrossfeedStrength(strength: number): void;
+  setCompressorMakeupDb(value: number): void;
+  setCompressorKneeDb(value: number): void;
+  setCompressorReleaseMs(value: number): void;
+  setCompressorAttackMs(value: number): void;
+  setCompressorRatio(value: number): void;
+  setCompressorThresholdDb(value: number): void;
+  setCompressorEnabled(value: boolean): void;
   setLoudnessStrength(value: number): void;
   setDitherEnabled(value: boolean): void;
   setRightDelayMs(value: number): void;
