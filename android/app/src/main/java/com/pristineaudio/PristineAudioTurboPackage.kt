@@ -1,5 +1,6 @@
 package com.pristineaudio
 
+import com.pristineaudio.app.NativeAnalyzerModuleSpec
 import com.pristineaudio.app.NativeDSPModuleSpec
 import com.pristineaudio.app.NativePlaybackModuleSpec
 import com.pristineaudio.app.NativePlaybackServiceSpec
@@ -9,6 +10,7 @@ import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
+import com.pristineaudio.audio.NativeAnalyzerModule
 import com.pristineaudio.audio.NativePlaybackModule
 import com.pristineaudio.dsp.NativeDSPModule
 import com.pristineaudio.playback.NativePlaybackService
@@ -16,9 +18,10 @@ import com.pristineaudio.visualizer.NativeVisualizerBridge
 
 // =====================================================
 // PAKET TURBOMODULE (E4, 2026-12-01; E5, 2026-12-01; E6, 2026-12-01;
-// E7, 2026-12-01) — modul yang sudah bermigrasi: NativeDSPModule (E4),
-// NativePlaybackModule (E5), NativePlaybackService (E6),
-// NativeVisualizerBridge (E7).
+// E7, 2026-12-01; E8, 2026-12-02) — modul yang sudah bermigrasi:
+// NativeDSPModule (E4), NativePlaybackModule (E5),
+// NativePlaybackService (E6), NativeVisualizerBridge (E7),
+// NativeAnalyzerModule (E8).
 // =====================================================
 //
 // Codegen (`type: "modules"`) TIDAK menghasilkan file *Package —
@@ -29,7 +32,7 @@ import com.pristineaudio.visualizer.NativeVisualizerBridge
 // ReactPackageTurboModuleManagerDelegate hanya melayani modul dengan
 // isTurboModule == true lewat jalur TurboModule (JSI, tanpa antrean
 // bridge legacy); modul yang sama TIDAK BOLEH juga terdaftar di
-// PristineAudioPackage legacy (pendaftaran ganda). Modul lain (3 sisa)
+// PristineAudioPackage legacy (pendaftaran ganda). Modul lain (2 sisa)
 // tetap di PristineAudioPackage sampai giliran migrasinya masing-masing.
 //
 // Bila modul TurboModule berikutnya bermigrasi, tambahkan satu cabang
@@ -52,9 +55,15 @@ import com.pristineaudio.visualizer.NativeVisualizerBridge
 // `getNativeModule(...)` di tree, tanpa event native→JS (polling-only
 // via getFFTData); JS (VisualizerService, satu setInterval, await)
 // satu-satunya pemanggil.
+// Analyzer LAZY (false, E8) — sama: companion hanya NAME + TAG (tanpa
+// `instance`), 0 referensi `NativeAnalyzerModule.` sebagai kelas di tree
+// Kotlin, tanpa event native→JS (spec hanya analyzeFile); JS
+// (spectralAnalysis.ts, satu pemanggil) satu-satunya pemanggil — analisis
+// offline, modul dibuat saat JS pertama memanggil.
 class PristineAudioTurboPackage : BaseReactPackage() {
     override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? {
         return when (name) {
+            NativeAnalyzerModuleSpec.NAME -> NativeAnalyzerModule(reactContext)
             NativeDSPModuleSpec.NAME -> NativeDSPModule(reactContext)
             NativePlaybackModuleSpec.NAME -> NativePlaybackModule(reactContext)
             NativePlaybackServiceSpec.NAME -> NativePlaybackService(reactContext)
@@ -66,6 +75,17 @@ class PristineAudioTurboPackage : BaseReactPackage() {
     override fun getReactModuleInfoProvider(): ReactModuleInfoProvider {
         return ReactModuleInfoProvider {
             mapOf(
+                NativeAnalyzerModuleSpec.NAME to ReactModuleInfo(
+                    NativeAnalyzerModuleSpec.NAME,
+                    NativeAnalyzerModule::class.java.name,
+                    false, // canOverrideExistingModule
+                    false, // needsEagerInit — LAZY (E8): JS satu-satunya
+                    // pemanggil (spectralAnalysis.ts, analisis offline);
+                    // tidak ada dependensi instance dari Kotlin/Java,
+                    // tanpa event native→JS (lihat catatan di atas)
+                    false, // isCxxModule
+                    ReactModuleInfo.classIsTurboModule(NativeAnalyzerModule::class.java),
+                ),
                 NativeDSPModuleSpec.NAME to ReactModuleInfo(
                     NativeDSPModuleSpec.NAME,
                     NativeDSPModule::class.java.name,

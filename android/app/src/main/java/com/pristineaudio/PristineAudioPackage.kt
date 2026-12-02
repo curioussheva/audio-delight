@@ -7,7 +7,6 @@ import com.facebook.react.uimanager.ViewManager
 
 import com.pristineaudio.MediaStoreModule
 import com.pristineaudio.audio.NativeDeviceModule
-import com.pristineaudio.audio.NativeAnalyzerModule
 
 class PristineAudioPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
@@ -20,9 +19,10 @@ class PristineAudioPackage : ReactPackage {
             // needsEagerInit=false/lazy) — jangan daftarkan lagi di sini.
             // E7 (2026-12-01): NativeVisualizerBridge PINDAH juga (TurboModule,
             // needsEagerInit=false/lazy) — jangan daftarkan lagi di sini.
+            // E8 (2026-12-02): NativeAnalyzerModule PINDAH juga (TurboModule,
+            // needsEagerInit=false/lazy) — jangan daftarkan lagi di sini.
             MediaStoreModule(reactContext),
-            NativeDeviceModule(reactContext),
-            NativeAnalyzerModule(reactContext)
+            NativeDeviceModule(reactContext)
         )
     }
 

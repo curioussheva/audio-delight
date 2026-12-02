@@ -2,13 +2,41 @@ package com.pristineaudio.audio
 
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReactContextBaseJavaModule
-import com.facebook.react.bridge.ReactMethod
-import com.facebook.react.module.annotations.ReactModule
 import android.os.Process
 import android.util.Log
 import com.pristineaudio.NativeLibrary
+import com.pristineaudio.app.NativeAnalyzerModuleSpec
 import java.util.concurrent.Executors
+
+// ============================================================
+// MIGRASI TURBOMODULE (E8, 2026-12-02) — modul KELIMA yang bermigrasi
+// (sesudah NativeDSPModule E4, NativePlaybackModule E5,
+// NativePlaybackService E6, NativeVisualizerBridge E7).
+// ============================================================
+//
+// Dulu: ReactContextBaseJavaModule + @ReactMethod (jalur interop legacy).
+// Kini: mengimplementasikan generated spec codegen
+// (com.pristineaudio.app.NativeAnalyzerModuleSpec, dari
+// src/specs/NativeAnalyzerModule.ts) dan didaftarkan lewat
+// PristineAudioTurboPackage (BaseReactPackage) — BUKAN lagi lewat
+// PristineAudioPackage legacy. Tidak ada perubahan perilaku: bodi method
+// disalin persis; signature cocok persis dengan spec codegen (String +
+// Promise — TIDAK ada param `number` TS, jadi TIDAK ada konversi
+// double→Int di perbatasan).
+//
+// @ReactMethod TIDAK ditulis di override: JavaModuleWrapper.findMethods()
+// membaca anotasi dari kelas spec abstrak (superclass), bukan dari
+// subclass — begitu pola codegen RN 0.83 bekerja. getName() juga sudah
+// diimplementasikan spec (NAME = "NativeAnalyzerModule").
+//
+// needsEagerInit = false (LAZY, seperti E4 DSP, E6 Service, E7
+// Visualizer): tidak ada pihak Kotlin/Java yang bergantung pada
+// instance modul ini — companion hanya NAME + TAG (tanpa `instance`),
+// 0 referensi `NativeAnalyzerModule.` sebagai kelas di tree Kotlin,
+// tidak ada event native→JS (spec hanya analyzeFile; tidak ada
+// addListener/removeListeners). JS (spectralAnalysis.ts, satu pemanggil)
+// satu-satunya pemanggil — lazy aman, paritas lifecycle dengan legacy
+// terjaga (modul dibuat saat JS pertama memanggil).
 
 /**
  * Jembatan analisis spektral offline: file audio -> JSON hasil FFT.
@@ -17,7 +45,7 @@ import java.util.concurrent.Executors
  * Rantai lengkap:
  * ```
  * TS spectralAnalysis.ts
- *   -> spec NativeAnalyzerModule.analyzeFile(uri)   [KELAS INI, @ReactMethod]
+ *   -> spec NativeAnalyzerModule.analyzeFile(uri)   [KELAS INI, override spec]
  *   -> JNI nativeAnalyzeFile                        [jni/NativeAnalyzerModule.cpp]
  *   -> pristine::analyzer::analyzeFile(path)        [decoder/AudioFileAnalyzer]
  *        -> FFmpegDecoder (decode, laju asli) + FFTPlan (FFT 8192)
@@ -37,9 +65,8 @@ import java.util.concurrent.Executors
  * diam-diam — null / exception di-reject dengan kode yang jelas supaya
  * TS bisa menampilkan "tidak dapat diverifikasi", bukan verdict palsu.
  */
-@ReactModule(name = NativeAnalyzerModule.NAME)
 class NativeAnalyzerModule(reactContext: ReactApplicationContext) :
-    ReactContextBaseJavaModule(reactContext) {
+    NativeAnalyzerModuleSpec(reactContext) {
 
     // Lazy load (pola yang sama dengan NativeVisualizerBridge): jangan
     // muat .so di init — muat saat pertama kali dibutuhkan.
@@ -47,7 +74,6 @@ class NativeAnalyzerModule(reactContext: ReactApplicationContext) :
         get() = NativeLibrary.ensureLoaded()
 
     companion object {
-        const val NAME = "NativeAnalyzerModule"
         private const val TAG = "NativeAnalyzerModule"
     }
 
@@ -63,12 +89,9 @@ class NativeAnalyzerModule(reactContext: ReactApplicationContext) :
         }, "AnalyzerWorker")
     }
 
-    override fun getName() = NAME
-
     private external fun nativeAnalyzeFile(uri: String): String?
 
-    @ReactMethod
-    fun analyzeFile(uri: String, promise: Promise) {
+    override fun analyzeFile(uri: String, promise: Promise) {
         if (!nativeAvailable) {
             promise.reject(
                 "ANALYZER_UNAVAILABLE",
