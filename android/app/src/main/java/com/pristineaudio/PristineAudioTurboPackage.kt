@@ -2,6 +2,7 @@ package com.pristineaudio
 
 import com.pristineaudio.app.NativeAnalyzerModuleSpec
 import com.pristineaudio.app.NativeDSPModuleSpec
+import com.pristineaudio.app.NativeDeviceModuleSpec
 import com.pristineaudio.app.NativeMediaStoreModuleSpec
 import com.pristineaudio.app.NativePlaybackModuleSpec
 import com.pristineaudio.app.NativePlaybackServiceSpec
@@ -13,6 +14,7 @@ import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
 import com.pristineaudio.MediaStoreModule
 import com.pristineaudio.audio.NativeAnalyzerModule
+import com.pristineaudio.audio.NativeDeviceModule
 import com.pristineaudio.audio.NativePlaybackModule
 import com.pristineaudio.dsp.NativeDSPModule
 import com.pristineaudio.playback.NativePlaybackService
@@ -20,10 +22,12 @@ import com.pristineaudio.visualizer.NativeVisualizerBridge
 
 // =====================================================
 // PAKET TURBOMODULE (E4, 2026-12-01; E5, 2026-12-01; E6, 2026-12-01;
-// E7, 2026-12-01; E8, 2026-12-02; E9, 2026-12-02) — modul yang sudah bermigrasi:
-// NativeDSPModule (E4), NativePlaybackModule (E5),
-// NativePlaybackService (E6), NativeVisualizerBridge (E7),
-// NativeAnalyzerModule (E8), MediaStoreModule (E9).
+// E7, 2026-12-01; E8, 2026-12-02; E9, 2026-12-02; E10, 2026-12-02) —
+// modul yang sudah bermigrasi: NativeDSPModule (E4),
+// NativePlaybackModule (E5), NativePlaybackService (E6),
+// NativeVisualizerBridge (E7), NativeAnalyzerModule (E8),
+// MediaStoreModule (E9), NativeDeviceModule (E10).
+// MIGRASI SELESAI — 0 modul legacy tersisa.
 // =====================================================
 //
 // Codegen (`type: "modules"`) TIDAK menghasilkan file *Package —
@@ -68,11 +72,19 @@ import com.pristineaudio.visualizer.NativeVisualizerBridge
 // getAlbumArtUri); JS (wrapper native/MediaStoreModule.ts, dipakai
 // scanner/enricher/dll.) satu-satunya pemanggil. onCatalystInstanceDestroy
 // (shutdown scanExecutor, F12) dipertahankan di kelasnya.
+// Device LAZY (false, E10) — companion hanya NAME (tanpa `instance`),
+// 0 referensi `NativeDeviceModule.` sebagai kelas di tree Kotlin, tidak
+// ada `getNativeModule(...)` di tree; event "PristineDeviceChange" tetap
+// mengalir lewat RCTDeviceEventEmitter (spec mendeklarasikan
+// addListener/removeListeners, pola E6). JS memanaskan modul ini di boot
+// (_layout: listDevices() warm-up, F2) — modul dibuat saat warm-up,
+// initialize() jalan di sana, listDevices me-resync daftar device.
 class PristineAudioTurboPackage : BaseReactPackage() {
     override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? {
         return when (name) {
             NativeAnalyzerModuleSpec.NAME -> NativeAnalyzerModule(reactContext)
             NativeDSPModuleSpec.NAME -> NativeDSPModule(reactContext)
+            NativeDeviceModuleSpec.NAME -> NativeDeviceModule(reactContext)
             NativeMediaStoreModuleSpec.NAME -> MediaStoreModule(reactContext)
             NativePlaybackModuleSpec.NAME -> NativePlaybackModule(reactContext)
             NativePlaybackServiceSpec.NAME -> NativePlaybackService(reactContext)
@@ -102,6 +114,17 @@ class PristineAudioTurboPackage : BaseReactPackage() {
                     false, // needsEagerInit — lazy, dibuat saat JS pertama memanggil
                     false, // isCxxModule
                     ReactModuleInfo.classIsTurboModule(NativeDSPModule::class.java),
+                ),
+                NativeDeviceModuleSpec.NAME to ReactModuleInfo(
+                    NativeDeviceModuleSpec.NAME,
+                    NativeDeviceModule::class.java.name,
+                    false, // canOverrideExistingModule
+                    false, // needsEagerInit — LAZY (E10): JS memanaskan di
+                    // boot (_layout listDevices warm-up); tidak ada
+                    // dependensi instance dari Kotlin/Java; event lewat
+                    // RCTDeviceEventEmitter (lihat catatan di atas)
+                    false, // isCxxModule
+                    ReactModuleInfo.classIsTurboModule(NativeDeviceModule::class.java),
                 ),
                 NativeMediaStoreModuleSpec.NAME to ReactModuleInfo(
                     NativeMediaStoreModuleSpec.NAME,

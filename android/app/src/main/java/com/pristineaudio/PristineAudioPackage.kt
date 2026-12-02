@@ -5,8 +5,6 @@ import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ViewManager
 
-import com.pristineaudio.audio.NativeDeviceModule
-
 class PristineAudioPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
         return listOf(
@@ -22,7 +20,10 @@ class PristineAudioPackage : ReactPackage {
             // needsEagerInit=false/lazy) — jangan daftarkan lagi di sini.
             // E9 (2026-12-02): MediaStoreModule PINDAH juga (TurboModule,
             // needsEagerInit=false/lazy) — jangan daftarkan lagi di sini.
-            NativeDeviceModule(reactContext)
+            // E10 (2026-12-02): NativeDeviceModule PINDAH juga (TurboModule,
+            // needsEagerInit=false/lazy) — jangan daftarkan lagi di sini.
+            // MIGRASI SELESAI — 0 modul legacy tersisa; daftar kosong ini
+            // dipertahankan supaya MainApplication tidak perlu diubah.
         )
     }
 

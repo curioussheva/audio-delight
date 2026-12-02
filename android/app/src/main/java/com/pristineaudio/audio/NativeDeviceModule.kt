@@ -7,16 +7,52 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import com.facebook.react.bridge.*
-import com.facebook.react.module.annotations.ReactModule
 import com.pristineaudio.NativeLibrary
+import com.pristineaudio.app.NativeDeviceModuleSpec
 
-@ReactModule(name = NativeDeviceModule.NAME)
+// ============================================================
+// MIGRASI TURBOMODULE (E10, 2026-12-02) — modul KETUJUH dan TERAKHIR
+// yang bermigrasi (sesudah DSP E4, Playback E5, PlaybackService E6,
+// VisualizerBridge E7, Analyzer E8, MediaStore E9). Migrasi
+// TurboModule SELESAI — 0 modul legacy tersisa.
+// ============================================================
+//
+// Dulu: ReactContextBaseJavaModule + @ReactMethod (jalur interop legacy).
+// Kini: mengimplementasikan generated spec codegen
+// (com.pristineaudio.app.NativeDeviceModuleSpec, dari
+// src/specs/NativeDeviceModule.ts) dan didaftarkan lewat
+// PristineAudioTurboPackage (BaseReactPackage) — BUKAN lagi lewat
+// PristineAudioPackage legacy. Tidak ada perubahan perilaku: bodi method
+// disalin persis; signature cocok persis dengan spec codegen (7/7,
+// termasuk addListener/removeListeners — removeListeners(count: number)
+// -> param Double, pola E6; TIDAK ada konversi lain: semua param String
+// + Promise, return lewat Promise).
+//
+// @ReactMethod TIDAK ditulis di override: JavaModuleWrapper.findMethods()
+// membaca anotasi dari kelas spec abstrak (superclass), bukan dari
+// subclass — begitu pola codegen RN 0.83 bekerja. getName() juga sudah
+// diimplementasikan spec (NAME = "NativeDeviceModule"). @ReactModule
+// dihapus (milik spec sekarang).
+//
+// initialize() dipertahankan verbatim (override lifecycle
+// ReactContextBaseJavaModule — BUKAN method spec): nativeInitAppContext +
+// registerDeviceCallback tetap jalan saat modul dibuat. invalidate()
+// dipertahankan (lepas callback + quitSafely deviceThread).
+//
+// needsEagerInit = false (LAZY, seperti E4/E6/E7/E8/E9): tidak ada pihak
+// Kotlin/Java yang bergantung pada instance modul ini — companion hanya
+// NAME (tanpa `instance`), 0 referensi `NativeDeviceModule.` sebagai
+// kelas di tree Kotlin, tidak ada `getNativeModule(...)` di tree.
+// Event "PristineDeviceChange" tetap mengalir lewat
+// RCTDeviceEventEmitter (emitDeviceEvent) — spec mendeklarasikan
+// addListener/removeListeners (pola NativePlaybackService E6). JS
+// memanaskan modul ini di boot (_layout: listDevices() warm-up, F2) —
+// modul dibuat saat warm-up, initialize() jalan di sana, dan listDevices
+// me-resync daftar device — paritas lifecycle dengan legacy terjaga
+// (legacy dibuat saat bridge init; jendela di antaranya tertutup
+// warm-up + re-sync).
 class NativeDeviceModule(reactContext: ReactApplicationContext) :
-    ReactContextBaseJavaModule(reactContext) {
-
-    companion object {
-        const val NAME = "NativeDeviceModule"
-    }
+    NativeDeviceModuleSpec(reactContext) {
 
     // 🔥 LAZY LOAD (2026-11-10): System.loadLibrary TIDAK lagi di init.
     // Load terjadi di NativeLibrary.ensureLoaded(), saat pertama kali ada
@@ -40,8 +76,6 @@ class NativeDeviceModule(reactContext: ReactApplicationContext) :
      * diminta). null kalau stream memilih sendiri atau belum dibuka.
      */
     private external fun nativeGetCurrentOutputDevice(): AudioDeviceInfo?
-
-    override fun getName() = NAME
 
     // ============================================================
     // AUDIO DEVICE CALLBACK
@@ -169,8 +203,7 @@ class NativeDeviceModule(reactContext: ReactApplicationContext) :
     // REACT METHODS
     // ============================================================
 
-    @ReactMethod
-    fun getDevices(promise: Promise) {
+    override fun getDevices(promise: Promise) {
         // Sebelumnya fungsi ini hanya `promise.resolve(Arguments.createArray())`
         // tanpa memanggil JNI sama sekali, sehingga daftar device SELALU kosong
         // walau native-nya sudah benar. Sekarang JNI benar-benar dipanggil.
@@ -209,8 +242,7 @@ class NativeDeviceModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    @ReactMethod
-    fun setActiveDevice(deviceId: String, promise: Promise) {
+    override fun setActiveDevice(deviceId: String, promise: Promise) {
         if (!NativeLibrary.ensureLoaded()) {
             promise.reject("NATIVE_UNAVAILABLE", "Engine native belum termuat")
             return
@@ -244,8 +276,7 @@ class NativeDeviceModule(reactContext: ReactApplicationContext) :
      * Sebelumnya tidak ada cara membedakan "sedang memakai DAC" dari
      * "mengira memakai DAC".
      */
-    @ReactMethod
-    fun getActiveDeviceStatus(promise: Promise) {
+    override fun getActiveDeviceStatus(promise: Promise) {
         if (!NativeLibrary.ensureLoaded()) {
             promise.reject("NATIVE_UNAVAILABLE", "Engine native belum termuat")
             return
@@ -280,8 +311,7 @@ class NativeDeviceModule(reactContext: ReactApplicationContext) :
      *
      * resolve(null) kalau stream memilih sendiri atau belum dibuka.
      */
-    @ReactMethod
-    fun getCurrentOutputDevice(promise: Promise) {
+    override fun getCurrentOutputDevice(promise: Promise) {
         if (!NativeLibrary.ensureLoaded()) {
             promise.reject("NATIVE_UNAVAILABLE", "Engine native belum termuat")
             return
@@ -315,8 +345,7 @@ class NativeDeviceModule(reactContext: ReactApplicationContext) :
      * butuh izin signature-level BLUETOOTH_PRIVILEGED. Lihat catatan di
      * BluetoothA2dpStatus.kt.
      */
-    @ReactMethod
-    fun getBluetoothCodec(promise: Promise) {
+    override fun getBluetoothCodec(promise: Promise) {
         try {
             val status = BluetoothA2dpStatus.read(reactApplicationContext)
             val map = Arguments.createMap()
@@ -334,9 +363,7 @@ class NativeDeviceModule(reactContext: ReactApplicationContext) :
     // (emitDeviceListChanged) saat perangkat dicolok/dicabut; tanpa dua
     // method ini RN mencatat warning tiap kali JS mendaftarkan listener.
     // Method kosong — event tetap mengalir lewat RCTDeviceEventEmitter.
-    @ReactMethod
-    fun addListener(eventName: String) {}
+    override fun addListener(eventName: String) {}
 
-    @ReactMethod
-    fun removeListeners(count: Int) {}
+    override fun removeListeners(count: Double) {}
 }
