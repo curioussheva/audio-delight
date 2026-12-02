@@ -9,7 +9,6 @@ jest.mock("@/features/library/native/MediaStoreModule", () => ({
 jest.mock("@/features/library/api/scanner", () => ({
   LibraryScanner: {
     getExistingUris: jest.fn(),
-    getSongByUri: jest.fn(),
     getFileSizeByUri: jest.fn(),
     deleteSongsByUris: jest.fn(),
     saveSongsBatched: jest.fn(),
@@ -133,7 +132,7 @@ describe("computeDiff", () => {
   });
 
   it("ukuran tidak diketahui -> tidak dianggap berubah", () => {
-    // getSongByUri mengembalikan null -> fileSize undefined
+    // ukuran lama tidak diketahui -> fileSize undefined
     const r = computeDiff([song("a", 2000)], new Set(["a"]), noSizes);
     expect(r.updatedSongs).toEqual([]);
   });
@@ -261,9 +260,8 @@ describe("quickDiff — J3-1: tidak bisa menggantikan refresh library", () => {
     expect(deleteSongsByUris).toHaveBeenCalledTimes(1);
   });
 
-  it("J2-2: ukuran file dibaca SATU query (getFileSizeByUri), bukan satu getSongByUri per lagu", async () => {
+  it("J2-2: ukuran file dibaca SATU query (getFileSizeByUri)", async () => {
     getState.mockReturnValue({ isAutoScanEnabled: true });
-    const getSongByUri = LibraryScanner.getSongByUri as jest.Mock;
     saveSongsBatched.mockResolvedValue({
       inserted: 0,
       updated: 1,
@@ -279,7 +277,6 @@ describe("quickDiff — J3-1: tidak bisa menggantikan refresh library", () => {
     expect(result.updatedCount).toBe(1);
     expect(result.updatedSongs.map((s) => s.uri)).toEqual(["lama"]);
     expect(getFileSizeByUri).toHaveBeenCalledTimes(1);
-    expect(getSongByUri).not.toHaveBeenCalled();
   });
 
   it("SEL-2: lagu lama yang albumId-nya NULL ikut ditulis (backfill) walau file tak berubah", async () => {

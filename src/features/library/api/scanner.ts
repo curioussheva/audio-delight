@@ -452,22 +452,6 @@ export class LibraryScanner {
   }
 
   /**
-   * Get single song by URI
-   */
-  static getSongByUri(uri: string): Song | null {
-    try {
-      const result = db.execute("SELECT * FROM songs WHERE uri = ? LIMIT 1", [
-        uri,
-      ]);
-      const row = result.rows?._array?.[0];
-      return row ? this.dbRowToSong(row) : null;
-    } catch (error) {
-      console.error("[LibraryScanner] Get song by URI failed:", error);
-      return null;
-    }
-  }
-
-  /**
    * Get all existing song IDs from database.
    *
    * Dipakai klasifikasi batch (insert vs update by id — PRIMARY KEY,
