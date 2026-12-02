@@ -160,6 +160,15 @@ const loadStore = () => {
     .useEqualizerStore as typeof import("@/features/equalizer/store/equalizerStore").useEqualizerStore;
 };
 
+describe("default master EQ (2026-12-02)", () => {
+  it("instalasi baru: master ON, kurva Flat 0 dB", () => {
+    const store = loadStore();
+    expect(store.getState().isEQEnabled).toBe(true);
+    expect(store.getState().activePresetId).toBe("flat");
+    expect(store.getState().bands.every((b) => b.gain === 0)).toBe(true);
+  });
+});
+
 describe("setBandGain store throttle (Fix G)", () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -987,6 +996,8 @@ describe("Master gain (2026-11-19) — store + native + log [DSP] Applied", () =
 
   it("EQ mati -> native tidak dipanggil, tapi state tetap disimpan", async () => {
     const store = loadStore();
+    await store.getState().setEQEnabled(false);
+    jest.clearAllMocks();
     await store.getState().setMasterGain(1.2);
     expect(store.getState().masterGain).toBe(1.2);
     expect(native().setMasterGain).not.toHaveBeenCalled();
@@ -995,6 +1006,7 @@ describe("Master gain (2026-11-19) — store + native + log [DSP] Applied", () =
   it("nyalakan EQ lagi -> gain ikut ter-restore + tercatat di log [DSP] Applied", async () => {
     const store = loadStore();
     store.getState().setAudioSessionId(7);
+    await store.getState().setEQEnabled(false);
     await store.getState().setMasterGain(1.2);
     const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
     jest.clearAllMocks();
@@ -1004,7 +1016,8 @@ describe("Master gain (2026-11-19) — store + native + log [DSP] Applied", () =
     expect(native().setMasterGain).toHaveBeenCalledWith(1.2);
     const applied = logSpy.mock.calls
       .map((c) => String(c[0]))
-      .find((s) => s.includes("[DSP] Applied"));
+      .filter((s) => s.includes("[DSP] Applied"))
+      .at(-1);
     expect(applied).toContain("gain=1.20");
     logSpy.mockRestore();
   });
@@ -1064,6 +1077,8 @@ describe("Stereo balance (2026-12-01) — store + native + log [DSP] Applied", (
 
   it("EQ mati -> native tidak dipanggil, tapi state tetap disimpan", async () => {
     const store = loadStore();
+    await store.getState().setEQEnabled(false);
+    jest.clearAllMocks();
     await store.getState().setBalance(0.4);
     expect(store.getState().balance).toBe(0.4);
     expect(native().setBalance).not.toHaveBeenCalled();
@@ -1072,6 +1087,7 @@ describe("Stereo balance (2026-12-01) — store + native + log [DSP] Applied", (
   it("nyalakan EQ lagi -> balance ikut ter-restore + tercatat di log [DSP] Applied", async () => {
     const store = loadStore();
     store.getState().setAudioSessionId(7);
+    await store.getState().setEQEnabled(false);
     await store.getState().setBalance(-0.5);
     const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
     jest.clearAllMocks();
@@ -1081,7 +1097,8 @@ describe("Stereo balance (2026-12-01) — store + native + log [DSP] Applied", (
     expect(native().setBalance).toHaveBeenCalledWith(-0.5);
     const applied = logSpy.mock.calls
       .map((c) => String(c[0]))
-      .find((s) => s.includes("[DSP] Applied"));
+      .filter((s) => s.includes("[DSP] Applied"))
+      .at(-1);
     expect(applied).toContain("bal=-0.50");
     logSpy.mockRestore();
   });
@@ -1155,6 +1172,8 @@ describe("Crossfeed (2026-12-01) — store + native + log [DSP] Applied", () => 
 
   it("EQ mati -> native tidak dipanggil, tapi state tetap disimpan", async () => {
     const store = loadStore();
+    await store.getState().setEQEnabled(false);
+    jest.clearAllMocks();
     await store.getState().setCrossfeedStrength(0.4);
     expect(store.getState().crossfeedStrength).toBe(0.4);
     expect(native().setCrossfeedStrength).not.toHaveBeenCalled();
@@ -1163,6 +1182,7 @@ describe("Crossfeed (2026-12-01) — store + native + log [DSP] Applied", () => 
   it("nyalakan EQ lagi -> crossfeed ikut ter-restore + tercatat di log [DSP] Applied", async () => {
     const store = loadStore();
     store.getState().setAudioSessionId(7);
+    await store.getState().setEQEnabled(false);
     await store.getState().setCrossfeedStrength(0.5);
     const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
     jest.clearAllMocks();
@@ -1172,7 +1192,8 @@ describe("Crossfeed (2026-12-01) — store + native + log [DSP] Applied", () => 
     expect(native().setCrossfeedStrength).toHaveBeenCalledWith(0.5);
     const applied = logSpy.mock.calls
       .map((c) => String(c[0]))
-      .find((s) => s.includes("[DSP] Applied"));
+      .filter((s) => s.includes("[DSP] Applied"))
+      .at(-1);
     expect(applied).toContain("xfeed=0.50");
     logSpy.mockRestore();
   });
@@ -1417,6 +1438,8 @@ describe("setMasterGain throttle native (P1-9, clean-cozy)", () => {
 
   it("EQ mati -> tidak ada dorongan native, state tetap tersimpan", async () => {
     const store = loadStore();
+    await store.getState().setEQEnabled(false);
+    jest.clearAllMocks();
     await store.getState().setMasterGain(1.5);
     expect(store.getState().masterGain).toBe(1.5);
     expect(native().setMasterGain).not.toHaveBeenCalled();

@@ -990,7 +990,10 @@ export const useEqualizerStore = create<EqualizerStore>()(
       // --- Initial State ---
       bands: makeBands([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
       activePresetId: "flat",
-      isEQEnabled: false,
+      // Master EQ ON by default (2026-12-02): instalasi baru langsung
+      // bisa memakai kontrol DSP; kurva tetap Flat 0 dB. Nilai persist
+      // pengguna lama menang saat rehydrate, tidak berubah.
+      isEQEnabled: true,
       isBassEnabled: true,
       isVirtualizerEnabled: true,
       isReverbEnabled: true,
