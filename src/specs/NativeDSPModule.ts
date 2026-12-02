@@ -81,6 +81,7 @@ export interface Spec extends TurboModule {
     leftDelayMs: number,
     rightDelayMs: number,
     ditherEnabled: boolean,
+    loudnessStrength: number,
     gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
@@ -134,6 +135,7 @@ export interface Spec extends TurboModule {
   // 700 Hz, ala Meier), strength 0..1, 0 = mati. Setter void tanpa
   // sessionId (engine global, seperti setBalance di atas).
   setCrossfeedStrength(strength: number): void;
+  setLoudnessStrength(value: number): void;
   setDitherEnabled(value: boolean): void;
   setRightDelayMs(value: number): void;
   setLeftDelayMs(value: number): void;

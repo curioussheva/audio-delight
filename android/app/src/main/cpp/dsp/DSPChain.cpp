@@ -7,6 +7,7 @@
 
 #include "ChannelUtilityNode.h"
 #include "DitherNode.h"
+#include "LoudnessNode.h"
 #include "convolution/IRLoader.h"
 #include "dynamics/LimiterNode.h"
 #include "filters/FilterNode.h"
@@ -246,6 +247,11 @@ void DSPChain::buildGraph() {
 
     mGraph.addNode(
         std::make_unique<EQNode>()
+    );
+
+    // LOUDNESS (2026-12-02): sesudah EQ, sebelum widener.
+    mGraph.addNode(
+        std::make_unique<LoudnessNode>()
     );
 
     // =========================================

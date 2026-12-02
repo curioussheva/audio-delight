@@ -495,6 +495,19 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeDitherEnabled(
     });
 }
 
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeLoudnessStrength(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeLoudnessStrength", [&] {
+
+    EngineManager::get()
+        .setLoudnessStrength(value);
+    });
+}
+
 // =====================================================
 // LIMITER
 // =====================================================

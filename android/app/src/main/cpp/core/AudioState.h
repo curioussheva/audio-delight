@@ -282,6 +282,17 @@ public:
         return mDitherEnabled.load(std::memory_order_acquire);
     }
 
+    inline void setLoudnessStrength(float value) {
+        mLoudnessStrength.store(
+            clampFinite(value, 0.0f, 1.0f, 0.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float loudnessStrength() const {
+        return mLoudnessStrength.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -923,6 +934,9 @@ private:
 
     std::atomic<bool>
         mDitherEnabled{false};
+
+    std::atomic<float>
+        mLoudnessStrength{0.0f};
 
     std::atomic<float>
         mStereoWidth{1.0f};

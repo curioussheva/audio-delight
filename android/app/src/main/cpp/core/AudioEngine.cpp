@@ -509,6 +509,13 @@ void AudioEngine::setDitherEnabled(
     mState.setDitherEnabled(value);
 }
 
+void AudioEngine::setLoudnessStrength(
+    float value
+) {
+
+    mState.setLoudnessStrength(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

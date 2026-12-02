@@ -10,6 +10,7 @@ import {
   formatLowPassHz,
   formatChannelDelayMs,
   CHANNEL_DELAY_MAX_MS,
+  formatLoudnessStrength,
   HIGH_PASS_MAX_HZ,
   LOW_PASS_MIN_HZ,
   LOW_PASS_MAX_HZ,
@@ -303,15 +304,35 @@ export const DspDynamicsCard = memo(() => {
   const disabled = useUtilityDisabled();
   const ditherEnabled = useEqualizerStore((s) => s.ditherEnabled);
   const setDitherEnabled = useEqualizerStore((s) => s.setDitherEnabled);
+  const loudnessStrength = useEqualizerStore((s) => s.loudnessStrength);
+  const setLoudnessStrength = useEqualizerStore(
+    (s) => s.setLoudnessStrength,
+  );
+  const flushUtilityDrag = useEqualizerStore((s) => s.flushUtilityDrag);
   const onDither = useCallback(
     (v: boolean) => setDitherEnabled(v),
     [setDitherEnabled],
+  );
+  const onLoudness = useCallback(
+    (v: number) => setLoudnessStrength(v),
+    [setLoudnessStrength],
   );
   return (
     <UtilityCard
       title="DINAMIKA"
       caption="Di luar preset. Dither TPDF 16-bit diterapkan paling akhir."
     >
+      <UtilitySliderRow
+        label="LOUDNESS COMPENSATION"
+        value={loudnessStrength}
+        formatted={formatLoudnessStrength(loudnessStrength)}
+        min={0}
+        max={1}
+        step={0.01}
+        disabled={disabled}
+        onChange={onLoudness}
+        onComplete={flushUtilityDrag}
+      />
       <UtilityToggleRow
         label="DITHER TPDF 16-BIT"
         value={ditherEnabled}

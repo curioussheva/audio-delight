@@ -1573,6 +1573,15 @@ void EngineManager::setDitherEnabled(
     );
 }
 
+void EngineManager::setLoudnessStrength(
+    float value
+) {
+
+    mEngine.setLoudnessStrength(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {

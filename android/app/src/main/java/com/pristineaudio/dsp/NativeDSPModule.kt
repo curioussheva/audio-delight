@@ -100,6 +100,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun setNativeEqEnabled(enabled: Boolean)
     private external fun setNativeBalance(balance: Float)
     private external fun setNativeCrossfeedStrength(strength: Float)
+    private external fun setNativeLoudnessStrength(value: Float)
     private external fun setNativeDitherEnabled(value: Boolean)
     private external fun setNativeRightDelayMs(value: Float)
     private external fun setNativeLeftDelayMs(value: Float)
@@ -514,6 +515,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         leftDelayMs: Double,
         rightDelayMs: Double,
         ditherEnabled: Boolean,
+        loudnessStrength: Double,
         gaplessEnabled: Boolean,
         sessionId: Double,
         promise: Promise,
@@ -566,6 +568,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeLeftDelayMs(leftDelayMs.toFloat())
             setNativeRightDelayMs(rightDelayMs.toFloat())
             setNativeDitherEnabled(ditherEnabled)
+            setNativeLoudnessStrength(loudnessStrength.toFloat())
             setNativeGaplessEnabled(gaplessEnabled)
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
@@ -629,6 +632,11 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setDitherEnabled(value: Boolean) {
         if (engineAvailable) setNativeDitherEnabled(value)
         else Log.w(TAG, "setDitherEnabled dibuang: engine native tidak tersedia")
+    }
+
+    override fun setLoudnessStrength(value: Double) {
+        if (engineAvailable) setNativeLoudnessStrength(value.toFloat())
+        else Log.w(TAG, "setLoudnessStrength dibuang: engine native tidak tersedia")
     }
 
     override fun setExclusiveMode(enabled: Boolean) {

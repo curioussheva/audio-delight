@@ -36,6 +36,7 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setBalance: jest.fn(),
     // Crossfeed: void di native (2026-12-01).
     setCrossfeedStrength: jest.fn(),
+    setLoudnessStrength: jest.fn(),
     setDitherEnabled: jest.fn(),
     setRightDelayMs: jest.fn(),
     setLeftDelayMs: jest.fn(),
@@ -399,6 +400,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0,
       0,
       false,
+      0,
       true,
       7,
     );
@@ -449,6 +451,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0,
       0,
       false,
+      0,
       true,
       7,
     );
@@ -544,6 +547,28 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
     await store.getState().setEQEnabled(true);
     expect(batch.mock.calls[0]).toContain(true);
     expect(native().setDitherEnabled).not.toHaveBeenCalled();
+  });
+
+  it("batch + rumus loudness compensation (2026-12-02)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setLoudnessStrength(0.5);
+    jest.clearAllMocks();
+    await store.getState().setEQEnabled(true);
+    expect(batch.mock.calls[0]).toContain(0.5);
+    expect(native().setLoudnessStrength).not.toHaveBeenCalled();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require("@/features/equalizer/store/equalizerStore");
+    expect(mod.loudnessCompensationDb(1, -12)).toEqual({
+      bassDb: 8,
+      trebleDb: 5,
+    });
+    expect(mod.loudnessCompensationDb(1, 0).bassDb).toBeCloseTo(8 / 3);
+    expect(mod.loudnessCompensationDb(1, 12)).toEqual({
+      bassDb: 0,
+      trebleDb: 0,
+    });
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -723,6 +748,7 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       0,
       0,
       false,
+      0,
       true,
       7,
     );

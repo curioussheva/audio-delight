@@ -175,6 +175,10 @@ public:
         float strength
     );
 
+    void setLoudnessStrength(
+        float value
+    );
+
     void setDitherEnabled(
         bool value
     );
