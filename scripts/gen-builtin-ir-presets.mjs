@@ -165,12 +165,14 @@ const header = `// src/features/convolver/data/builtinIrPresets.ts
 // Sumber: builtinIrPresets.json + data/ir/*.wav (file WAV IR verbatim).
 // Regenerasi: \`node scripts/gen-builtin-ir-presets.mjs\`.
 //
-// 7 preset ruang (gradasi kecil → besar) dari eedeidk/PulseAudio-IRSs
-// (lisensi CC0-1.0 — bebas pakai). DIKELUARKAN dari ronde ini: IR efek
-// (bass/clarity/Dolby/DTS — EQ/crossfeed/HRTF/reverb app sudah lebih
-// baik), pasangan Dolby Headphone (L)/(R) (efeknya bergantung beda L/R,
-// hancur di-downmix mono parser), dataset ASH-Listening-Set (lisensi
-// NOASSERTION + belum terverifikasi).
+// 4 preset ruang (gradasi kecil → besar) dari eedeidk/PulseAudio-IRSs
+// (lisensi CC0-1.0 — bebas pakai). DIHAPUS 2026-12-02 (audit noise):
+// DFX Concert Hall, Large Ambience, Very Large Ambience — kernel gema
+// (lonjakan −0,88 di 186 ms), bukan ruang. DIKELUARKAN dari ronde ini:
+// IR efek (bass/clarity/Dolby/DTS — EQ/crossfeed/HRTF/reverb app sudah
+// lebih baik), pasangan Dolby Headphone (L)/(R) (efeknya bergantung
+// beda L/R, hancur di-downmix mono parser), dataset ASH-Listening-Set
+// (lisensi NOASSERTION + belum terverifikasi).
 //
 // Data yang dibundel = byte WAV apa adanya (base64). Saat dipilih, JS
 // menulisnya ke documentDirectory/convolver/presets/<id>.wav lalu

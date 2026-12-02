@@ -160,7 +160,7 @@ describe("builtinIrPresets", () => {
     const index: IndexEntry[] = JSON.parse(
       readFileSync(join(DATA_DIR, "builtinIrPresets.json"), "utf-8"),
     );
-    expect(index.length).toBe(7);
+    expect(index.length).toBe(4);
     expect(BUILTIN_IR_PRESETS.map((p) => p.id)).toEqual(
       index.map((e) => e.id),
     );
@@ -215,9 +215,9 @@ describe("builtinIrPresets", () => {
 
     expect(
       findBuiltinIrPresetByPath(
-        "file:///doc/convolver/presets/builtin-ir-dfx-large-ambience.wav",
+        "file:///doc/convolver/presets/builtin-ir-phantom-room-live.wav",
       )?.id,
-    ).toBe("builtin-ir-dfx-large-ambience");
+    ).toBe("builtin-ir-phantom-room-live");
     // File custom (langsung di convolver/) tidak pernah cocok.
     expect(
       findBuiltinIrPresetByPath("file:///doc/convolver/Hall Besar.wav"),

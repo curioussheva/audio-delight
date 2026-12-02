@@ -193,14 +193,14 @@ describe("convolverStore selectBuiltinPreset", () => {
 
     const result = await store
       .getState()
-      .selectBuiltinPreset("builtin-ir-dfx-concert-hall");
+      .selectBuiltinPreset("builtin-ir-phantom-room-theater");
 
     expect(result).toEqual({ ok: true });
     expect(mockDeleteAsync).toHaveBeenCalledWith(
       "file:///doc/convolver/Hall Besar.wav",
       { idempotent: true },
     );
-    expect(store.getState().ir?.name).toBe("Concert Hall");
+    expect(store.getState().ir?.name).toBe("Phantom Room — Theater");
   });
 
   it("selectBuiltinPreset saat ON (opsi e) -> disable dulu, load, enable lagi, dalam urutan itu", async () => {
