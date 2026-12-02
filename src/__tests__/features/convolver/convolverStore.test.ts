@@ -122,6 +122,56 @@ describe("convolverStore", () => {
     expect(mockSetConvolverEnabled).toHaveBeenCalledWith(true, 7);
   });
 
+  it("loadIr saat ON (opsi e) -> disable dulu, load, enable lagi, dalam urutan itu", async () => {
+    const store = loadStore();
+    mockGetDocumentAsync.mockResolvedValue(pickedFile as any);
+    await store.getState().setConvolverEnabled(true);
+    jest.clearAllMocks();
+
+    const result = await store.getState().loadIr();
+
+    expect(result).toEqual({ ok: true });
+    // Urutan: disable (false) -> load native -> enable (true).
+    const toggleOrders = mockSetConvolverEnabled.mock.invocationCallOrder;
+    const loadOrder = mockLoadConvolverIr.mock.invocationCallOrder[0];
+    expect(mockSetConvolverEnabled).toHaveBeenNthCalledWith(1, false, 7);
+    expect(mockSetConvolverEnabled).toHaveBeenNthCalledWith(2, true, 7);
+    expect(toggleOrders[0]).toBeLessThan(loadOrder);
+    expect(loadOrder).toBeLessThan(toggleOrders[1]);
+    expect(store.getState().isConvolverEnabled).toBe(true);
+    expect(store.getState().ir?.name).toBe("Hall Besar.wav");
+  });
+
+  it("loadIr saat OFF -> tidak ada toggle tambahan", async () => {
+    const store = loadStore();
+    mockGetDocumentAsync.mockResolvedValue(pickedFile as any);
+
+    const result = await store.getState().loadIr();
+
+    expect(result).toEqual({ ok: true });
+    expect(mockSetConvolverEnabled).not.toHaveBeenCalled();
+    expect(store.getState().isConvolverEnabled).toBe(false);
+  });
+
+  it("loadIr gagal saat ON (opsi e) -> toggle kembali ON + IR lama dipertahankan", async () => {
+    const store = loadStore();
+    mockGetDocumentAsync.mockResolvedValue(pickedFile as any);
+    await store.getState().loadIr();
+    await store.getState().setConvolverEnabled(true);
+    jest.clearAllMocks();
+    mockLoadConvolverIr.mockResolvedValue(2);
+
+    const result = await store.getState().loadIr();
+
+    expect(result.ok).toBe(false);
+    // Disable dulu, load gagal, toggle dikembalikan ON.
+    expect(mockSetConvolverEnabled).toHaveBeenNthCalledWith(1, false, 7);
+    expect(mockSetConvolverEnabled).toHaveBeenNthCalledWith(2, true, 7);
+    expect(store.getState().isConvolverEnabled).toBe(true);
+    // Meta IR lama (bukan null) — kernel lama utuh di native.
+    expect(store.getState().ir?.name).toBe("Hall Besar.wav");
+  });
+
   it("loadIr dibatalkan user -> ok=false + canceled, native tidak dipanggil", async () => {
     const store = loadStore();
     const result = await store.getState().loadIr();

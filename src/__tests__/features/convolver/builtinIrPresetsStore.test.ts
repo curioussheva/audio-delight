@@ -202,4 +202,53 @@ describe("convolverStore selectBuiltinPreset", () => {
     );
     expect(store.getState().ir?.name).toBe("Concert Hall");
   });
+
+  it("selectBuiltinPreset saat ON (opsi e) -> disable dulu, load, enable lagi, dalam urutan itu", async () => {
+    const store = loadStore();
+    await store.getState().setConvolverEnabled(true);
+    jest.clearAllMocks();
+
+    const result = await store
+      .getState()
+      .selectBuiltinPreset("builtin-ir-phantom-room-studio");
+
+    expect(result).toEqual({ ok: true });
+    const toggleOrders = mockSetConvolverEnabled.mock.invocationCallOrder;
+    const loadOrder = mockLoadConvolverIr.mock.invocationCallOrder[0];
+    expect(mockSetConvolverEnabled).toHaveBeenNthCalledWith(1, false, 7);
+    expect(mockSetConvolverEnabled).toHaveBeenNthCalledWith(2, true, 7);
+    expect(toggleOrders[0]).toBeLessThan(loadOrder);
+    expect(loadOrder).toBeLessThan(toggleOrders[1]);
+    expect(store.getState().isConvolverEnabled).toBe(true);
+    expect(store.getState().ir?.name).toBe("Phantom Room — Studio");
+  });
+
+  it("selectBuiltinPreset gagal saat ON (opsi e) -> toggle kembali ON + IR tetap null", async () => {
+    const store = loadStore();
+    await store.getState().setConvolverEnabled(true);
+    jest.clearAllMocks();
+    mockLoadConvolverIr.mockResolvedValue(2);
+
+    const result = await store
+      .getState()
+      .selectBuiltinPreset("builtin-ir-phantom-room-studio");
+
+    expect(result.ok).toBe(false);
+    expect(mockSetConvolverEnabled).toHaveBeenNthCalledWith(1, false, 7);
+    expect(mockSetConvolverEnabled).toHaveBeenNthCalledWith(2, true, 7);
+    expect(store.getState().isConvolverEnabled).toBe(true);
+    expect(store.getState().ir).toBeNull();
+  });
+
+  it("selectBuiltinPreset saat OFF -> tidak ada toggle tambahan", async () => {
+    const store = loadStore();
+
+    const result = await store
+      .getState()
+      .selectBuiltinPreset("builtin-ir-phantom-room-studio");
+
+    expect(result).toEqual({ ok: true });
+    expect(mockSetConvolverEnabled).not.toHaveBeenCalled();
+    expect(store.getState().isConvolverEnabled).toBe(false);
+  });
 });

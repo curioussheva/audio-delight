@@ -54,6 +54,23 @@ export function resetConvolverIrLoaded(): void {
   irLoadedPath = null;
 }
 
+/**
+ * Jeda settle wet convolver sesudah disable (ms) — opsi (e).
+ *
+ * Fade wet one-pole `kSmooth=0,002` per sampel di audio thread:
+ * dari 1,0 ke 1e-4 butuh ln(1e4)/0,002 ≈ 4600 sampel ≈ 96 ms @48 kHz
+ * (≈104 ms @44,1 kHz). `await setConvolverEnabled` HANYA menjamin
+ * flag target diterapkan (pushDsp → promise native), BUKAN wet sudah
+ * 0 — fade-nya jalan di audio thread. Tanpa jeda, load bisa selesai
+ * sebelum wet settle dan install kernel baru menjatuhkan wet ke 0
+ * dalam satu sampel (klik). 150 ms = settle penuh + margin; latensi
+ * switch tetap wajar untuk satu tap user.
+ */
+const CONVOLVER_WET_SETTLE_MS = 150;
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
 export interface ConvolverStore {
   /** Convolver menyala. Default OFF. */
   isConvolverEnabled: boolean;
@@ -110,13 +127,43 @@ export const useConvolverStore = create<ConvolverStore>()(
   persist(
     (set, get) => {
       /**
+       * Opsi (e) — switch IR: matikan dulu bila sedang ON, baru load,
+       * lalu nyalakan lagi. Swap kernel di native membersihkan FDL +
+       * menjatuhkan wet ke 0 dalam satu sampel (installPendingKernel);
+       * tanpa disable dulu itu memotong ekor wet lama secara kasar
+       * (drop + burst sesudah switch, parah untuk kernel DFX yang
+       * lonjakannya di 186 ms). Disable + jeda settle membuat swap
+       * terjadi saat wet ≈ 0. Gagal load: kernel lama utuh di native
+       * (DSPChain memvalidasi sebelum menyimpan apa pun) + meta lama
+       * dipertahankan — toggle dikembalikan supaya IR lama tetap bunyi.
+       * Tadinya OFF: tetap OFF, tanpa toggle tambahan.
+       */
+      const activateIrFile = async (
+        destPath: string,
+        displayName: string,
+      ): Promise<{ ok: boolean; error?: string }> => {
+        const wasEnabled = get().isConvolverEnabled;
+        if (wasEnabled) {
+          await get().setConvolverEnabled(false);
+          await sleep(CONVOLVER_WET_SETTLE_MS);
+        }
+
+        const result = await loadIrFileIntoEngine(destPath, displayName);
+
+        if (wasEnabled) {
+          await get().setConvolverEnabled(true);
+        }
+        return result;
+      };
+
+      /**
        * Aktifkan file IR yang sudah ada di disk: muat ke native +
        * baca info + simpan meta. Dipakai loadIr (file custom) dan
        * selectBuiltinPreset (preset bawaan) — satu jalur, satu perilaku
        * gagal: load/info gagal -> hapus file tujuan + error (pola
        * loadIr lama, dipertahankan verbatim).
        */
-      const activateIrFile = async (
+      const loadIrFileIntoEngine = async (
         destPath: string,
         displayName: string,
       ): Promise<{ ok: boolean; error?: string }> => {
