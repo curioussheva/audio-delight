@@ -92,7 +92,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     // NativeDSPModule.cpp (lihat setNativeHrtfEnabled di atas).
     private external fun setNativeConvolverEnabled(enabled: Boolean)
     // Return status kLoad* ConvolverNode (0 = Ok, 1 = FileError,
-    // 2 = FormatError, 3 = TooLong, 4 = Silent, 5 = RateError).
+    // 2 = FormatError, 3 = TooLong, 4 = Silent, 5 = RateError, 6 = TooHot).
     private external fun nativeLoadConvolverIr(path: String): Int
     private external fun nativeClearConvolverIr()
     // IntArray 4 elemen: {loaded 0/1, sampleRateHz, taps, durationMs}.
@@ -368,7 +368,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     // Toggle sendiri, DI LUAR preset EQ — pola setHrtfEnabled.
     // loadConvolverIr resolve status kLoad* ConvolverNode (0 = Ok,
     // 1 = FileError, 2 = FormatError, 3 = TooLong, 4 = Silent,
-    // 5 = RateError); pemanggil WAJIB memeriksa.
+    // 5 = RateError, 6 = TooHot); pemanggil WAJIB memeriksa.
     override fun setConvolverEnabled(enabled: Boolean, sessionId: Double, promise: Promise) {
         val t0 = System.nanoTime()
         if (!engineAvailable) {
@@ -411,6 +411,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         if (!engineAvailable) {
             val empty = Arguments.createMap()
             empty.putBoolean("loaded", false)
+            empty.putBoolean("active", false)
             empty.putInt("sampleRateHz", 0)
             empty.putInt("taps", 0)
             empty.putInt("durationMs", 0)
@@ -423,6 +424,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             result.putInt("sampleRateHz", if (info.size > 1) info[1] else 0)
             result.putInt("taps", if (info.size > 2) info[2] else 0)
             result.putInt("durationMs", if (info.size > 3) info[3] else 0)
+            result.putBoolean("active", info.size > 4 && info[4] != 0)
             promise.resolve(result)
         } catch (e: Exception) {
             promise.reject("DSP_ERROR", e.message)

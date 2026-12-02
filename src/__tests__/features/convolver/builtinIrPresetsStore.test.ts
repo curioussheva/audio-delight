@@ -21,6 +21,7 @@ const mockLoadConvolverIr = jest.fn(async (_path: string) => 0);
 const mockClearConvolverIr = jest.fn(async () => true);
 const mockGetConvolverIrInfo = jest.fn(async () => ({
   loaded: true,
+  active: true,
   sampleRateHz: 48000,
   taps: 2400,
   durationMs: 50,
@@ -46,6 +47,7 @@ jest.mock("@/specs/NativeDSPModule", () => ({
     TooLong: 3,
     Silent: 4,
     RateError: 5,
+    TooHot: 6,
   },
 }));
 
@@ -93,6 +95,7 @@ describe("convolverStore selectBuiltinPreset", () => {
     mockLoadConvolverIr.mockResolvedValue(0);
     mockGetConvolverIrInfo.mockResolvedValue({
       loaded: true,
+      active: true,
       sampleRateHz: 48000,
       taps: 2400,
       durationMs: 50,

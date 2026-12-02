@@ -33,6 +33,14 @@ void DSPChain::prepare(
     int maxFrames
 ) {
 
+    // Rebuild graph tidak boleh balapan dengan load/clear/info IR:
+    // buildGraph menghancurkan node lama dan membaca master copy.
+    // Mutex ini tidak pernah diambil process() audio thread;
+    // lifecycle stream tetap yang memastikan prepare tidak jalan
+    // bersamaan dengan render graph lama.
+    std::lock_guard<std::mutex> lock(mConvolverMutex);
+
+    mPrepared = false;
     mSampleRate = sampleRate;
     mMaxFrames = maxFrames;
 
@@ -111,6 +119,8 @@ int DSPChain::loadConvolverIr(
     const std::string& path
 ) {
 
+    // Parse + validasi format/peak di LUAR mutex: file bisa besar
+    // dan prepare/reopen/info tidak perlu menunggu baca disk.
     WavIrData data;
     const IrLoadStatus status =
         IRLoader::loadWavMono(path, data);
@@ -118,80 +128,111 @@ int DSPChain::loadConvolverIr(
         return static_cast<int>(status);
     }
 
-    // Validasi panjang sesudah resample ke laju stream SAAT INI —
-    // sebelum menyimpan apa pun: gagal = IR lama dipertahankan.
-    const int outLen = static_cast<int>(
-        std::llround(
-            static_cast<double>(data.samples.size()) *
-            static_cast<double>(mSampleRate) /
-            static_cast<double>(data.sampleRateHz)
-        )
-    );
-    if (
-        outLen < 1 ||
-        outLen > UniformPartitionedConvolver::kMaxMultiKernelLength
-    ) {
-        return ConvolverNode::kLoadTooLong;
+    std::lock_guard<std::mutex> lock(mConvolverMutex);
+
+    // Graph sudah pernah di-prepare tetapi node convolver tidak
+    // ada (addNode gagal): kandidat tidak bisa menjadi kernel
+    // aktif pada graph ini. Tolak tanpa commit, jangan klaim Ok.
+    if (mPrepared && !mConvolver) {
+        return ConvolverNode::kLoadFormatError;
     }
 
-    mIrOriginal = data.samples;
+    // Siapkan kandidat L/R penuh pada laju stream SAAT INI sebelum
+    // menyentuh master copy, source node, atau slot pending.
+    // Terlalu panjang sesudah resample / resample gagal / FFT
+    // gagal = status jujur + IR lama utuh.
+    ConvolverNode::PreparedIrCandidate candidate;
+    const int candidateStatus =
+        ConvolverNode::prepareIrCandidate(
+            data.samples,
+            data.sampleRateHz,
+            mSampleRate,
+            candidate
+        );
+    if (candidateStatus != ConvolverNode::kLoadOk) {
+        return candidateStatus;
+    }
+
+    // Publish ke node hidup dulu. Sesudah publish berhasil, commit
+    // master copy hanya swap vector + tulis int/bool (noexcept),
+    // jadi tidak ada jendela metadata baru dengan kernel lama.
+    // Bila belum ada node (preload sebelum prepare pertama),
+    // kandidat yang sudah terbukti muat pada laju yang diketahui
+    // dibuang dan master copy saja yang di-commit; buildGraph +
+    // prepare berikutnya yang men-stage kernelnya.
+    if (mConvolver &&
+        !mConvolver->publishIrCandidate(std::move(candidate))) {
+        return ConvolverNode::kLoadFormatError;
+    }
+
+    std::swap(mIrOriginal, data.samples);
     mIrRateHz = data.sampleRateHz;
     mIrLoaded = true;
-
-    // Node sedang hidup: serahkan + stage kernel sekarang (live-safe
-    // — audio thread memasangnya di process() berikutnya). Bila belum
-    // ada node (sebelum prepare pertama), buildGraph yang akan
-    // menyerahkan IR ke node segar.
-    if (mConvolver) {
-        mConvolver->setIrSource(mIrOriginal, mIrRateHz);
-        mConvolver->stageKernelForRate(mSampleRate);
-    }
-
     return ConvolverNode::kLoadOk;
 }
 
 void DSPChain::clearConvolverIr() {
 
-    mIrOriginal.clear();
-    mIrRateHz = 0;
-    mIrLoaded = false;
+    std::lock_guard<std::mutex> lock(mConvolverMutex);
 
+    // Node dulu (batalkan pending + loaded/active false), baru
+    // master copy. Info menunggu mutex yang sama, jadi snapshot
+    // tidak pernah melihat separuh clear.
     if (mConvolver) {
         mConvolver->clearIr();
     }
+    mIrOriginal.clear();
+    mIrRateHz = 0;
+    mIrLoaded = false;
 }
 
-int DSPChain::convolverIrTaps() const {
+DSPChain::ConvolverIrInfo DSPChain::convolverIrInfo() const {
 
+    std::lock_guard<std::mutex> lock(mConvolverMutex);
+
+    ConvolverIrInfo info;
+    info.loaded = mIrLoaded;
+    info.sampleRateHz = mIrLoaded ? mIrRateHz : 0;
     if (
         !mIrLoaded ||
         mIrOriginal.empty() ||
         mIrRateHz <= 0 ||
         mSampleRate <= 0
     ) {
-        return 0;
+        return info;
     }
-    return static_cast<int>(
-        std::llround(
-            static_cast<double>(mIrOriginal.size()) *
-            static_cast<double>(mSampleRate) /
-            static_cast<double>(mIrRateHz)
-        )
+
+    const long long tapsWide = std::llround(
+        static_cast<double>(mIrOriginal.size()) *
+        static_cast<double>(mSampleRate) /
+        static_cast<double>(mIrRateHz)
     );
-}
+    const bool fits =
+        tapsWide >= 1 &&
+        tapsWide <=
+            UniformPartitionedConvolver::kMaxMultiKernelLength;
 
-int DSPChain::convolverIrDurationMs() const {
-
-    const int taps = convolverIrTaps();
-    if (taps <= 0 || mSampleRate <= 0) {
-        return 0;
+    // Node hidup adalah sumber kebenaran kernel aktif. Sebelum
+    // prepare pertama belum ada kernel fisik, jadi active berarti
+    // kandidat terbukti muat pada laju yang diketahui saat load.
+    // Graph prepared tanpa node tidak pernah active.
+    info.active =
+        fits &&
+        (mConvolver
+            ? mConvolver->kernelActive()
+            : !mPrepared);
+    if (!info.active) {
+        return info;
     }
-    return static_cast<int>(
+
+    info.taps = static_cast<int>(tapsWide);
+    info.durationMs = static_cast<int>(
         std::llround(
-            static_cast<double>(taps) * 1000.0 /
+            static_cast<double>(info.taps) * 1000.0 /
             static_cast<double>(mSampleRate)
         )
     );
+    return info;
 }
 
 // =====================================================
@@ -204,11 +245,13 @@ void DSPChain::buildGraph() {
     // CLEAR OLD GRAPH
     // =========================================
 
-    mGraph.clear();
-
-    // Node lama dihancurkan clear() — pointer live di-nol-kan dulu;
+    // Pointer live di-nol-kan SEBELUM node lama dihancurkan;
     // diisi lagi saat node convolver baru ditambahkan di bawah.
+    // (Seluruh buildGraph berjalan di bawah mConvolverMutex dari
+    // prepare(), jadi load/clear/info tidak bisa melihat pointer
+    // ini di tengah rebuild.)
     mConvolver = nullptr;
+    mGraph.clear();
 
     // =========================================
     // HEADPHONE CORRECTION STAGE

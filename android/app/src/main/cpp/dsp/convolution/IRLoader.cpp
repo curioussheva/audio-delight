@@ -245,6 +245,15 @@ IrLoadStatus IRLoader::loadWavMono(
         if (numChannels == 2) {
             mono *= 0.5f;
         }
+        // Peak dinilai pada kernel mono yang benar-benar akan
+        // dikonvolusi. Cek per frame juga menangkap jumlah stereo
+        // finite yang overflow menjadi Inf sebelum peak akhir.
+        if (
+            !std::isfinite(mono) ||
+            std::fabs(mono) > kMaxPeakAmplitude
+        ) {
+            return IrLoadStatus::TooHot;
+        }
         samples.push_back(mono);
         peak = std::fmax(peak, std::fabs(mono));
     }

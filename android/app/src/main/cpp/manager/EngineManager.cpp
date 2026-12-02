@@ -1381,6 +1381,11 @@ void EngineManager::clearConvolverIr() {
     mEngine.clearConvolverIr();
 }
 
+DSPChain::ConvolverIrInfo EngineManager::convolverIrInfo() const {
+
+    return mEngine.convolverIrInfo();
+}
+
 bool EngineManager::convolverIrLoaded() const {
 
     return mEngine.convolverIrLoaded();

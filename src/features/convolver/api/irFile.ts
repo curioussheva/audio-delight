@@ -69,6 +69,8 @@ export function convolverIrErrorMessage(status: number): string {
       return "IR sunyi (semua nol) — tidak ada yang bisa dikonvolusi.";
     case ConvolverIrStatus.RateError:
       return "Laju sampel IR di luar 8–192 kHz.";
+    case ConvolverIrStatus.TooHot:
+      return "Level IR terlalu panas — peak melebihi 16× full-scale (+24 dBFS); turunkan gain file IR.";
     default:
       return "Gagal memuat IR (status tidak dikenal).";
   }

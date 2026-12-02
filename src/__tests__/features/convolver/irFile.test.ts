@@ -19,6 +19,7 @@ jest.mock("@/specs/NativeDSPModule", () => ({
     TooLong: 3,
     Silent: 4,
     RateError: 5,
+  TooHot: 6,
   },
 }));
 
@@ -132,5 +133,9 @@ describe("saveIrFile (sanitize .irs)", () => {
 describe("convolverIrErrorMessage", () => {
   it("FormatError menyebut .wav/.irs", () => {
     expect(convolverIrErrorMessage(2)).toContain(".wav/.irs");
+  });
+
+  it("TooHot menyebut batas peak 16× full-scale", () => {
+    expect(convolverIrErrorMessage(6)).toContain("16× full-scale");
   });
 });

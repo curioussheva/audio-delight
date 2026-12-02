@@ -638,6 +638,11 @@ void AudioPipeline::clearConvolverIr() {
     mDSP.clearConvolverIr();
 }
 
+DSPChain::ConvolverIrInfo AudioPipeline::convolverIrInfo() const {
+
+    return mDSP.convolverIrInfo();
+}
+
 bool AudioPipeline::convolverIrLoaded() const {
 
     return mDSP.convolverIrLoaded();

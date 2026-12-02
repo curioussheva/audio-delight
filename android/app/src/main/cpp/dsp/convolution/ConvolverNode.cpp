@@ -62,8 +62,17 @@ void ConvolverNode::prepare(
     mTmpL.assign(static_cast<size_t>(mMaxFrames), 0.0f);
     mTmpR.assign(static_cast<size_t>(mMaxFrames), 0.0f);
 
-    mConvL.prepare(mSampleRate);
-    mConvR.prepare(mSampleRate);
+    {
+        // Install pending di dalam prepare kedua convolver harus
+        // terserialisasi terhadap publish/clear kandidat.
+        std::lock_guard<std::mutex> lock(mKernelPublishMutex);
+        mConvL.prepare(mSampleRate);
+        mConvR.prepare(mSampleRate);
+        mInstalledGeneration.store(
+            mIrGeneration.load(std::memory_order_acquire),
+            std::memory_order_release
+        );
+    }
 
     // Rebuild kernel dari IR asli untuk laju stream ini (ganti track
     // / reopen bisa membawa laju baru). Gagal (IR tidak muat sesudah
@@ -71,6 +80,7 @@ void ConvolverNode::prepare(
     // bukan bisu. IR asli tetap tersimpan — laju kembali normal,
     // prepare() berikut me-rebuild lagi.
     const bool staged = stageKernelForRate(mSampleRate);
+    (void)staged; // hanya dipakai LOGD (no-op di host)
     mSeenGeneration = -1;
 
     // Mulai dari wet 0: enable pertama selalu fade-in bersih.
@@ -106,6 +116,166 @@ void ConvolverNode::resetConvolvers() {
 }
 
 // =====================================================
+// KANDIDAT IR — PREPARE / PUBLISH TRANSAKSIONAL
+// =====================================================
+
+int ConvolverNode::prepareIrCandidate(
+    const std::vector<float>& samples,
+    int sampleRateHz,
+    int streamRateHz,
+    PreparedIrCandidate& out
+) {
+
+    if (samples.empty() || sampleRateHz <= 0) {
+        return kLoadFormatError;
+    }
+    for (float sample : samples) {
+        if (!std::isfinite(sample)) {
+            return kLoadFormatError;
+        }
+    }
+    if (streamRateHz <= 0 || streamRateHz > 768000) {
+        return kLoadRateError;
+    }
+
+    const long long outLenWide = std::llround(
+        static_cast<double>(samples.size()) *
+        static_cast<double>(streamRateHz) /
+        static_cast<double>(sampleRateHz)
+    );
+    if (
+        outLenWide < 1 ||
+        outLenWide >
+            UniformPartitionedConvolver::kMaxMultiKernelLength
+    ) {
+        return kLoadTooLong;
+    }
+    const int outLen = static_cast<int>(outLenWide);
+
+    PreparedIrCandidate candidate;
+    candidate.source = samples;
+    candidate.sampleRateHz = sampleRateHz;
+
+    std::vector<float> resampled(
+        static_cast<size_t>(outLen),
+        0.0f
+    );
+    if (sampleRateHz == streamRateHz) {
+        resampled = samples;
+    } else if (!resampleKernel(
+            samples.data(),
+            static_cast<int>(samples.size()),
+            sampleRateHz,
+            resampled.data(),
+            outLen,
+            streamRateHz
+        )
+    ) {
+        return kLoadFormatError;
+    }
+
+    // Kedua kanal disiapkan sampai tuntas SEBELUM publish. Kernel
+    // mono yang sama dipakai L/R, tetapi tiap convolver memiliki
+    // spektrumnya sendiri; kegagalan salah satu di sini berarti
+    // tidak ada slot pending yang disentuh.
+    if (
+        !UniformPartitionedConvolver::preparePartitionedKernel(
+            resampled.data(),
+            outLen,
+            candidate.left
+        ) ||
+        !UniformPartitionedConvolver::preparePartitionedKernel(
+            resampled.data(),
+            outLen,
+            candidate.right
+        )
+    ) {
+        return kLoadFormatError;
+    }
+
+    out = std::move(candidate);
+    return kLoadOk;
+}
+
+bool ConvolverNode::publishIrCandidate(
+    PreparedIrCandidate&& candidate
+) {
+
+    // Validasi kontrak kandidat SEBELUM lock/commit. Kandidat
+    // produksi selalu datang dari prepareIrCandidate(), tetapi API
+    // ini tidak boleh mengklaim aktif untuk kandidat kosong,
+    // parsial, atau L/R yang tidak sepasang.
+    if (
+        candidate.source.empty() ||
+        candidate.sampleRateHz <= 0 ||
+        !candidate.left.isValid() ||
+        !candidate.right.isValid() ||
+        candidate.left.partitions != candidate.right.partitions ||
+        candidate.left.length != candidate.right.length
+    ) {
+        return false;
+    }
+    for (float sample : candidate.source) {
+        if (!std::isfinite(sample)) {
+            return false;
+        }
+    }
+
+    PreparedIrCandidate retired;
+    {
+        std::lock_guard<std::mutex> publishLock(
+            mKernelPublishMutex
+        );
+        {
+            std::lock_guard<std::mutex> irLock(mIrMutex);
+            if (
+                candidate.checkSourceGeneration &&
+                candidate.expectedSourceGeneration !=
+                    mIrGeneration.load(std::memory_order_acquire)
+            ) {
+                return false;
+            }
+
+            // Publish berpasangan selagi audio thread tidak bisa
+            // memasang salah satu kanal (process hanya try-lock
+            // mutex yang sama). Sesudah titik ini tidak ada
+            // operasi yang bisa gagal: hanya swap vector/int dan
+            // store atomic.
+            const bool publishedL =
+                mConvL.publishPreparedPartitionedKernel(
+                    std::move(candidate.left)
+                );
+            const bool publishedR =
+                mConvR.publishPreparedPartitionedKernel(
+                    std::move(candidate.right)
+                );
+            if (!publishedL || !publishedR) {
+                // Tidak terjangkau sesudah validasi di atas; bila
+                // kontrak berubah, jangan klaim source/kernel aktif.
+                mKernelActive.store(
+                    false,
+                    std::memory_order_release
+                );
+                return false;
+            }
+
+            std::swap(mIrOriginal, candidate.source);
+            mIrRateHz = candidate.sampleRateHz;
+            mIrGeneration.fetch_add(
+                1,
+                std::memory_order_acq_rel
+            );
+            mIrLoaded.store(true, std::memory_order_release);
+            mKernelActive.store(true, std::memory_order_release);
+        }
+        retired = std::move(candidate);
+    }
+    // Buffer lama di `retired` dihancurkan di thread pemanggil,
+    // sesudah mutex publish dilepas.
+    return true;
+}
+
+// =====================================================
 // SET IR SOURCE
 // =====================================================
 
@@ -117,94 +287,75 @@ void ConvolverNode::setIrSource(
     std::lock_guard<std::mutex> lock(mIrMutex);
     mIrOriginal = samples;
     mIrRateHz = sampleRateHz;
+    mIrGeneration.fetch_add(1, std::memory_order_acq_rel);
     mIrLoaded.store(
         !samples.empty() && sampleRateHz > 0,
         std::memory_order_release
     );
+    // Source baru belum tentu usable pada laju stream ini; hanya
+    // stageKernelForRate() yang boleh menandai kernel aktif.
+    mKernelActive.store(false, std::memory_order_release);
 }
 
 // =====================================================
-// STAGE KERNEL
+// STAGE KERNEL DARI SOURCE TERSIMPAN
 // =====================================================
 
 bool ConvolverNode::stageKernelForRate(int streamRateHz) {
 
     std::vector<float> original;
     int originalRate = 0;
+    uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(mIrMutex);
+        generation =
+            mIrGeneration.load(std::memory_order_acquire);
         if (!mIrLoaded.load(std::memory_order_acquire)) {
-            return false;
+            original.clear();
+        } else {
+            original = mIrOriginal;
+            originalRate = mIrRateHz;
         }
-        original = mIrOriginal;
-        originalRate = mIrRateHz;
     }
 
-    if (
-        original.empty() ||
-        originalRate <= 0 ||
-        streamRateHz <= 0
-    ) {
-        return false;
-    }
-
-    const int outLen = static_cast<int>(
-        std::llround(
-            static_cast<double>(original.size()) *
-            static_cast<double>(streamRateHz) /
-            static_cast<double>(originalRate)
-        )
-    );
-    if (
-        outLen < 1 ||
-        outLen > UniformPartitionedConvolver::kMaxMultiKernelLength
-    ) {
+    PreparedIrCandidate candidate;
+    const int status = original.empty()
+        ? kLoadFormatError
+        : prepareIrCandidate(
+              original,
+              originalRate,
+              streamRateHz,
+              candidate
+          );
+    if (status != kLoadOk) {
+        // Source/master dipertahankan, tetapi jangan klaim kernel
+        // aktif pada laju ini dan jangan biarkan kandidat pending
+        // lama terpasang belakangan. Kernel aktif lama (bila ada)
+        // digerbangi mKernelActive=false di process().
+        std::lock_guard<std::mutex> publishLock(
+            mKernelPublishMutex
+        );
+        std::lock_guard<std::mutex> irLock(mIrMutex);
+        if (
+            generation ==
+            mIrGeneration.load(std::memory_order_acquire)
+        ) {
+            mConvL.clearPendingKernel();
+            mConvR.clearPendingKernel();
+            mKernelActive.store(false, std::memory_order_release);
+        }
         LOGD(
-            "stageKernelForRate: rate %d butuh %d tap (maks %d) — "
-            "node inert",
+            "stageKernelForRate: rate %d gagal status %d — "
+            "kernel inert, source dipertahankan",
             streamRateHz,
-            outLen,
-            UniformPartitionedConvolver::kMaxMultiKernelLength
+            status
         );
         return false;
     }
 
-    std::vector<float> resampled(
-        static_cast<size_t>(outLen),
-        0.0f
-    );
-    if (originalRate == streamRateHz) {
-        resampled = original;
-    } else if (!resampleKernel(
-            original.data(),
-            static_cast<int>(original.size()),
-            originalRate,
-            resampled.data(),
-            outLen,
-            streamRateHz
-        )
-    ) {
-        return false;
-    }
-
-    // Stage ke kedua kanal (live-safe: FFT di thread ini, pasang di
-    // process() berikutnya). Satu kanal gagal = anggap gagal — state
-    // lama dipertahankan di kanal yang belum tersentuh.
-    if (!mConvL.setKernelPartitioned(
-            resampled.data(),
-            outLen
-        )
-    ) {
-        return false;
-    }
-    if (!mConvR.setKernelPartitioned(
-            resampled.data(),
-            outLen
-        )
-    ) {
-        return false;
-    }
-    return true;
+    candidate.expectedSourceGeneration = generation;
+    candidate.checkSourceGeneration = true;
+    return publishIrCandidate(std::move(candidate));
 }
 
 // =====================================================
@@ -269,10 +420,19 @@ bool ConvolverNode::resampleKernel(
 
 void ConvolverNode::clearIr() {
 
+    // Urutan lock sama dengan publish: publish -> mIrMutex.
+    // Pending dibatalkan selagi audio thread tidak bisa memasang
+    // pasangan kernel; kernel aktif dibiarkan untuk fade-out.
+    std::lock_guard<std::mutex> publishLock(mKernelPublishMutex);
+    mConvL.clearPendingKernel();
+    mConvR.clearPendingKernel();
+
     std::lock_guard<std::mutex> lock(mIrMutex);
     mIrOriginal.clear();
     mIrRateHz = 0;
+    mIrGeneration.fetch_add(1, std::memory_order_acq_rel);
     mIrLoaded.store(false, std::memory_order_release);
+    mKernelActive.store(false, std::memory_order_release);
 }
 
 // =====================================================
@@ -313,13 +473,24 @@ void ConvolverNode::process(
         return;
     }
 
-    // Pasang kernel yang diumumkan setKernelPartitioned SEBELUM
-    // membaca generasi di bawah — kalau tidak, generasi baru
-    // terlihat satu panggilan terlambat dan wet yang sudah settle
-    // ditenggelamkan lagi tanpa sebab (lihat installPendingKernel
-    // di header convolver).
-    mConvL.installPendingKernel();
-    mConvR.installPendingKernel();
+    // Pasang pasangan kernel pending SEBELUM membaca generasi di
+    // bawah — kalau tidak, generasi baru terlihat satu panggilan
+    // terlambat dan wet yang sudah settle ditenggelamkan lagi
+    // tanpa sebab. Hanya try-lock: bila publish/clear sedang
+    // berjalan, pending dipasang pada buffer berikutnya dan gate
+    // generasi di bawah menenggelamkan wet buffer ini. Audio thread
+    // tidak pernah menunggu FFT/resample/load.
+    if (mKernelPublishMutex.try_lock()) {
+        const bool installedL = mConvL.installPendingKernel();
+        const bool installedR = mConvR.installPendingKernel();
+        if (installedL && installedR) {
+            mInstalledGeneration.store(
+                mIrGeneration.load(std::memory_order_acquire),
+                std::memory_order_release
+            );
+        }
+        mKernelPublishMutex.unlock();
+    }
 
     // Swap kernel terdeteksi (IR baru terpasang): tenggelamkan wet
     // potongan ekor kernel lama. Generasi awal -1 supaya kernel
@@ -334,9 +505,26 @@ void ConvolverNode::process(
     // Target efektif dibaca tiap buffer (bukan hanya di applyConfig):
     // clearIr() dari thread UI tidak memanggil applyConfig — tanpa
     // ini, IR yang sudah dihapus tetap berbunyi sampai ada perubahan
-    // config lain. mIrLoaded atomic, jadi aman dibaca audio thread.
+    // config lain. mIrLoaded/mKernelActive atomic, jadi aman
+    // dibaca audio thread. Kernel inert sesudah ganti laju tidak
+    // boleh berbunyi hanya karena master IR masih tersimpan.
+    const bool kernelInstalled =
+        mInstalledGeneration.load(std::memory_order_acquire) ==
+        mIrGeneration.load(std::memory_order_acquire);
     const bool irLive =
-        mIrLoaded.load(std::memory_order_acquire);
+        mIrLoaded.load(std::memory_order_acquire) &&
+        mKernelActive.load(std::memory_order_acquire) &&
+        kernelInstalled;
+    if (
+        mIrLoaded.load(std::memory_order_acquire) &&
+        mKernelActive.load(std::memory_order_acquire) &&
+        !kernelInstalled
+    ) {
+        // Kernel baru sudah dipublish tetapi belum terpasang
+        // (try-lock gagal): jangan bunyikan kernel lama seolah
+        // kernel baru, termasuk ekor fade-nya.
+        mWetCurrent = 0.0f;
+    }
     const float target =
         (mEnabledTarget && irLive)
             ? std::clamp(mWetMixTarget, 0.0f, 1.0f)
@@ -363,8 +551,10 @@ void ConvolverNode::process(
         // penjumlahannya tetap selaras waktu. Tanpa kernel (belum
         // ada IR / rebuild gagal): process() convolver = passthrough,
         // jadi campuran di bawah = dry apa adanya.
-        mConvL.process(left + offset, mTmpL.data(), n);
-        mConvR.process(right + offset, mTmpR.data(), n);
+        // Auto-install per kanal dimatikan: pasangan pending hanya
+        // dipasang bersama di awal process() node ini.
+        mConvL.process(left + offset, mTmpL.data(), n, false);
+        mConvR.process(right + offset, mTmpR.data(), n, false);
 
         for (int i = 0; i < n; ++i) {
             // Haluskan wet one-pole (pola GainNode/ReverbNode/HRTFNode):

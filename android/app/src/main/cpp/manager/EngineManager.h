@@ -213,6 +213,8 @@ public:
     void setConvolverEnabled(bool enabled);
     int loadConvolverIr(const std::string& path);
     void clearConvolverIr();
+    // Snapshot info dalam satu pengambilan mutex DSPChain.
+    DSPChain::ConvolverIrInfo convolverIrInfo() const;
     bool convolverIrLoaded() const;
     int convolverIrSampleRateHz() const;
     int convolverIrTaps() const;

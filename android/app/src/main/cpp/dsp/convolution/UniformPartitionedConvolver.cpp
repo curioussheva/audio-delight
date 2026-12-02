@@ -65,13 +65,13 @@ UniformPartitionedConvolver::UniformPartitionedConvolver()
 // =====================================================
 // HITUNG SPEKTRUM PARTISI
 // =====================================================
-// Scratch LOKAL (bukan member): fungsi ini dipanggil dari
-// setKernelPartitioned() yang boleh jalan saat audio thread sedang
-// memakai mBlockIn/mBlockSpec di processBlock() — scratch member
-// akan teracak. Alokasi di sini terjadi di thread pemanggil, bukan
-// audio thread.
+// Scratch blok LOKAL dan FFTPlan eksplisit: jalur kandidat IR
+// memakai plan lokal, jadi scratch FFT audio thread (mFft) tidak
+// pernah disentuh thread pemanggil. Alokasi di sini terjadi di
+// thread pemanggil, bukan audio thread.
 
 bool UniformPartitionedConvolver::computeSpectra(
+    FFTPlan& fft,
     const float* kernel,
     int length,
     std::vector<std::vector<Complex>>& spectra,
@@ -116,7 +116,7 @@ bool UniformPartitionedConvolver::computeSpectra(
             blockIn.begin()
         );
 
-        mFft.forward(
+        fft.forward(
             blockIn.data(),
             spectra[static_cast<size_t>(p)].data()
         );
@@ -148,6 +148,7 @@ bool UniformPartitionedConvolver::setKernel(
     int partitions = 0;
     int outLength = 0;
     if (!computeSpectra(
+            mFft,
             kernel,
             length,
             spectra,
@@ -185,12 +186,13 @@ bool UniformPartitionedConvolver::setKernel(
 }
 
 // =====================================================
-// SET KERNEL — MULTI-PARTISI (convolver IR, live-safe)
+// KERNEL MULTI-PARTISI — PREPARE / PUBLISH (convolver IR)
 // =====================================================
 
-bool UniformPartitionedConvolver::setKernelPartitioned(
+bool UniformPartitionedConvolver::preparePartitionedKernel(
     const float* kernel,
-    int length
+    int length,
+    PreparedPartitionedKernel& out
 ) {
 
     if (
@@ -201,50 +203,119 @@ bool UniformPartitionedConvolver::setKernelPartitioned(
         return false;
     }
 
-    std::vector<std::vector<Complex>> spectra;
-    int partitions = 0;
-    int outLength = 0;
+    PreparedPartitionedKernel prepared;
+    // FFTPlan lokal: scratch-nya milik thread pemanggil. Memakai
+    // mFft di sini akan balapan dengan processBlock() audio thread
+    // yang memakai scratch plan yang sama.
+    FFTPlan fft(kFftSize);
     if (!computeSpectra(
+            fft,
             kernel,
             length,
-            spectra,
-            partitions,
-            outLength
+            prepared.spectra,
+            prepared.partitions,
+            prepared.length
         )
     ) {
         return false;
     }
 
-    // Slot staging = yang TIDAK aktif. Audio thread hanya membaca
-    // slot aktif, jadi menulis slot ini aman kapan pun. Bila ada
-    // kernel yang masih pending di slot yang sama, ia tertimpa —
-    // benar: yang terbaru yang berlaku.
-    const int stagingSlot = 1 - mActiveSlot;
-    mKernelSpectra[stagingSlot] = std::move(spectra);
-    mNumPartitions[stagingSlot] = partitions;
-    mKernelLength[stagingSlot] = outLength;
-
-    // FDL untuk kernel baru disiapkan DI SINI (thread pemanggil)
-    // bila partisi baru melebihi FDL aktif — swap nanti hanya
-    // mem-move (tanpa alokasi di audio thread). Bila P baru <=
-    // ukuran FDL aktif, FDL lama dipakai ulang (di-nol-kan saat
-    // reset di install).
-    // mFdl TIDAK dibaca di sini: ukurannya bisa berubah di audio
-    // thread (installPendingKernel) — baca itu dari thread ini
-    // adalah data race. Selalu siapkan staged FDL; install yang
-    // memutuskan memakainya atau tidak.
-    mStagedFdl.assign(
-        static_cast<size_t>(partitions),
+    // FDL kernel baru disiapkan sekarang (thread pemanggil), jadi
+    // install di audio thread hanya menukar vector. Selalu siapkan
+    // FDL baru: membaca ukuran mFdl aktif dari thread ini akan
+    // balapan dengan installPendingKernel().
+    prepared.stagedFdl.assign(
+        static_cast<size_t>(prepared.partitions),
         std::vector<Complex>(
             static_cast<size_t>(kFftSize),
             Complex(0.0f, 0.0f)
         )
     );
 
+    out = std::move(prepared);
+    return true;
+}
+
+bool UniformPartitionedConvolver::PreparedPartitionedKernel::
+    isValid() const noexcept {
+
+    if (
+        partitions <= 0 ||
+        partitions > kMaxPartitions ||
+        length <= 0 ||
+        length > kMaxMultiKernelLength ||
+        partitions !=
+            (length + kBlockSize - 1) / kBlockSize ||
+        spectra.size() != static_cast<size_t>(partitions) ||
+        stagedFdl.size() != static_cast<size_t>(partitions)
+    ) {
+        return false;
+    }
+    for (int i = 0; i < partitions; ++i) {
+        const auto& spectrum = spectra[static_cast<size_t>(i)];
+        const auto& fdl = stagedFdl[static_cast<size_t>(i)];
+        if (
+            spectrum.size() != static_cast<size_t>(kFftSize) ||
+            fdl.size() != static_cast<size_t>(kFftSize)
+        ) {
+            return false;
+        }
+        for (const Complex& bin : spectrum) {
+            if (
+                !std::isfinite(bin.real()) ||
+                !std::isfinite(bin.imag())
+            ) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool UniformPartitionedConvolver::publishPreparedPartitionedKernel(
+    PreparedPartitionedKernel&& prepared
+) noexcept {
+
+    if (!prepared.isValid()) {
+        return false;
+    }
+
+    // Slot staging = yang TIDAK aktif. Pemanggil menserialisasi
+    // publish ini terhadap installPendingKernel() (lihat header),
+    // jadi mActiveSlot stabil selama fungsi ini berjalan dan slot
+    // pending lama tidak ditimpa selagi dipasang audio thread.
+    // Tukar (bukan move-assign) supaya buffer lama berpindah ke
+    // `prepared` dan dihancurkan di thread pemanggil.
+    const int stagingSlot = 1 - mActiveSlot;
+    std::swap(mKernelSpectra[stagingSlot], prepared.spectra);
+    std::swap(mStagedFdl, prepared.stagedFdl);
+    mNumPartitions[stagingSlot] = prepared.partitions;
+    mKernelLength[stagingSlot] = prepared.length;
+
     // Umumkan TERAKHIR, release: semua tulisan di atas terlihat
     // audio thread sesudah acquire di installPendingKernel().
     mPendingSlot.store(stagingSlot, std::memory_order_release);
     return true;
+}
+
+bool UniformPartitionedConvolver::setKernelPartitioned(
+    const float* kernel,
+    int length
+) {
+
+    PreparedPartitionedKernel prepared;
+    if (!preparePartitionedKernel(kernel, length, prepared)) {
+        return false;
+    }
+    return publishPreparedPartitionedKernel(std::move(prepared));
+}
+
+void UniformPartitionedConvolver::clearPendingKernel() noexcept {
+
+    mPendingSlot.store(-1, std::memory_order_release);
+    // Buffer staged dibuang di thread pemanggil (clear/prepare),
+    // bukan audio thread.
+    mStagedFdl.clear();
 }
 
 // =====================================================
@@ -263,7 +334,11 @@ bool UniformPartitionedConvolver::installPendingKernel() {
 
     mActiveSlot = pending;
     if (!mStagedFdl.empty()) {
-        mFdl = std::move(mStagedFdl);
+        // Tukar, bukan move-assign: FDL lama berpindah ke slot
+        // staged dan baru dihancurkan thread pemanggil pada
+        // publish/clear berikutnya — audio thread tidak
+        // mendealokasi buffer besar di sini.
+        std::swap(mFdl, mStagedFdl);
     }
 
     // State kernel lama tidak berlaku untuk kernel baru: tail
@@ -441,19 +516,24 @@ void UniformPartitionedConvolver::processBlock() {
 void UniformPartitionedConvolver::process(
     const float* input,
     float* output,
-    int frames
+    int frames,
+    bool installPending
 ) {
 
     if (!input || !output || frames <= 0) {
         return;
     }
 
-    // Pasang kernel yang diumumkan setKernelPartitioned — HARUS
-    // sebelum cek mReady: IR pertama yang dimuat saat engine sudah
-    // jalan tidak akan pernah terpasang bila cek ini mendahului.
-    // Swap hanya membersihkan tail + FDL (FIFO dipertahankan —
-    // lihat installPendingKernel), jadi tidak ada sampel hilang.
-    installPendingKernel();
+    // Pasang kernel pending — HARUS sebelum cek mReady: IR pertama
+    // yang dimuat saat engine sudah jalan tidak akan pernah
+    // terpasang bila cek ini mendahului. Swap hanya membersihkan
+    // tail + FDL (FIFO dipertahankan — lihat
+    // installPendingKernel), jadi tidak ada sampel hilang.
+    // ConvolverNode mematikan auto-install ini karena ia memasang
+    // pasangan L/R sendiri di bawah mutex publish.
+    if (installPending) {
+        installPendingKernel();
+    }
 
     // Belum ada kernel: passthrough (jangan membisukan audio karena
     // salah konfigurasi — HRTFNode yang bertugas tidak mengaktifkan

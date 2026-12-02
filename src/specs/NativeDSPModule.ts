@@ -118,6 +118,9 @@ export interface Spec extends TurboModule {
   clearConvolverIr(): Promise<boolean>;
   getConvolverIrInfo(): Promise<{
     loaded: boolean;
+    // false + loaded=true = master IR tersimpan tetapi inert pada
+    // laju stream saat ini (taps/durationMs 0), bukan kernel aktif.
+    active: boolean;
     sampleRateHz: number;
     taps: number;
     durationMs: number;
@@ -290,6 +293,7 @@ export const ConvolverIrStatus = {
   TooLong: 3,
   Silent: 4,
   RateError: 5,
+  TooHot: 6,
 } as const;
 
 /** Tipe nilai enum di atas - untuk pemakaian JS/TS, BUKAN di signature spec. */

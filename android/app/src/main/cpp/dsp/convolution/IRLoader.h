@@ -20,6 +20,10 @@
 //   - Durasi mentah maks 10 detik — lebih panjang ditolak (bukan
 //     dipotong diam-diam). Batas tap sesudah resample (98.304 tap,
 //     ~2 dtk) ditegakkan ConvolverNode, bukan di sini.
+//   - Peak mono sesudah mix maks 16x full-scale (+24 dBFS). IR
+//     float yang lebih panas ditolak TooHot, TIDAK dinormalisasi
+//     diam-diam: nilai finite raksasa bisa overflow FFT/konvolusi
+//     menjadi Inf/NaN dan meracuni convolver berulang.
 //
 // Status dikembalikan eksplisit (bukan vector kosong yang ambigu):
 // pemanggil WAJIB memeriksa dan memberi tahu user — angka status
@@ -58,6 +62,9 @@ enum class IrLoadStatus : int {
     Silent = 4,
     // Laju sampel di luar 8.000–192.000 Hz.
     RateError = 5,
+    // Peak mono melebihi kMaxPeakAmplitude (IR float terlalu
+    // panas). Tidak dinormalisasi diam-diam.
+    TooHot = 6,
 };
 
 class IRLoader {
@@ -76,6 +83,11 @@ public:
     static constexpr int kMaxSampleRateHz = 192000;
     // Durasi mentah maksimum: 10 detik (dalam sampel, di laju file).
     static constexpr int kMaxRawDurationSec = 10;
+    // Batas peak mono sesudah mix stereo: 16x full-scale
+    // (+24 dBFS). Jauh di atas IR bundel (peak < 0,9) dan IR
+    // custom wajar, tetapi cukup rendah untuk mencegah overflow
+    // FFT/konvolusi dari float finite raksasa.
+    static constexpr float kMaxPeakAmplitude = 16.0f;
 };
 
 } // namespace pristine

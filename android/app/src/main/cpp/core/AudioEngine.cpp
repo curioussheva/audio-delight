@@ -661,6 +661,11 @@ void AudioEngine::clearConvolverIr() {
     mPipeline.clearConvolverIr();
 }
 
+DSPChain::ConvolverIrInfo AudioEngine::convolverIrInfo() const {
+
+    return mPipeline.convolverIrInfo();
+}
+
 bool AudioEngine::convolverIrLoaded() const {
 
     return mPipeline.convolverIrLoaded();

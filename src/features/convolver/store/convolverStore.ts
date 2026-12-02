@@ -71,6 +71,9 @@ const CONVOLVER_WET_SETTLE_MS = 150;
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+const CONVOLVER_IR_INERT_ERROR =
+  "IR tersimpan tetapi tidak aktif pada laju stream saat ini — IR terlalu panjang sesudah resample.";
+
 export interface ConvolverStore {
   /** Convolver menyala. Default OFF. */
   isConvolverEnabled: boolean;
@@ -138,6 +141,34 @@ export const useConvolverStore = create<ConvolverStore>()(
        * dipertahankan — toggle dikembalikan supaya IR lama tetap bunyi.
        * Tadinya OFF: tetap OFF, tanpa toggle tambahan.
        */
+      const refreshIrInfo = async (): Promise<boolean> => {
+        const ir = get().ir;
+        if (!ir) {
+          return false;
+        }
+        try {
+          const info = await NativeDSPModule.getConvolverIrInfo();
+          if (!info.loaded) {
+            irLoadedPath = null;
+            return false;
+          }
+          const active = info.active && info.taps > 0;
+          set({
+            ir: {
+              ...ir,
+              sampleRateHz: info.sampleRateHz,
+              taps: info.taps,
+              durationMs: info.durationMs,
+            },
+            lastError: active ? null : CONVOLVER_IR_INERT_ERROR,
+          });
+          return true;
+        } catch (e) {
+          console.error("[Convolver Store] getConvolverIrInfo gagal:", e);
+          return false;
+        }
+      };
+
       const activateIrFile = async (
         destPath: string,
         displayName: string,
@@ -199,7 +230,18 @@ export const useConvolverStore = create<ConvolverStore>()(
           return { ok: false, error };
         }
 
-        // Sukses: hapus file IR lama (bila beda path), lalu simpan meta.
+        if (!info.loaded) {
+          const error = "IR tidak terdaftar di engine.";
+          set({ lastError: error });
+          return { ok: false, error };
+        }
+
+        // Native master copy sudah berganti pada load Ok, termasuk
+        // bila laju stream berubah sebelum info dibaca dan kernel
+        // menjadi inert. Commit meta apa adanya (taps/durasi 0),
+        // hapus file lama, tetapi laporkan tidak aktif secara
+        // eksplisit — jangan klaim sukses penuh.
+        const active = info.active && info.taps > 0;
         const oldPath = get().ir?.path;
         if (oldPath && oldPath !== destPath) {
           await deleteIrFile(oldPath);
@@ -212,11 +254,13 @@ export const useConvolverStore = create<ConvolverStore>()(
             taps: info.taps,
             durationMs: info.durationMs,
           },
-          lastError: null,
+          lastError: active ? null : CONVOLVER_IR_INERT_ERROR,
         });
         // Baru saja dimuat ke native lewat loadConvolverIr di atas.
         irLoadedPath = destPath;
-        return { ok: true };
+        return active
+          ? { ok: true }
+          : { ok: false, error: CONVOLVER_IR_INERT_ERROR };
       };
 
       return {
@@ -301,7 +345,14 @@ export const useConvolverStore = create<ConvolverStore>()(
           // EQ-20: IR yang sama sudah dimuat di engine ini — jangan
           // decode + upload ulang tiap apply (5 trigger applyAll).
           if (ir.path === irLoadedPath) {
-            return;
+            // Jangan load ulang, tetapi refresh snapshot: reopen /
+            // ganti laju bisa membuat IR inert atau aktif lagi dan
+            // meta tap/durasi lama tidak boleh terus diklaim.
+            if (await refreshIrInfo()) {
+              return;
+            }
+            // Native ternyata tidak lagi memegang IR ini: muat
+            // ulang di bawah.
           }
           try {
             const status = await NativeDSPModule.loadConvolverIr(
@@ -318,6 +369,7 @@ export const useConvolverStore = create<ConvolverStore>()(
               set({ ir: null });
             } else {
               irLoadedPath = ir.path;
+              await refreshIrInfo();
             }
           } catch (e) {
             console.error("[Convolver Store] restore load gagal:", e);

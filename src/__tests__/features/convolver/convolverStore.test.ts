@@ -20,6 +20,7 @@ const mockLoadConvolverIr = jest.fn(async (_path: string) => 0);
 const mockClearConvolverIr = jest.fn(async () => true);
 const mockGetConvolverIrInfo = jest.fn(async () => ({
   loaded: true,
+  active: true,
   sampleRateHz: 48000,
   taps: 48000,
   durationMs: 1000,
@@ -45,6 +46,7 @@ jest.mock("@/specs/NativeDSPModule", () => ({
     TooLong: 3,
     Silent: 4,
     RateError: 5,
+    TooHot: 6,
   },
 }));
 
@@ -101,6 +103,7 @@ describe("convolverStore", () => {
     mockLoadConvolverIr.mockResolvedValue(0);
     mockGetConvolverIrInfo.mockResolvedValue({
       loaded: true,
+      active: true,
       sampleRateHz: 48000,
       taps: 48000,
       durationMs: 1000,
@@ -379,5 +382,44 @@ describe("convolverStore", () => {
     await store.getState().preloadConvolverIr();
     expect(mockLoadConvolverIr).not.toHaveBeenCalled();
     expect(mockSetConvolverEnabled).not.toHaveBeenCalled();
+  });
+
+  it("info loaded tetapi inert -> meta taps 0 + error eksplisit, bukan sukses", async () => {
+    const store = loadStore();
+    mockGetDocumentAsync.mockResolvedValue(pickedFile as any);
+    mockGetConvolverIrInfo.mockResolvedValue({
+      loaded: true,
+      active: false,
+      sampleRateHz: 48000,
+      taps: 0,
+      durationMs: 0,
+    });
+
+    const result = await store.getState().loadIr();
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("tidak aktif");
+    expect(store.getState().ir?.taps).toBe(0);
+    expect(store.getState().lastError).toContain("tidak aktif");
+  });
+
+  it("preload IR yang sama me-refresh status inert tanpa load ulang", async () => {
+    const store = loadStore();
+    mockGetDocumentAsync.mockResolvedValue(pickedFile as any);
+    await store.getState().loadIr();
+    jest.clearAllMocks();
+    mockGetConvolverIrInfo.mockResolvedValue({
+      loaded: true,
+      active: false,
+      sampleRateHz: 48000,
+      taps: 0,
+      durationMs: 0,
+    });
+
+    await store.getState().preloadConvolverIr();
+
+    expect(mockLoadConvolverIr).not.toHaveBeenCalled();
+    expect(store.getState().ir?.taps).toBe(0);
+    expect(store.getState().lastError).toContain("tidak aktif");
   });
 });

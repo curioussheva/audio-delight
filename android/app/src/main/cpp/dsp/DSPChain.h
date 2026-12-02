@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -51,18 +52,25 @@ public:
     // CONVOLVER — IMPULSE RESPONSE (2026-11-20)
     // =================================================
     //
-    // IR tinggal DI SINI (master copy), bukan di node: prepare()
-    // membangun ulang graph dengan node BARU, jadi node sendiri tidak
-    // bisa jadi satu-satunya pemilik original. buildGraph()
-    // menyerahkan original ke node segar (setIrSource); node
-    // me-rebuild kernel di prepare() untuk laju stream saat itu.
+    // IR tinggal DI SINI (master copy), bukan hanya di node:
+    // prepare() membangun ulang graph dengan node BARU, jadi node
+    // sendiri tidak bisa jadi satu-satunya pemilik original.
+    // buildGraph() menyerahkan original ke node segar
+    // (setIrSource); node me-rebuild kernel di prepare() untuk
+    // laju stream saat itu.
     //
-    // loadConvolverIr() dipanggil dari thread JNI/UI (bukan audio
-    // thread): parse WAV + validasi panjang + stage kernel ke node
-    // yang sedang hidup (bila ada — live-safe lewat
-    // setKernelPartitioned). Return status kLoad* ConvolverNode
-    // (angka sama dengan IrLoadStatus / ConvolverIrStatus JS).
-    // Gagal = IR lama dipertahankan.
+    // mConvolverMutex menserialisasi prepare()/buildGraph()
+    // terhadap load/clear/info IR. Parse file terjadi DI LUAR
+    // mutex; yang dikunci hanya validasi laju saat ini, persiapan
+    // kandidat kernel, publish, dan commit master copy. Audio
+    // process() TIDAK mengambil mutex ini.
+    //
+    // loadConvolverIr() transaksional: kandidat L/R disiapkan
+    // penuh dulu, dipublish berpasangan ke node hidup, baru master
+    // copy diganti. Gagal di titik mana pun sebelum publish =
+    // IR lama + metadata lama + kernel lama dipertahankan.
+    // Return status kLoad* ConvolverNode (angka sama dengan
+    // IrLoadStatus / ConvolverIrStatus JS).
     int loadConvolverIr(
         const std::string& path
     );
@@ -72,20 +80,38 @@ public:
     // filenya dari rantai.
     void clearConvolverIr();
 
+    // Snapshot info IR dalam SATU pengambilan mutex, supaya
+    // loaded/rate/taps/duration tidak tercampur dari dua load
+    // berbeda. loaded = master copy tersimpan; active = kernel
+    // usable pada laju stream saat ini (atau, sebelum prepare
+    // pertama, kandidat muat pada laju yang diketahui). Bila
+    // loaded tetapi tidak active, taps/durationMs = 0: IR inert
+    // tidak diklaim sebagai kernel yang sedang berbunyi.
+    struct ConvolverIrInfo {
+        bool loaded = false;
+        bool active = false;
+        int sampleRateHz = 0;
+        int taps = 0;
+        int durationMs = 0;
+    };
+
+    ConvolverIrInfo convolverIrInfo() const;
+
     bool convolverIrLoaded() const {
-        return mIrLoaded;
+        return convolverIrInfo().loaded;
     }
 
     int convolverIrSampleRateHz() const {
-        return mIrRateHz;
+        return convolverIrInfo().sampleRateHz;
     }
 
-    // Panjang IR (tap) sesudah resample ke laju stream SAAT INI,
-    // atau 0 bila tidak ada IR.
-    int convolverIrTaps() const;
+    int convolverIrTaps() const {
+        return convolverIrInfo().taps;
+    }
 
-    // Durasi IR (ms) pada laju stream saat ini, atau 0.
-    int convolverIrDurationMs() const;
+    int convolverIrDurationMs() const {
+        return convolverIrInfo().durationMs;
+    }
 
 private:
 
@@ -110,15 +136,23 @@ private:
     // CONVOLVER — IR MASTER COPY (2026-11-20)
     // =================================================
 
+    // Serialisasi lifecycle graph vs IR. Dipegang prepare()
+    // selama buildGraph()+graph prepare, dan load/clear/info
+    // selama commit/baca state di bawah. Tidak pernah diambil
+    // process() audio thread. Urutan lock: mutex ini ->
+    // ConvolverNode publish mutex -> ConvolverNode mIrMutex.
+    mutable std::mutex mConvolverMutex;
+
     // Node hidup di graph (nullptr sebelum buildGraph pertama).
     // TIDAK owning — graph yang memiliki node; pointer ini hanya
-    // untuk meneruskan load/clear saat audio jalan. Di-nol-kan di
-    // awal buildGraph() (node lama dihancurkan clear()).
+    // untuk meneruskan load/clear saat audio jalan. Hanya dibaca/
+    // ditulis di bawah mConvolverMutex; di-nol-kan SEBELUM graph
+    // lama dihancurkan di buildGraph().
     ConvolverNode* mConvolver = nullptr;
 
-    // IR asli (laju file) + lajunya. Hanya ditulis thread JNI/UI
-    // (load/clear) dan dibaca buildGraph()/prepare() — bukan audio
-    // thread (node membaca kopinya sendiri).
+    // IR asli (laju file) + lajunya. Hanya diakses di bawah
+    // mConvolverMutex — bukan audio thread (node membaca kopinya
+    // sendiri).
     std::vector<float> mIrOriginal;
     int mIrRateHz = 0;
     bool mIrLoaded = false;

@@ -31,11 +31,13 @@
 //     return: passthrough bit-exact, biaya NOL.
 //   - OFF -> ON: convolver di-reset dulu (ekor basi tidak boleh
 //     meledak keluar), lalu wet fade-in.
-//   - GANTI IR saat audio jalan: kernel baru di-stage lewat
-//     setKernelPartitioned (FFT di thread pemanggil, bukan audio
-//     thread); audio thread memasangnya di process() berikutnya.
-//     Node mendeteksi swap lewat kernelGeneration() dan
-//     menenggelamkan wet ke 0 — fade-in menutupi potongan ekor.
+//   - GANTI IR saat audio jalan: kandidat kernel L/R disiapkan
+//     penuh dulu (resample + FFT di thread pemanggil, bukan audio
+//     thread), baru dipublish berpasangan di bawah mutex publish.
+//     Audio thread hanya try-lock mutex itu untuk memasang kedua
+//     kanal; bila publish sedang berjalan, buffer ini tetap memakai
+//     kernel lama. Node mendeteksi swap lewat kernelGeneration()
+//     dan menenggelamkan wet ke 0 — fade-in menutupi potongan ekor.
 //   - IR TIDAK PERNAH dinormalisasi: karakter file dipertahankan
 //     apa adanya. IR yang panas bisa mendorong limiter (node
 //     terakhir) — itu tugas limiter, bukan convolver.
@@ -49,10 +51,12 @@
 // terverifikasi tidak disentuh). IR asli (laju file) DISIMPAN;
 // prepare() me-resample ulang tiap kali laju stream berubah (ganti
 // track / reopen). IR yang sesudah resample melebihi batas tap
-// convolver (98.304 tap, ~2 dtk) DITOLAK saat load (status TooLong),
-// dan node menjadi inert (passthrough) bila laju stream berubah
-// ke nilai yang membuat IR tidak muat — tidak pernah membisukan
-// audio.
+// convolver (98.304 tap, ~2 dtk) DITOLAK saat load (status TooLong)
+// tanpa mengganti IR lama. Bila laju stream kemudian berubah ke
+// nilai yang membuat IR tersimpan tidak muat, kernel ditandai
+// tidak aktif (info DSPChain: loaded=true, active=false, taps=0)
+// dan node passthrough — master copy dipertahankan supaya laju
+// yang kembali normal bisa me-rebuild kernel yang sama.
 //
 // IR disimpan di DSPChain (master copy) — prepare() membangun ulang
 // graph dengan node BARU, jadi node sendiri tidak bisa jadi
@@ -64,6 +68,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -85,6 +90,7 @@ public:
     static constexpr int kLoadTooLong = 3;
     static constexpr int kLoadSilent = 4;
     static constexpr int kLoadRateError = 5;
+    static constexpr int kLoadTooHot = 6;
 
     void prepare(
         int sampleRate,
@@ -103,33 +109,73 @@ public:
         const DSPConfig& config
     ) override;
 
+    // Kandidat IR yang sudah divalidasi + di-resample + di-FFT
+    // untuk kedua kanal, tetapi BELUM dipublish. DSPChain hanya
+    // commit master copy sesudah publish kandidat ini berhasil;
+    // kegagalan prepare kandidat tidak menyentuh IR lama sama
+    // sekali.
+    struct PreparedIrCandidate {
+        std::vector<float> source;
+        int sampleRateHz = 0;
+        UniformPartitionedConvolver::PreparedPartitionedKernel left;
+        UniformPartitionedConvolver::PreparedPartitionedKernel right;
+        // Generasi source yang diharapkan stageKernelForRate().
+        // checkSourceGeneration membedakan "tanpa syarat" (load
+        // kandidat baru) dari generasi aktual 0 pada node segar.
+        uint64_t expectedSourceGeneration = 0;
+        bool checkSourceGeneration = false;
+    };
+
+    // Siapkan kandidat tanpa menyentuh state node. Return status
+    // kLoad* (Ok / TooLong / FormatError / RateError).
+    static int prepareIrCandidate(
+        const std::vector<float>& samples,
+        int sampleRateHz,
+        int streamRateHz,
+        PreparedIrCandidate& out
+    );
+
+    // Publish kandidat L/R + commit source node sebagai satu
+    // transaksi. Return false bila kandidat tidak valid atau
+    // generasi source yang disyaratkan sudah kedaluwarsa — pada
+    // jalur itu tidak ada yang diubah.
+    bool publishIrCandidate(PreparedIrCandidate&& candidate);
+
     // Serahkan IR asli (laju file) ke node — dipakai DSPChain saat
     // membangun graph baru (prepare). Node TIDAK me-resample di sini;
     // rebuild kernel terjadi di prepare() untuk laju stream saat itu.
+    // Kernel ditandai belum aktif sampai stage berhasil.
     // Thread pemanggil: engine start (bukan audio thread).
     void setIrSource(
         const std::vector<float>& samples,
         int sampleRateHz
     );
 
-    // Resample IR tersimpan ke `streamRateHz` dan stage kernelnya ke
-    // kedua convolver (live-safe: FFT di thread pemanggil, pasang di
-    // process() berikutnya). Dipakai prepare() dan DSPChain saat IR
-    // baru dimuat saat audio jalan. Return false bila tidak ada IR
-    // atau hasil resample melebihi batas tap (node tetap inert —
-    // convolver tanpa kernel = passthrough, tidak membisukan audio).
+    // Resample IR tersimpan ke `streamRateHz` dan publish kernelnya
+    // ke kedua convolver. Dipakai prepare() saat graph dibangun
+    // ulang / laju berubah. Return false bila tidak ada IR atau
+    // kandidat tidak muat/gagal disiapkan; pada kegagalan itu
+    // kernel ditandai tidak aktif dan pending dibatalkan, tetapi
+    // master/source IR dipertahankan untuk laju berikutnya.
     bool stageKernelForRate(int streamRateHz);
 
-    // Hapus IR. Kernel di convolver SENGAJA tidak dibongkar di sini:
+    // Hapus IR. Kernel aktif SENGAJA tidak dibongkar di sini:
     // process() melihat mIrLoaded=false -> target wet 0 -> fade-out
     // memakai kernel lama (ekor berbunyi habis), lalu passthrough.
-    // Kernel lama tertimpa saat IR baru dimuat / dibuang saat
-    // prepare() berikut (node baru).
+    // Kernel pending yang belum terpasang DIBATALKAN, supaya clear
+    // sesudah load tidak memasang kandidat yang baru saja dihapus.
     void clearIr();
 
     // Untuk host test / diagnostik / info UI (via DSPChain).
     inline bool hasIr() const {
         return mIrLoaded.load(std::memory_order_acquire);
+    }
+
+    // true bila kernel IR usable pada laju stream terakhir yang
+    // berhasil di-stage. loaded=true + active=false = master IR
+    // tersimpan tetapi inert pada laju saat ini.
+    inline bool kernelActive() const {
+        return mKernelActive.load(std::memory_order_acquire);
     }
 
     inline int irSampleRateHz() const {
@@ -138,7 +184,8 @@ public:
     }
 
     // Panjang IR (tap) sesudah resample ke `streamRateHz`, atau 0
-    // bila tidak ada IR.
+    // bila tidak ada IR. Ini hitungan teoretis source; DSPChain
+    // yang memutuskan taps info berdasarkan kernelActive().
     int irTapsForRate(int streamRateHz) const;
 
     // Untuk host test / diagnostik.
@@ -169,14 +216,33 @@ private:
     std::vector<float> mTmpR;
 
     // IR asli (laju file) — sumber rebuild tiap prepare(). Dijaga
-    // mIrMutex: ditulis thread JNI/UI (setIrSource/clearIr),
-    // dibaca prepare()/stageKernelForRate (engine start / JNI).
+    // mIrMutex: ditulis thread JNI/UI (publish/setIrSource/clearIr),
+    // dibaca stageKernelForRate (engine start / JNI).
     // process() (audio thread) TIDAK menyentuh ini — hanya
-    // mIrLoaded (atomic) + state convolver.
+    // mIrLoaded/mKernelActive (atomic) + state convolver.
     std::vector<float> mIrOriginal;
     int mIrRateHz = 0;
+    // Generasi source/kernel terakhir yang dipublish. Atomic supaya
+    // process() bisa memastikan kernel yang TERPASANG adalah
+    // generasi yang sama sebelum menghidupkan wet; bila publish
+    // baru belum terpasang (try-lock gagal), buffer itu passthrough
+    // dengan wet ditenggelamkan, bukan memakai kernel lama.
+    std::atomic<uint64_t> mIrGeneration{0};
+    std::atomic<uint64_t> mInstalledGeneration{0};
     std::atomic<bool> mIrLoaded{false};
+    std::atomic<bool> mKernelActive{false};
     mutable std::mutex mIrMutex;
+
+    // Serialisasi publish/clear-pending kernel L/R terhadap
+    // install pasangan di process(). Thread load/prepare/clear
+    // mengambil mutex ini hanya untuk menukar pointer/vector dan
+    // store atomic (FFT/resample sudah selesai sebelumnya);
+    // audio thread hanya try-lock — gagal berarti kernel pending
+    // dipasang buffer berikutnya dan wet ditenggelamkan, tidak
+    // pernah menunggu load dan tidak memakai kernel lama sebagai
+    // kernel baru.
+    // Urutan lock bila keduanya dipegang: publish -> mIrMutex.
+    std::mutex mKernelPublishMutex;
 
     int mSampleRate = 48000;
     int mMaxFrames = 1920;

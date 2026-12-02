@@ -12,11 +12,13 @@
 //   [5] ConvolverNode: bypass bit-exact (tanpa IR, toggle OFF,
 //       IR dihapus), IR identitas = tunda 1 blok, resample.
 //   [6] DSPChain: convolver idle = rantai tak berubah; load IR via
-//       chain (status + info tap/durasi); IR terlalu panjang sesudah
-//       resample ditolak dan IR lama dipertahankan.
+//       chain (status + info tap/durasi); load gagal transaksional
+//       (IR/kernel lama utuh); preload + IR inert sesudah ganti laju.
+//   [7] Konkuren: load/clear/info vs prepare/rebuild, dan publish
+//       pasangan kernel vs process (L/R tidak pernah beda kernel).
 //
 // Bangun & jalankan:
-//   g++ -std=c++17 -O2 -I android/app/src/main/cpp \
+//   g++ -std=c++17 -O2 -pthread -I android/app/src/main/cpp \
 //     scripts/test_convolver.cpp \
 //     android/app/src/main/cpp/dsp/convolution/UniformPartitionedConvolver.cpp \
 //     android/app/src/main/cpp/dsp/convolution/ConvolverNode.cpp \
@@ -34,12 +36,20 @@
 //     android/app/src/main/cpp/dsp/BiquadFilter.cpp \
 //     android/app/src/main/cpp/dsp/headphone/HeadphoneCorrectionNode.cpp \
 //     android/app/src/main/cpp/dsp/BiquadCascade.cpp \
+//     android/app/src/main/cpp/dsp/ChannelUtilityNode.cpp \
+//     android/app/src/main/cpp/dsp/filters/FilterNode.cpp \
+//     android/app/src/main/cpp/dsp/LoudnessNode.cpp \
+//     android/app/src/main/cpp/dsp/headphone/CrossfeedProcessor.cpp \
+//     android/app/src/main/cpp/dsp/dynamics/CompressorNode.cpp \
+//     android/app/src/main/cpp/dsp/DitherNode.cpp \
 //     -o "$TMPDIR/test_convolver" && "$TMPDIR/test_convolver"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "core/DSPConfig.h"
@@ -349,6 +359,62 @@ static void testIRLoader() {
               IRLoader::loadWavMono("/tmp/pristine-test-ir-long.wav",
                                     out) == IrLoadStatus::TooLong);
     }
+    // Batas peak float: tepat 16x diterima, di atasnya TooHot.
+    // Stereo finite raksasa searah juga TooHot (jumlah mix bisa
+    // overflow), bukan lolos sebagai kernel poison.
+    {
+        auto f32 = [](std::vector<uint8_t>& d, float v) {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &v, 4);
+            w32(d, bits);
+        };
+        std::vector<uint8_t> atLimit;
+        f32(atLimit, IRLoader::kMaxPeakAmplitude);
+        writeFile("/tmp/pristine-test-ir-peak16.wav",
+                  makeWav(3, 1, 48000, 32, atLimit));
+        check("float peak tepat 16x -> Ok",
+              IRLoader::loadWavMono("/tmp/pristine-test-ir-peak16.wav",
+                                    out) == IrLoadStatus::Ok &&
+              out.samples.size() == 1 &&
+              out.samples[0] == IRLoader::kMaxPeakAmplitude);
+
+        std::vector<uint8_t> hot;
+        f32(hot, 1.0e30f);
+        writeFile("/tmp/pristine-test-ir-toohot.wav",
+                  makeWav(3, 1, 48000, 32, hot));
+        check("float peak 1e30 -> TooHot",
+              IRLoader::loadWavMono("/tmp/pristine-test-ir-toohot.wav",
+                                    out) == IrLoadStatus::TooHot);
+
+        std::vector<uint8_t> hotStereo;
+        f32(hotStereo, 1.0e30f);
+        f32(hotStereo, 1.0e30f);
+        writeFile("/tmp/pristine-test-ir-toohot-stereo.wav",
+                  makeWav(3, 2, 48000, 32, hotStereo));
+        check("stereo float raksasa searah -> TooHot",
+              IRLoader::loadWavMono(
+                  "/tmp/pristine-test-ir-toohot-stereo.wav",
+                  out) == IrLoadStatus::TooHot);
+
+        std::vector<uint8_t> justHot;
+        f32(justHot, -16.1f);
+        writeFile("/tmp/pristine-test-ir-justhot.wav",
+                  makeWav(3, 1, 48000, 32, justHot));
+        check("float peak -16,1 -> TooHot",
+              IRLoader::loadWavMono(
+                  "/tmp/pristine-test-ir-justhot.wav",
+                  out) == IrLoadStatus::TooHot);
+
+        std::vector<uint8_t> oneSideHot;
+        f32(oneSideHot, 33.0f);
+        f32(oneSideHot, 0.0f);
+        writeFile("/tmp/pristine-test-ir-onesidehot.wav",
+                  makeWav(3, 2, 48000, 32, oneSideHot));
+        check("stereo satu sisi 33 (mono 16,5) -> TooHot",
+              IRLoader::loadWavMono(
+                  "/tmp/pristine-test-ir-onesidehot.wav",
+                  out) == IrLoadStatus::TooHot);
+    }
 }
 
 // =====================================================
@@ -437,6 +503,111 @@ static void testConvolverNode() {
               l[0] == 1.0f && r[0] == 1.0f && l[256] == 0.0f);
     }
 
+    // Kandidat transaksional: prepare kandidat gagal / belum
+    // publish tidak mengubah kernel lama; publish mengganti L/R
+    // bersama.
+    {
+        ConvolverNode node;
+        node.prepare(48000, 1920);
+        const std::vector<float> ir = {1.0f};
+        node.setIrSource(ir, 48000);
+        node.prepare(48000, 1920);
+        node.applyConfig(config);
+        std::vector<float> zl(5000, 0.0f), zr(5000, 0.0f);
+        node.process(zl.data(), zr.data(), 5000);
+
+        ConvolverNode::PreparedIrCandidate bad;
+        const std::vector<float> tooLong(
+            UniformPartitionedConvolver::kMaxMultiKernelLength + 1,
+            0.0f);
+        check("kandidat terlalu panjang -> TooLong",
+              ConvolverNode::prepareIrCandidate(
+                  tooLong, 48000, 48000, bad) ==
+                  ConvolverNode::kLoadTooLong);
+
+        ConvolverNode::PreparedIrCandidate half;
+        const std::vector<float> halfIr = {0.5f};
+        check("kandidat 0,5 disiapkan tanpa publish",
+              ConvolverNode::prepareIrCandidate(
+                  halfIr, 48000, 48000, half) ==
+                  ConvolverNode::kLoadOk);
+
+        std::vector<float> l(1024, 0.0f), r(1024, 0.0f);
+        l[0] = 1.0f; r[0] = 1.0f;
+        node.process(l.data(), r.data(), 1024);
+        check("sebelum publish kernel lama L/R utuh",
+              nearly(l[256], 1.0f, 1e-3f) &&
+              nearly(r[256], 1.0f, 1e-3f));
+
+        check("publish kandidat L/R berhasil",
+              node.publishIrCandidate(std::move(half)));
+        node.process(zl.data(), zr.data(), 5000);
+        std::fill(l.begin(), l.end(), 0.0f);
+        std::fill(r.begin(), r.end(), 0.0f);
+        l[0] = 1.0f; r[0] = 1.0f;
+        node.process(l.data(), r.data(), 1024);
+        check("sesudah publish kernel baru L/R sama",
+              nearly(l[256], 0.5f, 1e-3f) &&
+              nearly(r[256], 0.5f, 1e-3f));
+
+        ConvolverNode::PreparedIrCandidate invalid;
+        check("kandidat kosong ditolak publish",
+              !node.publishIrCandidate(std::move(invalid)) &&
+              node.hasIr() && node.kernelActive());
+
+        ConvolverNode::PreparedIrCandidate partial;
+        check("kandidat parsial disiapkan untuk uji publish",
+              ConvolverNode::prepareIrCandidate(
+                  halfIr, 48000, 48000, partial) ==
+                  ConvolverNode::kLoadOk);
+        partial.right =
+            UniformPartitionedConvolver::PreparedPartitionedKernel{};
+        check("kandidat R invalid ditolak publish",
+              !node.publishIrCandidate(std::move(partial)) &&
+              node.hasIr() && node.kernelActive());
+
+        ConvolverNode::PreparedIrCandidate stale;
+        check("kandidat generasi basi disiapkan untuk uji publish",
+              ConvolverNode::prepareIrCandidate(
+                  ir, 48000, 48000, stale) ==
+                  ConvolverNode::kLoadOk);
+        stale.expectedSourceGeneration = 999999;
+        stale.checkSourceGeneration = true;
+        check("kandidat generasi basi ditolak publish",
+              !node.publishIrCandidate(std::move(stale)) &&
+              node.hasIr() && node.kernelActive());
+    }
+
+    // Node yang sama menjadi inert sesudah laju naik: kernel lama
+    // tidak boleh berbunyi; laju kembali normal mengaktifkan lagi.
+    {
+        ConvolverNode node;
+        node.prepare(48000, 1920);
+        std::vector<float> ir(48000, 0.0f);
+        ir[0] = 1.0f;
+        node.setIrSource(ir, 48000);
+        node.prepare(48000, 1920);
+        node.applyConfig(config);
+        std::vector<float> zl(5000, 0.0f), zr(5000, 0.0f);
+        node.process(zl.data(), zr.data(), 5000);
+        check("node IR 1 dtk aktif @48k",
+              node.hasIr() && node.kernelActive());
+
+        node.prepare(192000, 1920);
+        check("node sama inert @192k, source dipertahankan",
+              node.hasIr() && !node.kernelActive());
+        std::vector<float> l(1024, 0.0f), r(1024, 0.0f);
+        l[0] = 0.5f; r[0] = 0.5f;
+        node.process(l.data(), r.data(), 1024);
+        check("node inert = passthrough, kernel lama diam",
+              l[0] == 0.5f && r[0] == 0.5f &&
+              l[256] == 0.0f && r[256] == 0.0f);
+
+        node.prepare(48000, 1920);
+        check("node aktif lagi @48k",
+              node.hasIr() && node.kernelActive());
+    }
+
     // Resample: IR 2205 tap @22050 Hz -> 4800 tap @48 kHz.
     {
         ConvolverNode node;
@@ -514,11 +685,38 @@ static void testDSPChain() {
               statusBad == ConvolverNode::kLoadFormatError &&
               chain.convolverIrLoaded());
 
+        // TooHot juga transaksional: metadata snapshot dan kernel
+        // L/R lama tetap berbunyi sesudah load gagal.
+        DSPConfig config;
+        config.enabled = true;
+        config.convolverEnabled = true;
+        chain.applyConfig(config);
+        std::vector<float> zl(5000, 0.0f), zr(5000, 0.0f);
+        chain.process(zl.data(), zr.data(), 5000);
+        const int statusHot = chain.loadConvolverIr(
+            "/tmp/pristine-test-ir-toohot.wav");
+        const auto infoAfterHot = chain.convolverIrInfo();
+        check("TooHot -> status jujur, snapshot lama utuh",
+              statusHot == ConvolverNode::kLoadTooHot &&
+              infoAfterHot.loaded && infoAfterHot.active &&
+              infoAfterHot.sampleRateHz == 48000 &&
+              infoAfterHot.taps == 1);
+        std::vector<float> l(1024, 0.0f), r(1024, 0.0f);
+        l[0] = 0.5f; r[0] = 0.5f;
+        chain.process(l.data(), r.data(), 1024);
+        check("sesudah TooHot kernel lama L/R tetap sama",
+              nearly(l[256], 0.5f, 1e-3f) &&
+              nearly(r[256], 0.5f, 1e-3f) &&
+              l[0] < 1e-3f && r[0] < 1e-3f);
+
         // Clear.
         chain.clearConvolverIr();
-        check("clear -> loaded=false, taps=0",
-              !chain.convolverIrLoaded() &&
-              chain.convolverIrTaps() == 0);
+        const auto infoAfterClear = chain.convolverIrInfo();
+        check("clear -> snapshot loaded/active false, taps=0",
+              !infoAfterClear.loaded && !infoAfterClear.active &&
+              infoAfterClear.sampleRateHz == 0 &&
+              infoAfterClear.taps == 0 &&
+              infoAfterClear.durationMs == 0);
     }
 
     // IR 44,1 kHz 1 detik via chain @48k: taps ~48000, durasi 1000 ms.
@@ -537,6 +735,250 @@ static void testDSPChain() {
               chain.convolverIrTaps() == 48000 &&
               chain.convolverIrDurationMs() == 1000);
     }
+
+    // Preload sebelum prepare pertama: kandidat divalidasi pada
+    // laju yang diketahui, master di-commit, lalu prepare men-stage
+    // kernel fisiknya.
+    {
+        DSPChain chain;
+        check("preload sebelum prepare -> Ok",
+              chain.loadConvolverIr(
+                  "/tmp/pristine-test-ir-id.wav") ==
+              ConvolverNode::kLoadOk);
+        const auto preloadInfo = chain.convolverIrInfo();
+        check("preload info loaded/active prospektif, 1 tap",
+              preloadInfo.loaded && preloadInfo.active &&
+              preloadInfo.taps == 1);
+        chain.prepare(48000, 1920);
+        const auto preparedInfo = chain.convolverIrInfo();
+        check("sesudah prepare kernel preload aktif",
+              preparedInfo.loaded && preparedInfo.active &&
+              preparedInfo.taps == 1);
+    }
+
+    // Clear sesudah load tetapi sebelum pending terpasang:
+    // kandidat yang dihapus tidak boleh muncul di process berikut.
+    {
+        DSPChain chain;
+        chain.prepare(48000, 1920);
+        chain.loadConvolverIr("/tmp/pristine-test-ir-id.wav");
+        chain.clearConvolverIr();
+        DSPConfig config;
+        config.enabled = true;
+        config.convolverEnabled = true;
+        chain.applyConfig(config);
+        std::vector<float> l(1024, 0.0f), r(1024, 0.0f);
+        l[0] = 0.5f; r[0] = 0.5f;
+        chain.process(l.data(), r.data(), 1024);
+        const auto info = chain.convolverIrInfo();
+        check("clear sebelum install = passthrough + info kosong",
+              l[0] == 0.5f && r[0] == 0.5f &&
+              l[256] == 0.0f && r[256] == 0.0f &&
+              !info.loaded && !info.active && info.taps == 0);
+    }
+
+    // Ganti laju membuat IR tersimpan inert: loaded tetap true
+    // (master dipertahankan), active=false + taps/durasi 0, audio
+    // passthrough. Laju kembali normal -> kernel aktif lagi.
+    {
+        std::vector<uint8_t> d(48000 * 2, 0);
+        d[0] = 1;
+        writeFile("/tmp/pristine-test-ir-1s48.wav",
+                  makeWav(1, 1, 48000, 16, d));
+        DSPChain chain;
+        chain.prepare(48000, 1920);
+        check("load IR 1 dtk @48k -> Ok",
+              chain.loadConvolverIr(
+                  "/tmp/pristine-test-ir-1s48.wav") ==
+              ConvolverNode::kLoadOk);
+
+        chain.prepare(192000, 1920);
+        const auto inertInfo = chain.convolverIrInfo();
+        check("prepare 192k: loaded tapi inert, taps=0",
+              inertInfo.loaded && !inertInfo.active &&
+              inertInfo.sampleRateHz == 48000 &&
+              inertInfo.taps == 0 &&
+              inertInfo.durationMs == 0);
+
+        DSPConfig config;
+        config.enabled = true;
+        config.convolverEnabled = true;
+        chain.applyConfig(config);
+        std::vector<float> l(1024, 0.0f), r(1024, 0.0f);
+        l[0] = 0.5f; r[0] = 0.5f;
+        chain.process(l.data(), r.data(), 1024);
+        check("IR inert @192k = passthrough, bukan kernel lama",
+              l[0] == 0.5f && r[0] == 0.5f &&
+              l[256] == 0.0f && r[256] == 0.0f);
+
+        chain.prepare(48000, 1920);
+        const auto activeInfo = chain.convolverIrInfo();
+        check("prepare kembali 48k: kernel aktif lagi",
+              activeInfo.loaded && activeInfo.active &&
+              activeInfo.taps == 48000 &&
+              activeInfo.durationMs == 1000);
+    }
+}
+
+// =====================================================
+// [7] Konkuren — serialisasi lifecycle + publish pasangan
+// =====================================================
+static bool infoInvariant(const DSPChain::ConvolverIrInfo& info) {
+    if (!info.loaded) {
+        return !info.active && info.sampleRateHz == 0 &&
+            info.taps == 0 && info.durationMs == 0;
+    }
+    if (info.sampleRateHz != 48000) {
+        return false;
+    }
+    if (!info.active) {
+        return info.taps == 0 && info.durationMs == 0;
+    }
+    return info.taps == 1 || info.taps == 2;
+}
+
+static void testConcurrency() {
+    std::printf("\n[7] Konkuren\n");
+
+    // IR A: 1 tap identitas. IR B: 2 tap, tap pertama 0,5.
+    std::vector<uint8_t> a;
+    w16(a, 32767);
+    writeFile("/tmp/pristine-test-ir-conc-a.wav",
+              makeWav(1, 1, 48000, 16, a));
+    std::vector<uint8_t> b;
+    w16(b, 16384);
+    w16(b, 0);
+    writeFile("/tmp/pristine-test-ir-conc-b.wav",
+              makeWav(1, 1, 48000, 16, b));
+
+    // Load/clear/info bersamaan dengan prepare/rebuild berulang.
+    // Process SENGAJA tidak ikut di bagian ini: lifecycle stream
+    // produksi menghentikan render sebelum prepare/reopen; yang
+    // dibuktikan di sini adalah serialisasi IR vs rebuild.
+    {
+        DSPChain chain;
+        chain.prepare(48000, 1920);
+        chain.loadConvolverIr("/tmp/pristine-test-ir-conc-a.wav");
+
+        std::atomic<bool> start{false};
+        std::atomic<bool> ok{true};
+        auto waitStart = [&start]() {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+        };
+
+        std::thread prepareThread([&]() {
+            waitStart();
+            for (int i = 0; i < 120; ++i) {
+                chain.prepare(i % 2 ? 44100 : 48000, 1920);
+            }
+        });
+        std::thread loadThread([&]() {
+            waitStart();
+            for (int i = 0; i < 240; ++i) {
+                if (i % 3 == 0) {
+                    chain.clearConvolverIr();
+                } else {
+                    const int status = chain.loadConvolverIr(
+                        i % 3 == 1
+                            ? "/tmp/pristine-test-ir-conc-a.wav"
+                            : "/tmp/pristine-test-ir-conc-b.wav");
+                    if (status != ConvolverNode::kLoadOk) {
+                        ok.store(false, std::memory_order_release);
+                    }
+                }
+                if (!infoInvariant(chain.convolverIrInfo())) {
+                    ok.store(false, std::memory_order_release);
+                }
+            }
+        });
+        std::thread infoThread([&]() {
+            waitStart();
+            for (int i = 0; i < 1000; ++i) {
+                if (!infoInvariant(chain.convolverIrInfo())) {
+                    ok.store(false, std::memory_order_release);
+                }
+            }
+        });
+
+        start.store(true, std::memory_order_release);
+        prepareThread.join();
+        loadThread.join();
+        infoThread.join();
+
+        chain.prepare(48000, 1920);
+        const int status =
+            chain.loadConvolverIr("/tmp/pristine-test-ir-conc-a.wav");
+        const auto info = chain.convolverIrInfo();
+        check("load/clear/info vs prepare/rebuild konsisten",
+              ok.load(std::memory_order_acquire) &&
+              status == ConvolverNode::kLoadOk &&
+              info.loaded && info.active && info.taps == 1);
+    }
+
+    // Publish pasangan kernel bersamaan dengan process: input L/R
+    // identik harus selalu keluar identik (kernel L/R tidak pernah
+    // beda generasi) dan finite.
+    {
+        DSPChain chain;
+        chain.prepare(48000, 1920);
+        DSPConfig config;
+        config.enabled = true;
+        config.convolverEnabled = true;
+        chain.applyConfig(config);
+        chain.loadConvolverIr("/tmp/pristine-test-ir-conc-a.wav");
+
+        std::atomic<bool> stop{false};
+        std::atomic<bool> ok{true};
+        std::atomic<long long> buffers{0};
+        std::thread processThread([&]() {
+            std::vector<float> l(256), r(256);
+            unsigned state = 99991;
+            while (!stop.load(std::memory_order_acquire)) {
+                for (int i = 0; i < 256; ++i) {
+                    state = state * 1664525u + 1013904223u;
+                    const float v =
+                        ((state >> 8) & 0xFFFF) / 131072.0f - 0.25f;
+                    l[static_cast<size_t>(i)] = v;
+                    r[static_cast<size_t>(i)] = v;
+                }
+                chain.process(l.data(), r.data(), 256);
+                for (int i = 0; i < 256; ++i) {
+                    if (!std::isfinite(l[static_cast<size_t>(i)]) ||
+                        l[static_cast<size_t>(i)] !=
+                            r[static_cast<size_t>(i)]) {
+                        ok.store(false, std::memory_order_release);
+                        break;
+                    }
+                }
+                buffers.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+
+        for (int i = 0; i < 200; ++i) {
+            if (i % 4 == 3) {
+                chain.clearConvolverIr();
+            } else {
+                const int status = chain.loadConvolverIr(
+                    i % 2
+                        ? "/tmp/pristine-test-ir-conc-b.wav"
+                        : "/tmp/pristine-test-ir-conc-a.wav");
+                if (status != ConvolverNode::kLoadOk) {
+                    ok.store(false, std::memory_order_release);
+                }
+            }
+            if (!infoInvariant(chain.convolverIrInfo())) {
+                ok.store(false, std::memory_order_release);
+            }
+        }
+        stop.store(true, std::memory_order_release);
+        processThread.join();
+
+        check("publish L/R vs process: output identik + finite",
+              ok.load(std::memory_order_acquire) &&
+              buffers.load(std::memory_order_relaxed) > 0);
+    }
 }
 
 int main() {
@@ -546,6 +988,7 @@ int main() {
     testIRLoader();
     testConvolverNode();
     testDSPChain();
+    testConcurrency();
 
     std::printf("\n========================================\n");
     std::printf("HASIL: %d lulus, %d gagal\n", gPass, gFail);

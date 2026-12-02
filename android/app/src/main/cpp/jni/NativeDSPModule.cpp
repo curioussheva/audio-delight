@@ -200,10 +200,11 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeGaplessEnabled(
 // nativeLoadConvolverIr mengembalikan status kLoad* ConvolverNode
 // (angka sama dengan IrLoadStatus / ConvolverIrStatus JS): 0 = Ok,
 // 1 = FileError, 2 = FormatError, 3 = TooLong, 4 = Silent,
-// 5 = RateError. Pemanggil WAJIB memeriksa.
-// nativeGetConvolverIrInfo mengembalikan jintArray 4 elemen:
-// {loaded 0/1, sampleRateHz, taps, durationMs} pada laju stream
-// saat ini (0 semua bila tidak ada IR).
+// 5 = RateError, 6 = TooHot. Pemanggil WAJIB memeriksa.
+// nativeGetConvolverIrInfo mengembalikan jintArray 5 elemen dari
+// SATU snapshot DSPChain: {loaded 0/1, sampleRateHz, taps,
+// durationMs, active 0/1}. taps/durationMs = 0 dan active=0 bila
+// IR tersimpan tetapi inert pada laju stream saat ini.
 
 JNIEXPORT void JNICALL
 Java_com_pristineaudio_dsp_NativeDSPModule_setNativeConvolverEnabled(
@@ -267,25 +268,22 @@ Java_com_pristineaudio_dsp_NativeDSPModule_nativeGetConvolverIrInfo(
 ) {
     return pristine::jni::guarded<jintArray>(env, "nativeGetConvolverIrInfo", nullptr, [&]() -> jintArray {
 
-    jint info[4] = {
-        EngineManager::get().convolverIrLoaded() ? 1 : 0,
-        static_cast<jint>(
-            EngineManager::get().convolverIrSampleRateHz()
-        ),
-        static_cast<jint>(
-            EngineManager::get().convolverIrTaps()
-        ),
-        static_cast<jint>(
-            EngineManager::get().convolverIrDurationMs()
-        ),
+    const auto snapshot =
+        EngineManager::get().convolverIrInfo();
+    jint info[5] = {
+        snapshot.loaded ? 1 : 0,
+        static_cast<jint>(snapshot.sampleRateHz),
+        static_cast<jint>(snapshot.taps),
+        static_cast<jint>(snapshot.durationMs),
+        snapshot.active ? 1 : 0,
     };
 
-    jintArray result = env->NewIntArray(4);
+    jintArray result = env->NewIntArray(5);
     if (result == nullptr) {
         return static_cast<jintArray>(nullptr);
     }
 
-    env->SetIntArrayRegion(result, 0, 4, info);
+    env->SetIntArrayRegion(result, 0, 5, info);
     return result;
     });
 }

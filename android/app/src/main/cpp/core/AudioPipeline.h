@@ -61,6 +61,9 @@ public:
 
     void clearConvolverIr();
 
+    // Snapshot info dalam satu pengambilan mutex DSPChain.
+    DSPChain::ConvolverIrInfo convolverIrInfo() const;
+
     bool convolverIrLoaded() const;
 
     int convolverIrSampleRateHz() const;
