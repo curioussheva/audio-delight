@@ -203,6 +203,16 @@ export const DspChannelCard = memo(() => {
   const setSwapChannelsEnabled = useEqualizerStore(
     (s) => s.setSwapChannelsEnabled,
   );
+  const invertLeftEnabled = useEqualizerStore((s) => s.invertLeftEnabled);
+  const invertRightEnabled = useEqualizerStore(
+    (s) => s.invertRightEnabled,
+  );
+  const setInvertLeftEnabled = useEqualizerStore(
+    (s) => s.setInvertLeftEnabled,
+  );
+  const setInvertRightEnabled = useEqualizerStore(
+    (s) => s.setInvertRightEnabled,
+  );
   const onMono = useCallback(
     (v: boolean) => setMonoEnabled(v),
     [setMonoEnabled],
@@ -210,6 +220,14 @@ export const DspChannelCard = memo(() => {
   const onSwap = useCallback(
     (v: boolean) => setSwapChannelsEnabled(v),
     [setSwapChannelsEnabled],
+  );
+  const onInvertLeft = useCallback(
+    (v: boolean) => setInvertLeftEnabled(v),
+    [setInvertLeftEnabled],
+  );
+  const onInvertRight = useCallback(
+    (v: boolean) => setInvertRightEnabled(v),
+    [setInvertRightEnabled],
   );
   return (
     <UtilityCard
@@ -221,6 +239,18 @@ export const DspChannelCard = memo(() => {
         value={swapChannelsEnabled}
         disabled={disabled}
         onChange={onSwap}
+      />
+      <UtilityToggleRow
+        label="INVERT FASA KIRI"
+        value={invertLeftEnabled}
+        disabled={disabled}
+        onChange={onInvertLeft}
+      />
+      <UtilityToggleRow
+        label="INVERT FASA KANAN"
+        value={invertRightEnabled}
+        disabled={disabled}
+        onChange={onInvertRight}
       />
       <UtilityToggleRow
         label="MONO DOWNMIX"

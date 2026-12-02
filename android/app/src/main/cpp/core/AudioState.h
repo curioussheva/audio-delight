@@ -236,6 +236,22 @@ public:
         return mSwapChannelsEnabled.load(std::memory_order_acquire);
     }
 
+    inline void setInvertLeftEnabled(bool value) {
+        mInvertLeftEnabled.store(value, std::memory_order_release);
+    }
+
+    inline bool invertLeftEnabled() const {
+        return mInvertLeftEnabled.load(std::memory_order_acquire);
+    }
+
+    inline void setInvertRightEnabled(bool value) {
+        mInvertRightEnabled.store(value, std::memory_order_release);
+    }
+
+    inline bool invertRightEnabled() const {
+        return mInvertRightEnabled.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -862,6 +878,12 @@ private:
 
     std::atomic<bool>
         mSwapChannelsEnabled{false};
+
+    std::atomic<bool>
+        mInvertLeftEnabled{false};
+
+    std::atomic<bool>
+        mInvertRightEnabled{false};
 
     std::atomic<float>
         mStereoWidth{1.0f};

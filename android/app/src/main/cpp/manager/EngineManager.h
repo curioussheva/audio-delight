@@ -236,6 +236,8 @@ public:
     void setMasterGain(float gain);
     void setBalance(float balance);
     void setCrossfeedStrength(float strength);
+    void setInvertRightEnabled(bool value);
+    void setInvertLeftEnabled(bool value);
     void setSwapChannelsEnabled(bool value);
     void setMonoEnabled(bool value);
     void setLowPassHz(float value);

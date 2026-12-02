@@ -175,6 +175,14 @@ public:
         float strength
     );
 
+    void setInvertRightEnabled(
+        bool value
+    );
+
+    void setInvertLeftEnabled(
+        bool value
+    );
+
     void setSwapChannelsEnabled(
         bool value
     );

@@ -76,6 +76,8 @@ export interface Spec extends TurboModule {
     lowPassHz: number,
     monoEnabled: boolean,
     swapChannelsEnabled: boolean,
+    invertLeftEnabled: boolean,
+    invertRightEnabled: boolean,
     gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
@@ -129,6 +131,8 @@ export interface Spec extends TurboModule {
   // 700 Hz, ala Meier), strength 0..1, 0 = mati. Setter void tanpa
   // sessionId (engine global, seperti setBalance di atas).
   setCrossfeedStrength(strength: number): void;
+  setInvertRightEnabled(value: boolean): void;
+  setInvertLeftEnabled(value: boolean): void;
   setSwapChannelsEnabled(value: boolean): void;
   setMonoEnabled(value: boolean): void;
   setLowPassHz(value: number): void;

@@ -224,6 +224,12 @@ struct DSPParameters {
     bool swapChannelsEnabled =
         false;
 
+    bool invertLeftEnabled =
+        false;
+
+    bool invertRightEnabled =
+        false;
+
     // Master EQ (P0-1, 2026-11-19): sakelar master "Pemrosesan DSP".
     // true = rantai DSP jalan normal; false = DSPChain passthrough
     // (DSPConfig.enabled = false). Default true = perilaku sekarang

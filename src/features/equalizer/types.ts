@@ -57,6 +57,8 @@ export interface EqualizerStore {
   lowPassHz: number;
   monoEnabled: boolean;
   swapChannelsEnabled: boolean;
+  invertLeftEnabled: boolean;
+  invertRightEnabled: boolean;
   audioSessionId: number;
   isInitialized: boolean;
   // Preferensi isEQEnabled sebelum DSP Guard mematikannya saat masuk
@@ -89,6 +91,8 @@ export interface EqualizerStore {
   setLowPassHz: (value: number) => Promise<void>;
   setMonoEnabled: (value: boolean) => Promise<void>;
   setSwapChannelsEnabled: (value: boolean) => Promise<void>;
+  setInvertLeftEnabled: (value: boolean) => Promise<void>;
+  setInvertRightEnabled: (value: boolean) => Promise<void>;
   setBandGain: (index: number, gain: number) => void;
   setBandsGain: (gains: number[]) => Promise<void>; // Ditambahkan untuk Full EQ Apply
 

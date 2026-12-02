@@ -36,6 +36,8 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setBalance: jest.fn(),
     // Crossfeed: void di native (2026-12-01).
     setCrossfeedStrength: jest.fn(),
+    setInvertRightEnabled: jest.fn(),
+    setInvertLeftEnabled: jest.fn(),
     setSwapChannelsEnabled: jest.fn(),
     setMonoEnabled: jest.fn(),
     setLowPassHz: jest.fn(),
@@ -389,6 +391,8 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       20000,
       false,
       false,
+      false,
+      false,
       true,
       7,
     );
@@ -432,6 +436,8 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0.6,
       0,
       20000,
+      false,
+      false,
       false,
       false,
       true,
@@ -489,6 +495,21 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
     await store.getState().setEQEnabled(true);
     expect(batch.mock.calls[0]).toContain(true);
     expect(native().setSwapChannelsEnabled).not.toHaveBeenCalled();
+  });
+
+  it("batch membawa invert fasa L/R persist (2026-12-02)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setInvertLeftEnabled(true);
+    await store.getState().setInvertRightEnabled(true);
+    jest.clearAllMocks();
+    await store.getState().setEQEnabled(true);
+    expect(
+      batch.mock.calls[0].filter((v: unknown) => v === true).length,
+    ).toBeGreaterThanOrEqual(3);
+    expect(native().setInvertLeftEnabled).not.toHaveBeenCalled();
+    expect(native().setInvertRightEnabled).not.toHaveBeenCalled();
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -661,6 +682,8 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       0,
       0,
       20000,
+      false,
+      false,
       false,
       false,
       true,

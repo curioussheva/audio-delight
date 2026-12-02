@@ -100,6 +100,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun setNativeEqEnabled(enabled: Boolean)
     private external fun setNativeBalance(balance: Float)
     private external fun setNativeCrossfeedStrength(strength: Float)
+    private external fun setNativeInvertRightEnabled(value: Boolean)
+    private external fun setNativeInvertLeftEnabled(value: Boolean)
     private external fun setNativeSwapChannelsEnabled(value: Boolean)
     private external fun setNativeMonoEnabled(value: Boolean)
     private external fun setNativeLowPassHz(value: Float)
@@ -504,6 +506,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         lowPassHz: Double,
         monoEnabled: Boolean,
         swapChannelsEnabled: Boolean,
+        invertLeftEnabled: Boolean,
+        invertRightEnabled: Boolean,
         gaplessEnabled: Boolean,
         sessionId: Double,
         promise: Promise,
@@ -551,6 +555,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeLowPassHz(lowPassHz.toFloat())
             setNativeMonoEnabled(monoEnabled)
             setNativeSwapChannelsEnabled(swapChannelsEnabled)
+            setNativeInvertLeftEnabled(invertLeftEnabled)
+            setNativeInvertRightEnabled(invertRightEnabled)
             setNativeGaplessEnabled(gaplessEnabled)
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
@@ -589,6 +595,16 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setSwapChannelsEnabled(value: Boolean) {
         if (engineAvailable) setNativeSwapChannelsEnabled(value)
         else Log.w(TAG, "setSwapChannelsEnabled dibuang: engine native tidak tersedia")
+    }
+
+    override fun setInvertLeftEnabled(value: Boolean) {
+        if (engineAvailable) setNativeInvertLeftEnabled(value)
+        else Log.w(TAG, "setInvertLeftEnabled dibuang: engine native tidak tersedia")
+    }
+
+    override fun setInvertRightEnabled(value: Boolean) {
+        if (engineAvailable) setNativeInvertRightEnabled(value)
+        else Log.w(TAG, "setInvertRightEnabled dibuang: engine native tidak tersedia")
     }
 
     override fun setExclusiveMode(enabled: Boolean) {

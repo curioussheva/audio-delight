@@ -474,6 +474,20 @@ void AudioEngine::setSwapChannelsEnabled(
     mState.setSwapChannelsEnabled(value);
 }
 
+void AudioEngine::setInvertLeftEnabled(
+    bool value
+) {
+
+    mState.setInvertLeftEnabled(value);
+}
+
+void AudioEngine::setInvertRightEnabled(
+    bool value
+) {
+
+    mState.setInvertRightEnabled(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

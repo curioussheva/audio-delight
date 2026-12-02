@@ -1528,6 +1528,24 @@ void EngineManager::setSwapChannelsEnabled(
     );
 }
 
+void EngineManager::setInvertLeftEnabled(
+    bool value
+) {
+
+    mEngine.setInvertLeftEnabled(
+        value
+    );
+}
+
+void EngineManager::setInvertRightEnabled(
+    bool value
+) {
+
+    mEngine.setInvertRightEnabled(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {
