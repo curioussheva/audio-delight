@@ -28,6 +28,7 @@ export interface NativeDSPInterface {
     crossfeedStrength: number,
     highPassHz: number,
     lowPassHz: number,
+    monoEnabled: boolean,
     gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
@@ -47,6 +48,7 @@ export interface NativeDSPInterface {
   // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1, 0 = mati.
   // Setter void tanpa sessionId (engine global, seperti setBalance).
   setCrossfeedStrength(strength: number): void;
+  setMonoEnabled(value: boolean): void;
   setLowPassHz(value: number): void;
   setHighPassHz(value: number): void;
   setExclusiveMode(enabled: boolean): void;

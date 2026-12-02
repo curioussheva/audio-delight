@@ -55,6 +55,7 @@ export interface EqualizerStore {
   crossfeedStrength: number;
   highPassHz: number;
   lowPassHz: number;
+  monoEnabled: boolean;
   audioSessionId: number;
   isInitialized: boolean;
   // Preferensi isEQEnabled sebelum DSP Guard mematikannya saat masuk
@@ -85,6 +86,7 @@ export interface EqualizerStore {
   setCrossfeedStrength: (strength: number) => Promise<void>;
   setHighPassHz: (value: number) => Promise<void>;
   setLowPassHz: (value: number) => Promise<void>;
+  setMonoEnabled: (value: boolean) => Promise<void>;
   setBandGain: (index: number, gain: number) => void;
   setBandsGain: (gains: number[]) => Promise<void>; // Ditambahkan untuk Full EQ Apply
 

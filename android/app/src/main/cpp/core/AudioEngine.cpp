@@ -460,6 +460,13 @@ void AudioEngine::setLowPassHz(
     mState.setLowPassHz(value);
 }
 
+void AudioEngine::setMonoEnabled(
+    bool value
+) {
+
+    mState.setMonoEnabled(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

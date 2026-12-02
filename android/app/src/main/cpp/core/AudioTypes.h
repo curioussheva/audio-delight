@@ -218,6 +218,9 @@ struct DSPParameters {
     float lowPassHz =
         20000.0f;
 
+    bool monoEnabled =
+        false;
+
     // Master EQ (P0-1, 2026-11-19): sakelar master "Pemrosesan DSP".
     // true = rantai DSP jalan normal; false = DSPChain passthrough
     // (DSPConfig.enabled = false). Default true = perilaku sekarang

@@ -193,6 +193,29 @@ export const DspFilterCard = memo(() => {
   );
 });
 
+export const DspChannelCard = memo(() => {
+  const disabled = useUtilityDisabled();
+  const monoEnabled = useEqualizerStore((s) => s.monoEnabled);
+  const setMonoEnabled = useEqualizerStore((s) => s.setMonoEnabled);
+  const onMono = useCallback(
+    (v: boolean) => setMonoEnabled(v),
+    [setMonoEnabled],
+  );
+  return (
+    <UtilityCard
+      title="KANAL"
+      caption="Utilitas kanal di luar preset. Mono diterapkan di akhir rantai spasial."
+    >
+      <UtilityToggleRow
+        label="MONO DOWNMIX"
+        value={monoEnabled}
+        disabled={disabled}
+        onChange={onMono}
+      />
+    </UtilityCard>
+  );
+});
+
 const styles = StyleSheet.create({
   card: {
     borderRadius: BASE_RADIUS.xl,

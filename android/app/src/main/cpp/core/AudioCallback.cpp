@@ -381,6 +381,7 @@ void AudioCallback::updateParameters() {
 
     // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1.
     mParams.crossfeedStrength = mState.crossfeedStrength();
+    mParams.monoEnabled = mState.monoEnabled();
     mParams.lowPassHz = mState.lowPassHz();
     mParams.highPassHz = mState.highPassHz();
 

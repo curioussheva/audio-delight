@@ -1510,6 +1510,15 @@ void EngineManager::setLowPassHz(
     );
 }
 
+void EngineManager::setMonoEnabled(
+    bool value
+) {
+
+    mEngine.setMonoEnabled(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {

@@ -100,6 +100,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun setNativeEqEnabled(enabled: Boolean)
     private external fun setNativeBalance(balance: Float)
     private external fun setNativeCrossfeedStrength(strength: Float)
+    private external fun setNativeMonoEnabled(value: Boolean)
     private external fun setNativeLowPassHz(value: Float)
     private external fun setNativeHighPassHz(value: Float)
     private external fun toggleNativeExclusiveMode(enabled: Boolean)
@@ -500,6 +501,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         crossfeedStrength: Double,
         highPassHz: Double,
         lowPassHz: Double,
+        monoEnabled: Boolean,
         gaplessEnabled: Boolean,
         sessionId: Double,
         promise: Promise,
@@ -545,6 +547,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeCrossfeedStrength(crossfeedStrength.toFloat())
             setNativeHighPassHz(highPassHz.toFloat())
             setNativeLowPassHz(lowPassHz.toFloat())
+            setNativeMonoEnabled(monoEnabled)
             setNativeGaplessEnabled(gaplessEnabled)
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
@@ -573,6 +576,11 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setLowPassHz(value: Double) {
         if (engineAvailable) setNativeLowPassHz(value.toFloat())
         else Log.w(TAG, "setLowPassHz dibuang: engine native tidak tersedia")
+    }
+
+    override fun setMonoEnabled(value: Boolean) {
+        if (engineAvailable) setNativeMonoEnabled(value)
+        else Log.w(TAG, "setMonoEnabled dibuang: engine native tidak tersedia")
     }
 
     override fun setExclusiveMode(enabled: Boolean) {

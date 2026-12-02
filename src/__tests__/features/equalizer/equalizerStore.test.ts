@@ -36,6 +36,7 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setBalance: jest.fn(),
     // Crossfeed: void di native (2026-12-01).
     setCrossfeedStrength: jest.fn(),
+    setMonoEnabled: jest.fn(),
     setLowPassHz: jest.fn(),
     setHighPassHz: jest.fn(),
     // Sakelar master native (P0, 2026-11-19).
@@ -385,6 +386,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0,
       0,
       20000,
+      false,
       true,
       7,
     );
@@ -428,6 +430,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       0.6,
       0,
       20000,
+      false,
       true,
       7,
     );
@@ -461,6 +464,17 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
     expect(mod.clampHighPassHz(0)).toBe(0);
     expect(mod.clampLowPassHz(100)).toBe(1000);
     expect(mod.clampLowPassHz(Number.NaN)).toBe(20000);
+  });
+
+  it("batch membawa mono persist (2026-12-02)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setMonoEnabled(true);
+    jest.clearAllMocks();
+    await store.getState().setEQEnabled(true);
+    expect(batch.mock.calls[0]).toContain(true);
+    expect(native().setMonoEnabled).not.toHaveBeenCalled();
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -633,6 +647,7 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       0,
       0,
       20000,
+      false,
       true,
       7,
     );

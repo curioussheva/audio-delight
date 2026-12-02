@@ -404,6 +404,19 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeLowPassHz(
     });
 }
 
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeMonoEnabled(
+    JNIEnv* env,
+    jobject,
+    jboolean value
+) {
+    pristine::jni::guardedVoid(env, "setNativeMonoEnabled", [&] {
+
+    EngineManager::get()
+        .setMonoEnabled(value);
+    });
+}
+
 // =====================================================
 // LIMITER
 // =====================================================

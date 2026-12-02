@@ -175,6 +175,10 @@ public:
         float strength
     );
 
+    void setMonoEnabled(
+        bool value
+    );
+
     void setLowPassHz(
         float value
     );

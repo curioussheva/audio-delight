@@ -220,6 +220,14 @@ public:
         return mLowPassHz.load(std::memory_order_acquire);
     }
 
+    inline void setMonoEnabled(bool value) {
+        mMonoEnabled.store(value, std::memory_order_release);
+    }
+
+    inline bool monoEnabled() const {
+        return mMonoEnabled.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -840,6 +848,9 @@ private:
 
     std::atomic<float>
         mLowPassHz{20000.0f};
+
+    std::atomic<bool>
+        mMonoEnabled{false};
 
     std::atomic<float>
         mStereoWidth{1.0f};

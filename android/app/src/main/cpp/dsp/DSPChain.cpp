@@ -5,6 +5,7 @@
 
 #include "DSPChain.h"
 
+#include "ChannelUtilityNode.h"
 #include "convolution/IRLoader.h"
 #include "dynamics/LimiterNode.h"
 #include "filters/FilterNode.h"
@@ -374,6 +375,14 @@ void DSPChain::buildGraph() {
         std::make_unique<
             HRTFNode
         >()
+    );
+
+    // MONO DOWNMIX (2026-12-02): sesudah HRTF, sebelum gain —
+    // hasil akhir benar-benar mono.
+    mGraph.addNode(
+        std::make_unique<ChannelUtilityNode>(
+            ChannelUtilityNode::Stage::Late
+        )
     );
 
     // =========================================
