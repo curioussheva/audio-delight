@@ -19,6 +19,7 @@ import {
   freqLabelsFor,
   freqToFraction,
   nextPeakHold,
+  normalizeBarScale,
   parametricDbColor,
   parametricDbZone,
   PEAK_HOLD_FLOOR,
@@ -323,5 +324,34 @@ describe("ITEM 4: arraysCloseEnough / anyPeakAboveBars", () => {
     expect(anyPeakAboveBars([0.5009, 0.2], [0.5, 0.2])).toBe(false);
     // Peak di bawah bar (overshoot decay) = settle.
     expect(anyPeakAboveBars([0.1, 0.2], [0.5, 0.2])).toBe(false);
+  });
+});
+
+describe("normalizeBarScale (2026-12-02, inversi kanvas/bar Player)", () => {
+  it("frame tidak pin (<= 1): skala 1 — tampilan lama tanpa perubahan", () => {
+    expect(normalizeBarScale(0.5)).toBe(1);
+    expect(normalizeBarScale(1)).toBe(1);
+    expect(normalizeBarScale(0.999)).toBe(1);
+  });
+
+  it("frame pin (> 1): skala = 1/frameMax — hanya bar tertinggi menyentuh langit-langit", () => {
+    expect(normalizeBarScale(2)).toBe(0.5);
+    expect(normalizeBarScale(4)).toBe(0.25);
+    // 2,25 = faktor pin bar tengah di sensitivity 1,8.
+    expect(normalizeBarScale(2.25)).toBeCloseTo(1 / 2.25, 12);
+  });
+
+  it("ceiling kustom dihormati", () => {
+    expect(normalizeBarScale(2, 0.92)).toBeCloseTo(0.46, 12);
+    expect(normalizeBarScale(0.5, 0.92)).toBe(1);
+  });
+
+  it("data rusak tidak membisukan bar: NaN / 0 / negatif / tak hingga = 1", () => {
+    expect(normalizeBarScale(NaN)).toBe(1);
+    expect(normalizeBarScale(0)).toBe(1);
+    expect(normalizeBarScale(-3)).toBe(1);
+    expect(normalizeBarScale(Infinity)).toBe(1);
+    expect(normalizeBarScale(2, NaN)).toBe(1);
+    expect(normalizeBarScale(2, 0)).toBe(1);
   });
 });

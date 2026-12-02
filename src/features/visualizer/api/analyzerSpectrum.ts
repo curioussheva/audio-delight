@@ -327,6 +327,30 @@ export function dbToValue(db: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
+/**
+ * Faktor skala normalisasi bar ke kanvas (2026-12-02, inversi
+ * kanvas/bar Player): tinggi kanvas TETAP dari layout (108dp); bar
+ * yang menyesuaikan kanvas, bukan sebaliknya. Kembalikan 1 bila
+ * puncak frame tidak akan pin (tampilan lama, tanpa perubahan), atau
+ * `ceiling / frameMax` bila akan pin — jadi hanya bar tertinggi yang
+ * menyentuh langit-langit, bukan seluruh bar duduk rata di sana
+ * (sensitivity 1,8: pin mulai −44,5 dBFS di tengah, jadi dataran rata
+ * itu merata di musik normal, bukan kasus tepi).
+ * NaN / <= 0 / tak hingga = 1: data rusak tidak boleh membisukan bar.
+ * "worklet" supaya bisa dipanggil dari useDerivedValue (UI thread);
+ * pemanggilan dari JS thread (jest) tetap jalan — pola yang sama
+ * dengan dbToValue/arraysCloseEnough di file ini.
+ */
+export function normalizeBarScale(
+  frameMax: number,
+  ceiling: number = 1,
+): number {
+  "worklet";
+  if (!(frameMax > 0) || frameMax === Infinity) return 1;
+  if (!(ceiling > 0) || ceiling === Infinity) return 1;
+  return frameMax > ceiling ? ceiling / frameMax : 1;
+}
+
 /** Format frekuensi untuk label: "440 Hz", "1.2 kHz", "10 kHz". */
 export function formatFreq(hz: number): string {
   "worklet"; // dipanggil dari AnalyzerSpectrum (useAnimatedReaction, UI thread)

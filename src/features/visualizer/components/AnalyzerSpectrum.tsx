@@ -282,6 +282,28 @@ export const AnalyzerSpectrum: React.FC<AnalyzerSpectrumProps> = ({
     return visualizerService.setOnSuspendChange(setVisualizerSuspended);
   }, []);
 
+  // F2b (log #31, 2026-12-02): cermin AppState di JS thread — dipakai
+  // gate readyToDraw (Canvas lepas saat background, bukan hanya saat
+  // tidak fokus). appActiveRef tetap dipakai isSuspendedSV; state ini
+  // hanya untuk gate render. Pola yang sama dengan
+  // ParametricSpectrumView (Player).
+  const [appActive, setAppActive] = useState(
+    AppState.currentState === "active",
+  );
+
+  // Started gate (log #29, item 2 — pola yang sama dengan Player):
+  // tahan Canvas sampai service benar-benar Started. Onset gagal #29
+  // di detik mount, SEBELUM service start — satu frame sesudah fokus
+  // tidak cukup. Nilai awal dari getStatus() supaya remount saat
+  // service sudah jalan tidak menunggu sia-sia.
+  const [serviceStarted, setServiceStarted] = useState(
+    () => visualizerService.getStatus().isStarted,
+  );
+
+  useEffect(() => {
+    return visualizerService.setOnStartedChange(setServiceStarted);
+  }, []);
+
   // Frekuensi dominan — di-throttle (bukan tiap frame) supaya tidak
   // setState 10x/detik; teks kecil ini satu-satunya state JS yang berubah
   // saat audio jalan.
@@ -315,6 +337,8 @@ export const AnalyzerSpectrum: React.FC<AnalyzerSpectrumProps> = ({
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       appActiveRef.current = nextState === "active";
+      // F2b: cerminkan juga ke state supaya gate readyToDraw ikut.
+      setAppActive(nextState === "active");
       isSuspendedSV.value = !appActiveRef.current || !focusedRef.current;
     });
     return () => subscription.remove();
@@ -327,6 +351,25 @@ export const AnalyzerSpectrum: React.FC<AnalyzerSpectrumProps> = ({
     focusedRef.current = isFocused;
     isSuspendedSV.value = !appActiveRef.current || !isFocused;
   }, [isFocused]);
+
+  // F2b (log #31, 2026-12-02): tunda gambar pertama sampai surface
+  // siap — Canvas baru di-render satu frame sesudah tab fokus DAN app
+  // foreground DAN service Started; lepas Canvas juga saat background
+  // (readyToDraw false) supaya surface dilepas dengan bersih. Tanpa
+  // gate ini Canvas Analyzer mount sejak awal (termasuk sebelum
+  // service start — pola onset gagal log #29) dan tetap mount saat
+  // tab tidak fokus, sementara Canvas Player sudah ter-gate — dua
+  // surface Skia hidup bersamaan adalah tersangka badai
+  // updateAndRelease() foreground 400× log #31.
+  const [readyToDraw, setReadyToDraw] = useState(false);
+  useEffect(() => {
+    if (!isFocused || !appActive || !serviceStarted) {
+      setReadyToDraw(false);
+      return;
+    }
+    const raf = requestAnimationFrame(() => setReadyToDraw(true));
+    return () => cancelAnimationFrame(raf);
+  }, [isFocused, appActive, serviceStarted]);
 
   useEffect(() => {
     sampleRateSV.value = sampleRate;
@@ -808,6 +851,11 @@ export const AnalyzerSpectrum: React.FC<AnalyzerSpectrumProps> = ({
       >
         <View style={{ width: contentWidth, height }}>
           <View style={{ width: contentWidth, height: barsHeight }}>
+            {/* F2b: Canvas hanya sesudah readyToDraw — satu frame
+                sesudah fokus + foreground + service Started — supaya
+                surface native sudah attach. Tanpa gate, Canvas mount
+                sejak awal dan tetap mount saat tab tidak fokus. */}
+            {readyToDraw && (
             <Canvas style={{ flex: 1 }}>
               <Group>
                 <Path
@@ -882,6 +930,7 @@ export const AnalyzerSpectrum: React.FC<AnalyzerSpectrumProps> = ({
                 />
               </Group>
             </Canvas>
+            )}
           </View>
 
           {/* Label Hz (bawah) — ikut scroll bersama bar. */}

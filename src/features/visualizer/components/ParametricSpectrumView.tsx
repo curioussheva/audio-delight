@@ -55,6 +55,7 @@ import {
   arraysCloseEnough,
   dbToValue,
   nextPeakHold,
+  normalizeBarScale,
 } from "@/features/visualizer/api/analyzerSpectrum";
 
 export interface ParametricSpectrumViewProps {
@@ -77,8 +78,13 @@ const BAR_HEIGHT_FACTOR = 0.85;
 // Gradient vertikal SATU shader untuk halo + bar + topi peak:
 // cokelat-amber gelap di bawah (amp 0 = -80 dB) → merah di atas
 // (amp 1 = 0 dB). Posisi jangkar
-// = dbToValue(dB) — ujung atas bar setinggi amp tepat menyentuh warna
-// dB-nya. Start/end gradient dihitung per render (butuh `height`).
+// = dbToValue(dB) — ujung atas bar setinggi amp menyentuh warna dB-nya
+// saat tidak dinormalisasi; saat frame keras, normalizeBarScale
+// mengecilkan SEMUA bar sebanding (tinggi ∝ dB × skala frame), jadi
+// warna tetap merambat dengan tinggi, tapi warna puncak bukan lagi
+// pembacaan dB absolut — itu harga supaya bar muat di kanvas tetap
+// (kolom skala dBFS di kiri panel tetap jadi acuan absolut).
+// Start/end gradient dihitung per render (butuh `height`).
 const GRADIENT_COLORS = PARAMETRIC_GRADIENT_STOPS.map((s) => s.color);
 const GRADIENT_POSITIONS = PARAMETRIC_GRADIENT_STOPS.map((s) =>
   dbToValue(s.db),
@@ -409,6 +415,16 @@ export const ParametricSpectrumView: React.FC<
       result = Array.from({ length: barCount }, () => 0);
       const falloff = 0.85;
 
+      // Pass 1 — target mentah (TANPA jepit) + puncak frame. Jepit
+      // keras di 1,0 membuat bar duduk rata di langit-langit saat lagu
+      // keras (sensitivity 1,8: pin mulai −44,5 dBFS di tengah) — dan
+      // respons historisnya adalah MEMBESARKAN kanvas (64→96→108),
+      // yang lalu memaksa re-juggling chrome + sampul. Kini kanvas
+      // TETAP 108: puncak frame yang diskalakan (normalizeBarScale),
+      // bukan kanvas yang ditinggikan. Skala hanya jalan bila frame
+      // akan pin; bila tidak, skala 1 = tampilan lama.
+      const rawTargets = Array.from({ length: barCount }, () => 0);
+      let frameMax = 0;
       for (let i = 0; i < barCount; i++) {
         const t = i / (barCount - 1);
         const logT = Math.pow(t, 1.2);
@@ -424,7 +440,19 @@ export const ParametricSpectrumView: React.FC<
 
         let target = count > 0 ? (sum / count) * sensitivity : 0;
         target *= 1 + (i / barCount) * 0.5;
-        target = Math.max(0.05, Math.min(1.0, target));
+        rawTargets[i] = target;
+        if (target > frameMax) frameMax = target;
+      }
+      const scale = normalizeBarScale(frameMax);
+
+      // Pass 2 — skala + jepit + falloff (urutan jepit→falloff sama
+      // seperti sebelumnya; falloff meredam perubahan skala antar
+      // frame supaya bar tidak memompa).
+      for (let i = 0; i < barCount; i++) {
+        let target = Math.max(
+          0.05,
+          Math.min(1.0, (rawTargets[i] ?? 0) * scale),
+        );
 
         const prev = prevData.value[i] || 0.05;
         if (target < prev * falloff) target = prev * falloff;

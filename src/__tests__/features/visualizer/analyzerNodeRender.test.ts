@@ -161,4 +161,66 @@ describe("analyzer node render", () => {
       "setOnStartedChange(handler: (started: boolean) => void)",
     );
   });
+
+  test("Normalisasi bar ke kanvas (2026-12-02): puncak frame diskalakan, kanvas tetap 108", () => {
+    // Inversi kanvas/bar: kanvas TETAP VISUALIZER_CANVAS_HEIGHT (108),
+    // bar yang menyesuaikan — bukan kanvas yang dibesarkan tiap kali
+    // bar pin (64→96→108). processedData menghitung target mentah +
+    // puncak frame, lalu normalizeBarScale; jepit keras di 1,0 sebagai
+    // satu-satunya penskala sudah tidak ada di jalur data nyata.
+    const parametric = read(
+      "../../../features/visualizer/components/ParametricSpectrumView.tsx",
+    );
+    expect(parametric).toContain("normalizeBarScale");
+    expect(parametric).toContain("const scale = normalizeBarScale(frameMax)");
+    expect(parametric).toContain("rawTargets[i] = target;");
+    // Normalisasi di dalam useDerivedValue (worklet) — tanpa setState
+    // per frame, tanpa render ulang screen.
+    const derivedStart = parametric.indexOf(
+      "const processedData = useDerivedValue",
+    );
+    const derived = parametric.slice(
+      derivedStart,
+      parametric.indexOf("useAnimatedReaction(", derivedStart),
+    );
+    expect(derived).toContain("normalizeBarScale(frameMax)");
+    expect(derived).not.toContain("setHasRealDataState");
+    // Kanvas tetap: tinggi dari konstanta layout, bukan dari data.
+    const player = read("../../../app/player/index.tsx");
+    expect(player).toContain("height={VISUALIZER_CANVAS_HEIGHT}");
+    const layout = read(
+      "../../../features/player/utils/playerLayout.ts",
+    );
+    expect(layout).toContain("VISUALIZER_CANVAS_HEIGHT = 108");
+    expect(layout).toContain("PLAYER_CHROME_DP = 519");
+  });
+
+  test("F2b Analyzer (log #31): Canvas Analyzer juga ter-gate readyToDraw", () => {
+    // Badai updateAndRelease() foreground 400× log #31: Canvas
+    // Analyzer mount tanpa syarat (termasuk sebelum service start dan
+    // saat tab tidak fokus) sementara Canvas Player sudah ter-gate —
+    // dua surface hidup bersamaan. Gate yang sama dengan Parametric.
+    const analyzer = read(
+      "../../../features/visualizer/components/AnalyzerSpectrum.tsx",
+    );
+    expect(analyzer).toContain(
+      "const [serviceStarted, setServiceStarted] = useState(",
+    );
+    expect(analyzer).toContain(
+      "visualizerService.setOnStartedChange(setServiceStarted)",
+    );
+    expect(analyzer).toContain("const [readyToDraw, setReadyToDraw]");
+    expect(analyzer).toContain("{readyToDraw && (");
+    expect(analyzer).toContain(
+      "if (!isFocused || !appActive || !serviceStarted) {",
+    );
+    expect(analyzer).toContain(
+      "}, [isFocused, appActive, serviceStarted]);",
+    );
+    // Tab Analyzer tetap "rapi": tidak ada perubahan UI — Canvas
+    // dibungkus gate saja, View luar tetap berukuran tetap.
+    expect(analyzer).toContain(
+      "<View style={{ width: contentWidth, height: barsHeight }}>",
+    );
+  });
 });
