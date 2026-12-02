@@ -266,6 +266,9 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   // sama seperti HRTF). Hidup di PlaybackController, bukan rantai DSP —
   // tapi dipulihkan di sini juga supaya satu apply menutup semua efek.
   const crossfade = useCrossfadeStore.getState().crossfadeSeconds;
+  // Gapless (2026-12-02): ikut batch supaya applyAll mandiri penuh.
+  // Restore initialize() di luar gate tetap jalan seperti sebelumnya.
+  const gaplessEnabled = useGaplessStore.getState().gaplessEnabled;
   // Convolver (2026-11-20): IR + toggle dari store sendiri (di luar
   // preset, sama seperti HRTF). Dipulihkan lewat restoreToNative di
   // entri efek di bawah — BUKAN di sini, karena restore harus
@@ -309,7 +312,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     isConvolverEnabled: boolean;
     ir?: { name: string } | null;
   }) =>
-    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} gains=[${gains.join(",")}]`;
+    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} gains=[${gains.join(",")}]`;
 
   // (2026-11-20, fix logcat #9) — JALUR BATCH: satu panggilan native
   // `applyDspEffects` untuk seluruh apply, pengganti Promise.all 8
@@ -342,6 +345,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
         gain,
         balanceValue,
         crossfeedValue,
+        gaplessEnabled,
         finalSessionId,
       );
       const batchMs = performance.now() - batchStartedAt;

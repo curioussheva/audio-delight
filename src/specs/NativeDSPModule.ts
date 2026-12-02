@@ -41,13 +41,14 @@ export interface Spec extends TurboModule {
    * applyDspEffects (2026-11-20, fix drag pile-up logcat #9): SATU
    * panggilan native untuk seluruh apply — 9 setter murni (gains, bass,
    * virtualizer, reverb, hrtf, crossfade, masterGain, balance,
-   * crossfeedStrength) + toggle convolver. IR convolver dimuat terpisah
+   * crossfeedStrength, gaplessEnabled) + toggle convolver. IR convolver dimuat terpisah
    * di JS sebelum batch bila ada (lihat preloadConvolverIr) — load file
    * TIDAK termasuk di sini. Balance + crossfeed masuk batch 2026-12-01
    * (fix celah restore jalur batch, opsi (a)): sebelumnya keduanya
    * hanya ada di jalur legacy applyAllEffectsToNative, jadi nilai
    * persist tidak sampai ke native saat boot / EQ dinyalakan sampai
-   * user menggeser slider-nya.
+   * user menggeser slider-nya. Gapless masuk batch 2026-12-02 supaya
+   * applyAll mandiri penuh; restore initialize() tetap dipertahankan.
    *
    * Menggantikan `Promise.all` 8 setter di applyAllEffectsToNative:
    * round-trip idle median ~1,2 dtk membuat 8 round-trip per apply
@@ -71,6 +72,7 @@ export interface Spec extends TurboModule {
     masterGain: number,
     balance: number,
     crossfeedStrength: number,
+    gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
   // Crossfade (2026-11-20): durasi transisi antar lagu, detik 0..12

@@ -381,6 +381,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       1,
       0,
       0,
+      true,
       7,
     );
     const n = native();
@@ -421,6 +422,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       1,
       -0.5,
       0.6,
+      true,
       7,
     );
     // Jalur batch: setter individual keduanya diam — nilai sampai ke
@@ -598,6 +600,7 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       1,
       0,
       0,
+      true,
       7,
     );
   });

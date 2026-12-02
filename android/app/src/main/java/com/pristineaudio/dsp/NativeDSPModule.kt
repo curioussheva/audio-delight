@@ -496,6 +496,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         masterGain: Double,
         balance: Double,
         crossfeedStrength: Double,
+        gaplessEnabled: Boolean,
         sessionId: Double,
         promise: Promise,
     ) {
@@ -513,7 +514,9 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         // hanya ada di jalur legacy, jadi nilai persist tidak sampai ke
         // native saat boot / EQ dinyalakan.
         // Urutan = urutan array effects di applyAllEffectsToNative
-        // (balance + crossfeed terakhir, seperti di sana).
+        // (balance + crossfeed + gapless terakhir, seperti di sana).
+        // Gapless masuk batch 2026-12-02; setter/JNI yang sama dengan
+        // setGaplessEnabled individual dipakai ulang.
         // IR convolver TIDAK dimuat di sini — JS memuatnya dulu bila ada
         // (preloadConvolverIr), lalu toggle-nya ikut batch ini.
         // sessionId diterima demi kompatibilitas API tapi diabaikan
@@ -536,6 +539,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeMasterGain(masterGain.toFloat())
             setNativeBalance(balance.toFloat())
             setNativeCrossfeedStrength(crossfeedStrength.toFloat())
+            setNativeGaplessEnabled(gaplessEnabled)
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
         } catch (e: Exception) {
