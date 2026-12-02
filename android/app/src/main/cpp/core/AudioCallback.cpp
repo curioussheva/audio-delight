@@ -381,6 +381,8 @@ void AudioCallback::updateParameters() {
 
     // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1.
     mParams.crossfeedStrength = mState.crossfeedStrength();
+    mParams.rightDelayMs = mState.rightDelayMs();
+    mParams.leftDelayMs = mState.leftDelayMs();
     mParams.invertRightEnabled = mState.invertRightEnabled();
     mParams.invertLeftEnabled = mState.invertLeftEnabled();
     mParams.swapChannelsEnabled = mState.swapChannelsEnabled();

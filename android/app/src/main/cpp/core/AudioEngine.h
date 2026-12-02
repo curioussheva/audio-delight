@@ -175,6 +175,14 @@ public:
         float strength
     );
 
+    void setRightDelayMs(
+        float value
+    );
+
+    void setLeftDelayMs(
+        float value
+    );
+
     void setInvertRightEnabled(
         bool value
     );

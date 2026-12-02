@@ -252,6 +252,28 @@ public:
         return mInvertRightEnabled.load(std::memory_order_acquire);
     }
 
+    inline void setLeftDelayMs(float value) {
+        mLeftDelayMs.store(
+            clampFinite(value, 0.0f, 20.0f, 0.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float leftDelayMs() const {
+        return mLeftDelayMs.load(std::memory_order_acquire);
+    }
+
+    inline void setRightDelayMs(float value) {
+        mRightDelayMs.store(
+            clampFinite(value, 0.0f, 20.0f, 0.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float rightDelayMs() const {
+        return mRightDelayMs.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -884,6 +906,12 @@ private:
 
     std::atomic<bool>
         mInvertRightEnabled{false};
+
+    std::atomic<float>
+        mLeftDelayMs{0.0f};
+
+    std::atomic<float>
+        mRightDelayMs{0.0f};
 
     std::atomic<float>
         mStereoWidth{1.0f};

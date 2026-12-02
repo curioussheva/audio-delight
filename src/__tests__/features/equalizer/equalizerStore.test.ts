@@ -36,6 +36,8 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setBalance: jest.fn(),
     // Crossfeed: void di native (2026-12-01).
     setCrossfeedStrength: jest.fn(),
+    setRightDelayMs: jest.fn(),
+    setLeftDelayMs: jest.fn(),
     setInvertRightEnabled: jest.fn(),
     setInvertLeftEnabled: jest.fn(),
     setSwapChannelsEnabled: jest.fn(),
@@ -393,6 +395,8 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       false,
       false,
       false,
+      0,
+      0,
       true,
       7,
     );
@@ -440,6 +444,8 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       false,
       false,
       false,
+      0,
+      0,
       true,
       7,
     );
@@ -510,6 +516,20 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
     ).toBeGreaterThanOrEqual(3);
     expect(native().setInvertLeftEnabled).not.toHaveBeenCalled();
     expect(native().setInvertRightEnabled).not.toHaveBeenCalled();
+  });
+
+  it("batch membawa delay kanal persist (2026-12-02)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setLeftDelayMs(2.5);
+    await store.getState().setRightDelayMs(5);
+    jest.clearAllMocks();
+    await store.getState().setEQEnabled(true);
+    expect(batch.mock.calls[0]).toContain(2.5);
+    expect(batch.mock.calls[0]).toContain(5);
+    expect(native().setLeftDelayMs).not.toHaveBeenCalled();
+    expect(native().setRightDelayMs).not.toHaveBeenCalled();
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -686,6 +706,8 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       false,
       false,
       false,
+      0,
+      0,
       true,
       7,
     );

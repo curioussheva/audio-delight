@@ -174,6 +174,18 @@ export const formatLowPassHz = (hz: number): string =>
     ? "Mati"
     : `${(clampLowPassHz(hz) / 1000).toFixed(1)} kHz`;
 
+// Delay kanal (2026-12-02): 0..20 ms per kanal output, di luar preset.
+export const CHANNEL_DELAY_MAX_MS = 20;
+export const clampChannelDelayMs = (ms: number): number =>
+  Math.min(
+    CHANNEL_DELAY_MAX_MS,
+    Math.max(0, Number.isFinite(ms) ? ms : 0),
+  );
+export const formatChannelDelayMs = (ms: number): string =>
+  clampChannelDelayMs(ms) === 0
+    ? "Mati"
+    : `${clampChannelDelayMs(ms).toFixed(1)} ms`;
+
 const getCurrentSessionId = async (): Promise<number> => {
   try {
     if (!NativeDSPModule?.createAudioSession) {
@@ -232,6 +244,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     swapChannelsEnabled,
     invertLeftEnabled,
     invertRightEnabled,
+    leftDelayMs,
+    rightDelayMs,
     crossfeedStrength,
   } = state;
 
@@ -339,6 +353,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   const swapChannelsEnabledValue = swapChannelsEnabled ?? false;
   const invertLeftEnabledValue = invertLeftEnabled ?? false;
   const invertRightEnabledValue = invertRightEnabled ?? false;
+  const leftDelayMsValue = clampChannelDelayMs(scalarPending?.leftDelayMs ?? leftDelayMs ?? 0);
+  const rightDelayMsValue = clampChannelDelayMs(scalarPending?.rightDelayMs ?? rightDelayMs ?? 0);
   // Nilai efek yang dicetak di log "[DSP] Applied" (follow-up logcat
   // 14:47, 2026-11-19): nilai TERKIRIM ke native (sudah di-clamp;
   // 0 bila sakelar efeknya OFF) + activePresetId — jadi logcat
@@ -347,7 +363,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     isConvolverEnabled: boolean;
     ir?: { name: string } | null;
   }) =>
-    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} monoEnabled=${monoEnabledValue} swapChannelsEnabled=${swapChannelsEnabledValue} invertLeftEnabled=${invertLeftEnabledValue} invertRightEnabled=${invertRightEnabledValue} gains=[${gains.join(",")}]`;
+    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} monoEnabled=${monoEnabledValue} swapChannelsEnabled=${swapChannelsEnabledValue} invertLeftEnabled=${invertLeftEnabledValue} invertRightEnabled=${invertRightEnabledValue} leftDelayMs=${leftDelayMsValue} rightDelayMs=${rightDelayMsValue} gains=[${gains.join(",")}]`;
 
   // (2026-11-20, fix logcat #9) — JALUR BATCH: satu panggilan native
   // `applyDspEffects` untuk seluruh apply, pengganti Promise.all 8
@@ -386,6 +402,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
         swapChannelsEnabledValue,
         invertLeftEnabledValue,
         invertRightEnabledValue,
+        leftDelayMsValue,
+        rightDelayMsValue,
         gaplessEnabled,
         finalSessionId,
       );
@@ -459,6 +477,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     // global, seperti balance) — undefined = berhasil menurut wrapper
     // di bawah.
     ["setCrossfeedStrength", async () => NativeDSPModule?.setCrossfeedStrength?.(crossfeedValue)],
+    ["setRightDelayMs", async () => NativeDSPModule?.setRightDelayMs?.(rightDelayMsValue)],
+    ["setLeftDelayMs", async () => NativeDSPModule?.setLeftDelayMs?.(leftDelayMsValue)],
     ["setInvertRightEnabled", async () => NativeDSPModule?.setInvertRightEnabled?.(invertRightEnabledValue)],
     ["setInvertLeftEnabled", async () => NativeDSPModule?.setInvertLeftEnabled?.(invertLeftEnabledValue)],
     ["setSwapChannelsEnabled", async () => NativeDSPModule?.setSwapChannelsEnabled?.(swapChannelsEnabledValue)],
@@ -550,6 +570,8 @@ type ScalarPatch = Partial<{
   balance: number;
   highPassHz: number;
   lowPassHz: number;
+  leftDelayMs: number;
+  rightDelayMs: number;
   crossfeedStrength: number;
 }>;
 
@@ -736,6 +758,8 @@ const createUtilityPusher = (setterName: string) => {
 
 const highPassHzPusher = createUtilityPusher("setHighPassHz");
 const lowPassHzPusher = createUtilityPusher("setLowPassHz");
+const leftDelayMsPusher = createUtilityPusher("setLeftDelayMs");
+const rightDelayMsPusher = createUtilityPusher("setRightDelayMs");
 // (logcat #9) — throttle + fire-and-forget untuk tiga setter drag yang
 // dulu TANPA throttle (`setBassBoost` / `setVirtualizer` / `setReverb`:
 // tiap tick langsung `await` native → 41 janji tak ter-resolve, overlap
@@ -860,6 +884,8 @@ export const useEqualizerStore = create<EqualizerStore>()(
       swapChannelsEnabled: false,
       invertLeftEnabled: false,
       invertRightEnabled: false,
+      leftDelayMs: 0,
+      rightDelayMs: 0,
       audioSessionId: -1,
       isInitialized: false,
       eqEnabledBeforeBitPerfect: null,
@@ -1188,6 +1214,22 @@ export const useEqualizerStore = create<EqualizerStore>()(
         }
       },
 
+      setLeftDelayMs: async (value: number) => {
+        const clamped = clampChannelDelayMs(value);
+        scalarPusher.push({ leftDelayMs: clamped });
+        if (get().isEQEnabled) {
+          leftDelayMsPusher.push(clamped);
+        }
+      },
+
+      setRightDelayMs: async (value: number) => {
+        const clamped = clampChannelDelayMs(value);
+        scalarPusher.push({ rightDelayMs: clamped });
+        if (get().isEQEnabled) {
+          rightDelayMsPusher.push(clamped);
+        }
+      },
+
       setReverb: async (preset: number) => {
         const clamped = Math.min(6, Math.max(0, preset));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
@@ -1384,6 +1426,8 @@ export const useEqualizerStore = create<EqualizerStore>()(
           masterGain: MASTER_GAIN_DEFAULT,
           balance: BALANCE_DEFAULT,
           crossfeedStrength: CROSSFEED_DEFAULT,
+          rightDelayMs: 0,
+          leftDelayMs: 0,
           invertRightEnabled: false,
           invertLeftEnabled: false,
           swapChannelsEnabled: false,
@@ -1450,6 +1494,12 @@ export const useEqualizerStore = create<EqualizerStore>()(
         if (s.invertRightEnabled !== undefined) {
           s.invertRightEnabled = s.invertRightEnabled === true;
         }
+        if (s.leftDelayMs !== undefined) {
+          s.leftDelayMs = clampChannelDelayMs(s.leftDelayMs);
+        }
+        if (s.rightDelayMs !== undefined) {
+          s.rightDelayMs = clampChannelDelayMs(s.rightDelayMs);
+        }
         return s;
       },
       partialize: (state) => ({
@@ -1462,6 +1512,8 @@ export const useEqualizerStore = create<EqualizerStore>()(
         masterGain: state.masterGain,
         balance: state.balance,
         crossfeedStrength: state.crossfeedStrength,
+        rightDelayMs: state.rightDelayMs,
+        leftDelayMs: state.leftDelayMs,
         invertRightEnabled: state.invertRightEnabled,
         invertLeftEnabled: state.invertLeftEnabled,
         swapChannelsEnabled: state.swapChannelsEnabled,

@@ -100,6 +100,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun setNativeEqEnabled(enabled: Boolean)
     private external fun setNativeBalance(balance: Float)
     private external fun setNativeCrossfeedStrength(strength: Float)
+    private external fun setNativeRightDelayMs(value: Float)
+    private external fun setNativeLeftDelayMs(value: Float)
     private external fun setNativeInvertRightEnabled(value: Boolean)
     private external fun setNativeInvertLeftEnabled(value: Boolean)
     private external fun setNativeSwapChannelsEnabled(value: Boolean)
@@ -508,6 +510,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         swapChannelsEnabled: Boolean,
         invertLeftEnabled: Boolean,
         invertRightEnabled: Boolean,
+        leftDelayMs: Double,
+        rightDelayMs: Double,
         gaplessEnabled: Boolean,
         sessionId: Double,
         promise: Promise,
@@ -557,6 +561,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeSwapChannelsEnabled(swapChannelsEnabled)
             setNativeInvertLeftEnabled(invertLeftEnabled)
             setNativeInvertRightEnabled(invertRightEnabled)
+            setNativeLeftDelayMs(leftDelayMs.toFloat())
+            setNativeRightDelayMs(rightDelayMs.toFloat())
             setNativeGaplessEnabled(gaplessEnabled)
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
@@ -605,6 +611,16 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setInvertRightEnabled(value: Boolean) {
         if (engineAvailable) setNativeInvertRightEnabled(value)
         else Log.w(TAG, "setInvertRightEnabled dibuang: engine native tidak tersedia")
+    }
+
+    override fun setLeftDelayMs(value: Double) {
+        if (engineAvailable) setNativeLeftDelayMs(value.toFloat())
+        else Log.w(TAG, "setLeftDelayMs dibuang: engine native tidak tersedia")
+    }
+
+    override fun setRightDelayMs(value: Double) {
+        if (engineAvailable) setNativeRightDelayMs(value.toFloat())
+        else Log.w(TAG, "setRightDelayMs dibuang: engine native tidak tersedia")
     }
 
     override fun setExclusiveMode(enabled: Boolean) {

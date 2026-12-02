@@ -488,6 +488,20 @@ void AudioEngine::setInvertRightEnabled(
     mState.setInvertRightEnabled(value);
 }
 
+void AudioEngine::setLeftDelayMs(
+    float value
+) {
+
+    mState.setLeftDelayMs(value);
+}
+
+void AudioEngine::setRightDelayMs(
+    float value
+) {
+
+    mState.setRightDelayMs(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

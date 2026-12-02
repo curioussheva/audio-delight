@@ -1546,6 +1546,24 @@ void EngineManager::setInvertRightEnabled(
     );
 }
 
+void EngineManager::setLeftDelayMs(
+    float value
+) {
+
+    mEngine.setLeftDelayMs(
+        value
+    );
+}
+
+void EngineManager::setRightDelayMs(
+    float value
+) {
+
+    mEngine.setRightDelayMs(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {

@@ -456,6 +456,32 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeInvertRightEnabled(
     });
 }
 
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeLeftDelayMs(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeLeftDelayMs", [&] {
+
+    EngineManager::get()
+        .setLeftDelayMs(value);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeRightDelayMs(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeRightDelayMs", [&] {
+
+    EngineManager::get()
+        .setRightDelayMs(value);
+    });
+}
+
 // =====================================================
 // LIMITER
 // =====================================================

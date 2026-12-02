@@ -32,6 +32,8 @@ export interface NativeDSPInterface {
     swapChannelsEnabled: boolean,
     invertLeftEnabled: boolean,
     invertRightEnabled: boolean,
+    leftDelayMs: number,
+    rightDelayMs: number,
     gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
@@ -51,6 +53,8 @@ export interface NativeDSPInterface {
   // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1, 0 = mati.
   // Setter void tanpa sessionId (engine global, seperti setBalance).
   setCrossfeedStrength(strength: number): void;
+  setRightDelayMs(value: number): void;
+  setLeftDelayMs(value: number): void;
   setInvertRightEnabled(value: boolean): void;
   setInvertLeftEnabled(value: boolean): void;
   setSwapChannelsEnabled(value: boolean): void;

@@ -2,6 +2,8 @@
 
 #include "graph/DSPNode.h"
 
+#include <vector>
+
 namespace pristine {
 
 // Utilitas kanal dua tahap:
@@ -32,6 +34,20 @@ private:
     bool mInvertRightTarget = false;
     float mInvertLeftGain = 1.0f;
     float mInvertRightGain = 1.0f;
+    float mLeftDelayTargetMs = 0.0f;
+    float mRightDelayTargetMs = 0.0f;
+    float mLeftDelayCurrentMs = 0.0f;
+    float mRightDelayCurrentMs = 0.0f;
+    float mLeftDelayAmount = 0.0f;
+    float mRightDelayAmount = 0.0f;
+    std::vector<float> mLeftDelayBuffer;
+    std::vector<float> mRightDelayBuffer;
+    int mDelayWriteIndex = 0;
+
+    float readDelay(
+        const std::vector<float>& buffer,
+        float delayMs
+    ) const;
 
     static constexpr float kSmooth = 0.002f;
     static constexpr float kSettledEps = 1e-4f;

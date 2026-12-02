@@ -8,6 +8,8 @@ import {
   useEqualizerStore,
   formatHighPassHz,
   formatLowPassHz,
+  formatChannelDelayMs,
+  CHANNEL_DELAY_MAX_MS,
   HIGH_PASS_MAX_HZ,
   LOW_PASS_MIN_HZ,
   LOW_PASS_MAX_HZ,
@@ -213,6 +215,11 @@ export const DspChannelCard = memo(() => {
   const setInvertRightEnabled = useEqualizerStore(
     (s) => s.setInvertRightEnabled,
   );
+  const leftDelayMs = useEqualizerStore((s) => s.leftDelayMs);
+  const rightDelayMs = useEqualizerStore((s) => s.rightDelayMs);
+  const setLeftDelayMs = useEqualizerStore((s) => s.setLeftDelayMs);
+  const setRightDelayMs = useEqualizerStore((s) => s.setRightDelayMs);
+  const flushUtilityDrag = useEqualizerStore((s) => s.flushUtilityDrag);
   const onMono = useCallback(
     (v: boolean) => setMonoEnabled(v),
     [setMonoEnabled],
@@ -228,6 +235,14 @@ export const DspChannelCard = memo(() => {
   const onInvertRight = useCallback(
     (v: boolean) => setInvertRightEnabled(v),
     [setInvertRightEnabled],
+  );
+  const onLeftDelay = useCallback(
+    (v: number) => setLeftDelayMs(v),
+    [setLeftDelayMs],
+  );
+  const onRightDelay = useCallback(
+    (v: number) => setRightDelayMs(v),
+    [setRightDelayMs],
   );
   return (
     <UtilityCard
@@ -251,6 +266,28 @@ export const DspChannelCard = memo(() => {
         value={invertRightEnabled}
         disabled={disabled}
         onChange={onInvertRight}
+      />
+      <UtilitySliderRow
+        label="DELAY KIRI"
+        value={leftDelayMs}
+        formatted={formatChannelDelayMs(leftDelayMs)}
+        min={0}
+        max={CHANNEL_DELAY_MAX_MS}
+        step={0.1}
+        disabled={disabled}
+        onChange={onLeftDelay}
+        onComplete={flushUtilityDrag}
+      />
+      <UtilitySliderRow
+        label="DELAY KANAN"
+        value={rightDelayMs}
+        formatted={formatChannelDelayMs(rightDelayMs)}
+        min={0}
+        max={CHANNEL_DELAY_MAX_MS}
+        step={0.1}
+        disabled={disabled}
+        onChange={onRightDelay}
+        onComplete={flushUtilityDrag}
       />
       <UtilityToggleRow
         label="MONO DOWNMIX"
