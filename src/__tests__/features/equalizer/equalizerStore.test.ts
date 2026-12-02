@@ -36,6 +36,8 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setBalance: jest.fn(),
     // Crossfeed: void di native (2026-12-01).
     setCrossfeedStrength: jest.fn(),
+    setLowPassHz: jest.fn(),
+    setHighPassHz: jest.fn(),
     // Sakelar master native (P0, 2026-11-19).
     setEqEnabled: jest.fn(async () => true),
     releaseAllFX: jest.fn(async () => true),
@@ -381,6 +383,8 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       1,
       0,
       0,
+      0,
+      20000,
       true,
       7,
     );
@@ -422,6 +426,8 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       1,
       -0.5,
       0.6,
+      0,
+      20000,
       true,
       7,
     );
@@ -430,6 +436,31 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
     const n = native();
     expect(n.setBalance).not.toHaveBeenCalled();
     expect(n.setCrossfeedStrength).not.toHaveBeenCalled();
+  });
+
+  it("batch membawa high-pass + low-pass persist (2026-12-02)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setHighPassHz(80);
+    await store.getState().setLowPassHz(12000);
+    jest.clearAllMocks();
+
+    await store.getState().setEQEnabled(true);
+
+    const args = batch.mock.calls[0];
+    expect(args).toContain(80);
+    expect(args).toContain(12000);
+    const n = native();
+    expect(n.setHighPassHz).not.toHaveBeenCalled();
+    expect(n.setLowPassHz).not.toHaveBeenCalled();
+    // Clamp: HP 1..19 -> 20, HP <=0 -> mati, LP di bawah 1 kHz -> 1 kHz.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require("@/features/equalizer/store/equalizerStore");
+    expect(mod.clampHighPassHz(10)).toBe(20);
+    expect(mod.clampHighPassHz(0)).toBe(0);
+    expect(mod.clampLowPassHz(100)).toBe(1000);
+    expect(mod.clampLowPassHz(Number.NaN)).toBe(20000);
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -600,6 +631,8 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       1,
       0,
       0,
+      0,
+      20000,
       true,
       7,
     );

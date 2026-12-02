@@ -236,6 +236,8 @@ public:
     void setMasterGain(float gain);
     void setBalance(float balance);
     void setCrossfeedStrength(float strength);
+    void setLowPassHz(float value);
+    void setHighPassHz(float value);
     void setStereoWide(float width);
 
     // immersive

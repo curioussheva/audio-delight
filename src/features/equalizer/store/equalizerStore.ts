@@ -151,6 +151,29 @@ export const formatCrossfeedStrength = (s: number): string => {
   return `${Math.round(clamped * 100)}%`;
 };
 
+// Filter HP/LP (2026-12-02): di luar preset, persist. HP 0 = mati,
+// selain itu 20..500 Hz. LP 20000 = mati (ujung slider), selain itu
+// 1000..20000 Hz. Q tetap 0,707 (Butterworth) di native.
+export const HIGH_PASS_MIN_HZ = 0;
+export const HIGH_PASS_MAX_HZ = 500;
+export const clampHighPassHz = (hz: number): number => {
+  if (!Number.isFinite(hz) || hz <= 0) return 0;
+  return Math.min(HIGH_PASS_MAX_HZ, Math.max(20, hz));
+};
+export const LOW_PASS_MIN_HZ = 1000;
+export const LOW_PASS_MAX_HZ = 20000;
+export const clampLowPassHz = (hz: number): number =>
+  Math.min(
+    LOW_PASS_MAX_HZ,
+    Math.max(LOW_PASS_MIN_HZ, Number.isFinite(hz) ? hz : LOW_PASS_MAX_HZ),
+  );
+export const formatHighPassHz = (hz: number): string =>
+  clampHighPassHz(hz) === 0 ? "Mati" : `${Math.round(clampHighPassHz(hz))} Hz`;
+export const formatLowPassHz = (hz: number): string =>
+  clampLowPassHz(hz) >= LOW_PASS_MAX_HZ
+    ? "Mati"
+    : `${(clampLowPassHz(hz) / 1000).toFixed(1)} kHz`;
+
 const getCurrentSessionId = async (): Promise<number> => {
   try {
     if (!NativeDSPModule?.createAudioSession) {
@@ -203,6 +226,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     balance,
     audioSessionId,
     activePresetId,
+    highPassHz,
+    lowPassHz,
     crossfeedStrength,
   } = state;
 
@@ -304,6 +329,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     effCrossfeedStrength ?? CROSSFEED_DEFAULT,
   );
 
+  const highPassHzValue = clampHighPassHz(scalarPending?.highPassHz ?? highPassHz ?? 0);
+  const lowPassHzValue = clampLowPassHz(scalarPending?.lowPassHz ?? lowPassHz ?? 20000);
   // Nilai efek yang dicetak di log "[DSP] Applied" (follow-up logcat
   // 14:47, 2026-11-19): nilai TERKIRIM ke native (sudah di-clamp;
   // 0 bila sakelar efeknya OFF) + activePresetId — jadi logcat
@@ -312,7 +339,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     isConvolverEnabled: boolean;
     ir?: { name: string } | null;
   }) =>
-    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} gains=[${gains.join(",")}]`;
+    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} gains=[${gains.join(",")}]`;
 
   // (2026-11-20, fix logcat #9) — JALUR BATCH: satu panggilan native
   // `applyDspEffects` untuk seluruh apply, pengganti Promise.all 8
@@ -345,6 +372,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
         gain,
         balanceValue,
         crossfeedValue,
+        highPassHzValue,
+        lowPassHzValue,
         gaplessEnabled,
         finalSessionId,
       );
@@ -418,6 +447,8 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     // global, seperti balance) — undefined = berhasil menurut wrapper
     // di bawah.
     ["setCrossfeedStrength", async () => NativeDSPModule?.setCrossfeedStrength?.(crossfeedValue)],
+    ["setLowPassHz", async () => NativeDSPModule?.setLowPassHz?.(lowPassHzValue)],
+    ["setHighPassHz", async () => NativeDSPModule?.setHighPassHz?.(highPassHzValue)],
   ];
   // Diagnostik (verifikasi 2nd opinion, 2026-11-19): ukur durasi apply —
   // timing log membuktikan/membantah dugaan "apply DSP lambat/berat" dari
@@ -501,6 +532,8 @@ type ScalarPatch = Partial<{
   reverbPreset: number;
   masterGain: number;
   balance: number;
+  highPassHz: number;
+  lowPassHz: number;
   crossfeedStrength: number;
 }>;
 
@@ -655,6 +688,38 @@ const crossfeedPusher = createThrottledPusher<number, number>({
   },
 });
 
+// Utilitas DSP (2026-12-02): satu factory pusher untuk slider
+// filter/kanal/dinamika/wet — pola balance/crossfeed (leading +
+// trailing 100 ms, setter void, gate isEQEnabled di aksi store).
+// Registry dipakai flushUtilityDrag + resetToDefault.
+const utilityPushers: Array<{
+  flush: () => void;
+  cancelPending: () => void;
+}> = [];
+const createUtilityPusher = (setterName: string) => {
+  const pusher = createThrottledPusher<number, number>({
+    throttleMs: MASTER_GAIN_NATIVE_THROTTLE_MS,
+    onTick: (kind) => noteThrottleTick("utility", kind),
+    send: (value) => {
+      return (async () => {
+        try {
+          const native = NativeDSPModule as unknown as Record<
+            string,
+            ((v: number) => void) | undefined
+          >;
+          native?.[setterName]?.(value);
+        } catch (e) {
+          console.error(`[EQ Store] ${setterName} gagal:`, e);
+        }
+      })();
+    },
+  });
+  utilityPushers.push(pusher);
+  return pusher;
+};
+
+const highPassHzPusher = createUtilityPusher("setHighPassHz");
+const lowPassHzPusher = createUtilityPusher("setLowPassHz");
 // (logcat #9) — throttle + fire-and-forget untuk tiga setter drag yang
 // dulu TANPA throttle (`setBassBoost` / `setVirtualizer` / `setReverb`:
 // tiap tick langsung `await` native → 41 janji tak ter-resolve, overlap
@@ -773,6 +838,8 @@ export const useEqualizerStore = create<EqualizerStore>()(
       masterGain: MASTER_GAIN_DEFAULT,
       balance: BALANCE_DEFAULT,
       crossfeedStrength: CROSSFEED_DEFAULT,
+      highPassHz: 0,
+      lowPassHz: 20000,
       audioSessionId: -1,
       isInitialized: false,
       eqEnabledBeforeBitPerfect: null,
@@ -1041,6 +1108,22 @@ export const useEqualizerStore = create<EqualizerStore>()(
         }
       },
 
+      setHighPassHz: async (value: number) => {
+        const clamped = clampHighPassHz(value);
+        scalarPusher.push({ highPassHz: clamped });
+        if (get().isEQEnabled) {
+          highPassHzPusher.push(clamped);
+        }
+      },
+
+      setLowPassHz: async (value: number) => {
+        const clamped = clampLowPassHz(value);
+        scalarPusher.push({ lowPassHz: clamped });
+        if (get().isEQEnabled) {
+          lowPassHzPusher.push(clamped);
+        }
+      },
+
       setReverb: async (preset: number) => {
         const clamped = Math.min(6, Math.max(0, preset));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
@@ -1116,6 +1199,11 @@ export const useEqualizerStore = create<EqualizerStore>()(
       // di-flush.
       flushCrossfeedDrag: () => {
         crossfeedPusher.flush();
+        scalarPusher.flush();
+      },
+
+      flushUtilityDrag: () => {
+        utilityPushers.forEach((p) => p.flush());
         scalarPusher.flush();
       },
 
@@ -1210,6 +1298,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
         // (logcat #9) batalkan juga trailing fire ketiga pusher efek —
         // nilai drag basi tidak boleh menimpa reset sesudahnya.
         cancelPendingEffectPushes();
+        utilityPushers.forEach((p) => p.cancelPending());
         // Reset mencakup HRTF + convolver + koreksi headphone
         // (2026-11-19, ronde clean-cozy; convolver 2026-11-20):
         // "netral" berarti semua pemrosesan DSP kembali netral, bukan
@@ -1231,6 +1320,8 @@ export const useEqualizerStore = create<EqualizerStore>()(
           masterGain: MASTER_GAIN_DEFAULT,
           balance: BALANCE_DEFAULT,
           crossfeedStrength: CROSSFEED_DEFAULT,
+          lowPassHz: 20000,
+          highPassHz: 0,
         });
         if (get().isEQEnabled) {
           await applyAllEffectsToNative(get(), "resetToDefault");
@@ -1273,6 +1364,12 @@ export const useEqualizerStore = create<EqualizerStore>()(
         if (s.crossfeedStrength !== undefined) {
           s.crossfeedStrength = clampCrossfeedStrength(s.crossfeedStrength);
         }
+        if (s.highPassHz !== undefined) {
+          s.highPassHz = clampHighPassHz(s.highPassHz);
+        }
+        if (s.lowPassHz !== undefined) {
+          s.lowPassHz = clampLowPassHz(s.lowPassHz);
+        }
         return s;
       },
       partialize: (state) => ({
@@ -1285,6 +1382,8 @@ export const useEqualizerStore = create<EqualizerStore>()(
         masterGain: state.masterGain,
         balance: state.balance,
         crossfeedStrength: state.crossfeedStrength,
+        lowPassHz: state.lowPassHz,
+        highPassHz: state.highPassHz,
         isEQEnabled: state.isEQEnabled,
         isBassEnabled: state.isBassEnabled,
         isVirtualizerEnabled: state.isVirtualizerEnabled,

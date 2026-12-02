@@ -100,6 +100,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun setNativeEqEnabled(enabled: Boolean)
     private external fun setNativeBalance(balance: Float)
     private external fun setNativeCrossfeedStrength(strength: Float)
+    private external fun setNativeLowPassHz(value: Float)
+    private external fun setNativeHighPassHz(value: Float)
     private external fun toggleNativeExclusiveMode(enabled: Boolean)
 
     // 🔥 Status stream aktual — lihat isExclusiveModeActive() di bawah.
@@ -496,6 +498,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         masterGain: Double,
         balance: Double,
         crossfeedStrength: Double,
+        highPassHz: Double,
+        lowPassHz: Double,
         gaplessEnabled: Boolean,
         sessionId: Double,
         promise: Promise,
@@ -539,6 +543,8 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeMasterGain(masterGain.toFloat())
             setNativeBalance(balance.toFloat())
             setNativeCrossfeedStrength(crossfeedStrength.toFloat())
+            setNativeHighPassHz(highPassHz.toFloat())
+            setNativeLowPassHz(lowPassHz.toFloat())
             setNativeGaplessEnabled(gaplessEnabled)
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
@@ -557,6 +563,16 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setCrossfeedStrength(strength: Double) {
         if (engineAvailable) setNativeCrossfeedStrength(strength.toFloat())
         else Log.w(TAG, "setCrossfeedStrength dibuang: engine native tidak tersedia")
+    }
+
+    override fun setHighPassHz(value: Double) {
+        if (engineAvailable) setNativeHighPassHz(value.toFloat())
+        else Log.w(TAG, "setHighPassHz dibuang: engine native tidak tersedia")
+    }
+
+    override fun setLowPassHz(value: Double) {
+        if (engineAvailable) setNativeLowPassHz(value.toFloat())
+        else Log.w(TAG, "setLowPassHz dibuang: engine native tidak tersedia")
     }
 
     override fun setExclusiveMode(enabled: Boolean) {

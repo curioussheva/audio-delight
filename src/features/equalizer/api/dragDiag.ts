@@ -44,7 +44,9 @@ export type ThrottleName =
   // (2026-12-01) stereo balance — throttle dorongan setBalance.
   | "balance"
   // (2026-12-01) crossfeed — throttle dorongan setCrossfeedStrength.
-  | "crossfeed";
+  | "crossfeed"
+  // (2026-12-02) slider utilitas DSP (filter/kanal/dinamika/wet).
+  | "utility";
 
 /** Hasil satu tick throttle. */
 export type ThrottleOutcome = "fired" | "trailing" | "dropped" | "skipped";
@@ -86,6 +88,7 @@ let throttleCounts: Record<ThrottleName, ThrottleCounts> = {
   reverb: emptyCounts(),
   balance: emptyCounts(),
   crossfeed: emptyCounts(),
+  utility: emptyCounts(),
 };
 let throttleActivitySinceSummary: Record<ThrottleName, boolean> = {
   bands: false,
@@ -96,6 +99,7 @@ let throttleActivitySinceSummary: Record<ThrottleName, boolean> = {
   reverb: false,
   balance: false,
   crossfeed: false,
+  utility: false,
 };
 let throttleLastSummaryAt: Record<ThrottleName, number> = {
   bands: 0,
@@ -106,6 +110,7 @@ let throttleLastSummaryAt: Record<ThrottleName, number> = {
   reverb: 0,
   balance: 0,
   crossfeed: 0,
+  utility: 0,
 };
 
 let setterInFlight: Record<DragSetterName, number> = {
@@ -252,6 +257,7 @@ export function getThrottleCounts(): Record<ThrottleName, ThrottleCounts> {
     reverb: { ...throttleCounts.reverb },
     balance: { ...throttleCounts.balance },
     crossfeed: { ...throttleCounts.crossfeed },
+    utility: { ...throttleCounts.utility },
   };
 }
 
@@ -277,6 +283,7 @@ export function resetDragDiagState(): void {
     reverb: emptyCounts(),
     balance: emptyCounts(),
     crossfeed: emptyCounts(),
+    utility: emptyCounts(),
   };
   throttleActivitySinceSummary = {
     bands: false,
@@ -287,6 +294,7 @@ export function resetDragDiagState(): void {
     reverb: false,
     balance: false,
     crossfeed: false,
+    utility: false,
   };
   throttleLastSummaryAt = {
     bands: 0,
@@ -297,6 +305,7 @@ export function resetDragDiagState(): void {
     reverb: 0,
     balance: 0,
     crossfeed: 0,
+    utility: 0,
   };
   setterInFlight = { setVirtualizer: 0, setBassBoost: 0, setReverb: 0 };
   setterOverlaps = { setVirtualizer: 0, setBassBoost: 0, setReverb: 0 };

@@ -87,6 +87,22 @@ public:
         float sampleRate
     );
 
+    // High/low-pass RBJ (2026-12-02). Wrapper HighPassFilter /
+    // LowPassFilter sudah memanggil kedua method ini sejak lama,
+    // tetapi deklarasi + definisinya belum ada (stub laten: baru
+    // gagal kompilasi saat wrapper benar-benar dipakai).
+    bool setHighPass(
+        float freq,
+        float Q,
+        float sampleRate
+    );
+
+    bool setLowPass(
+        float freq,
+        float Q,
+        float sampleRate
+    );
+
     // =============================================
     // PROCESS
     // =============================================

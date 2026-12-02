@@ -84,6 +84,7 @@ import {
   MASTER_GAIN_DB_RANGE,
 } from "@/features/equalizer/store/equalizerStore";
 import { PresetChip } from "@/features/equalizer/components/PresetChip";
+import { DspFilterCard } from "@/features/equalizer/components/DspUtilityControls";
 import { SavePresetModal } from "@/features/equalizer/components/SavePresetModal";
 import { HeadphoneSection } from "@/features/headphone/components/HeadphoneSection";
 import { useHeadphoneCorrection } from "@/features/headphone/hooks/useHeadphoneCorrection";
@@ -1375,6 +1376,8 @@ const EqEffectsCard = memo(() => {
             ) : null}
           </View>
         </View>
+
+        <DspFilterCard />
 
         {/* HRTF — VIRTUAL SPEAKER (langkah 7, 2026-11-19).
             BUKAN pelebar stereo: widener melebarkan sumbu L–R

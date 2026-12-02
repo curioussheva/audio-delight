@@ -7,6 +7,7 @@
 
 #include "convolution/IRLoader.h"
 #include "dynamics/LimiterNode.h"
+#include "filters/FilterNode.h"
 #include "headphone/CrossfeedProcessor.h"
 #include "headphone/HeadphoneCorrectionNode.h"
 #include "hrtf/HRTFNode.h"
@@ -222,6 +223,12 @@ void DSPChain::buildGraph() {
         std::make_unique<
             HeadphoneCorrectionNode
         >()
+    );
+
+    // FILTER HP/LP (2026-12-02): sesudah koreksi headphone,
+    // sebelum EQ user — buang rumble/desisi dulu, baru bentuk nada.
+    mGraph.addNode(
+        std::make_unique<FilterNode>()
     );
 
     // =========================================

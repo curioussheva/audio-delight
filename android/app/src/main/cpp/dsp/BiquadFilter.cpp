@@ -357,4 +357,46 @@ bool BiquadFilter::setBandpass(
     return true;
 }
 
+bool BiquadFilter::setHighPass(
+    float freq,
+    float Q,
+    float sampleRate
+) {
+    float g = 0.0f;
+    if (!designOk(freq, Q, g, sampleRate)) {
+        return false;
+    }
+    const double w0 = 2.0 * M_PI * freq / sampleRate;
+    const double cosW0 = std::cos(w0);
+    const double alpha = std::sin(w0) / (2.0 * Q);
+    const double a0 = 1.0 + alpha;
+    coeffs.b0 = ((1.0 + cosW0) / 2.0) / a0;
+    coeffs.b1 = (-(1.0 + cosW0)) / a0;
+    coeffs.b2 = ((1.0 + cosW0) / 2.0) / a0;
+    coeffs.a1 = (-2.0 * cosW0) / a0;
+    coeffs.a2 = (1.0 - alpha) / a0;
+    return true;
+}
+
+bool BiquadFilter::setLowPass(
+    float freq,
+    float Q,
+    float sampleRate
+) {
+    float g = 0.0f;
+    if (!designOk(freq, Q, g, sampleRate)) {
+        return false;
+    }
+    const double w0 = 2.0 * M_PI * freq / sampleRate;
+    const double cosW0 = std::cos(w0);
+    const double alpha = std::sin(w0) / (2.0 * Q);
+    const double a0 = 1.0 + alpha;
+    coeffs.b0 = ((1.0 - cosW0) / 2.0) / a0;
+    coeffs.b1 = (1.0 - cosW0) / a0;
+    coeffs.b2 = ((1.0 - cosW0) / 2.0) / a0;
+    coeffs.a1 = (-2.0 * cosW0) / a0;
+    coeffs.a2 = (1.0 - alpha) / a0;
+    return true;
+}
+
 } // namespace pristine

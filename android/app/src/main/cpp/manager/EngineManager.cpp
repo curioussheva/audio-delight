@@ -1492,6 +1492,24 @@ void EngineManager::setCrossfeedStrength(
     );
 }
 
+void EngineManager::setHighPassHz(
+    float value
+) {
+
+    mEngine.setHighPassHz(
+        value
+    );
+}
+
+void EngineManager::setLowPassHz(
+    float value
+) {
+
+    mEngine.setLowPassHz(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {

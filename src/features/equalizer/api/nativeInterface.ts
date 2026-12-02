@@ -26,6 +26,8 @@ export interface NativeDSPInterface {
     masterGain: number,
     balance: number,
     crossfeedStrength: number,
+    highPassHz: number,
+    lowPassHz: number,
     gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
@@ -45,6 +47,8 @@ export interface NativeDSPInterface {
   // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1, 0 = mati.
   // Setter void tanpa sessionId (engine global, seperti setBalance).
   setCrossfeedStrength(strength: number): void;
+  setLowPassHz(value: number): void;
+  setHighPassHz(value: number): void;
   setExclusiveMode(enabled: boolean): void;
 
   // USB Direct — backend output kedua (UAC2). `?.()` di pemakai supaya

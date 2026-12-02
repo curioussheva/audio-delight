@@ -14,11 +14,11 @@ public:
         mSampleRate = sampleRate;
     }
 
-    void setCutoff(
+    bool setCutoff(
         float cutoff
     ) {
 
-        mFilter.setLowPass(
+        return mFilter.setLowPass(
             cutoff,
             0.707f,
             mSampleRate

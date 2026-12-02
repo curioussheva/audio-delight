@@ -381,6 +381,8 @@ void AudioCallback::updateParameters() {
 
     // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1.
     mParams.crossfeedStrength = mState.crossfeedStrength();
+    mParams.lowPassHz = mState.lowPassHz();
+    mParams.highPassHz = mState.highPassHz();
 
     // Convolver (2026-11-20): impulse response loader.
     mParams.convolverEnabled = mState.convolverEnabled();

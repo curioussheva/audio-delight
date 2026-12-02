@@ -378,6 +378,32 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCrossfeedStrength(
     });
 }
 
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeHighPassHz(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeHighPassHz", [&] {
+
+    EngineManager::get()
+        .setHighPassHz(value);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeLowPassHz(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeLowPassHz", [&] {
+
+    EngineManager::get()
+        .setLowPassHz(value);
+    });
+}
+
 // =====================================================
 // LIMITER
 // =====================================================

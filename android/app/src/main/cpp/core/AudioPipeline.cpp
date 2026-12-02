@@ -433,6 +433,8 @@ bool dspConfigEquals(
     // yang sama persis: tanpa ini slider crossfeed tidak terkirim ke
     // rantai.
     if (a.crossfeedStrength != b.crossfeedStrength) return false;
+    if (a.lowPassHz != b.lowPassHz) return false;
+    if (a.highPassHz != b.highPassHz) return false;
 
     for (int i = 0; i < 10; ++i) {
         if (a.eqGain[i] != b.eqGain[i]) return false;
@@ -550,6 +552,8 @@ void AudioPipeline::applyDSPConfig(
     mDspConfig.hrtfEnabled = params.hrtfEnabled;
     mDspConfig.convolverEnabled = params.convolverEnabled;
     mDspConfig.crossfeedStrength = params.crossfeedStrength;
+    mDspConfig.lowPassHz = params.lowPassHz;
+    mDspConfig.highPassHz = params.highPassHz;
 
     for (int i = 0; i < 10; ++i) {
         mDspConfig.eqGain[i] = params.eqGains[i];

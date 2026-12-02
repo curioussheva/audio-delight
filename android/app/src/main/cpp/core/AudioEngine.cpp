@@ -446,6 +446,20 @@ void AudioEngine::setCrossfeedStrength(
     mState.setCrossfeedStrength(strength);
 }
 
+void AudioEngine::setHighPassHz(
+    float value
+) {
+
+    mState.setHighPassHz(value);
+}
+
+void AudioEngine::setLowPassHz(
+    float value
+) {
+
+    mState.setLowPassHz(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

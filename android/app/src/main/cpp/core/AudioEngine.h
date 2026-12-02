@@ -175,6 +175,14 @@ public:
         float strength
     );
 
+    void setLowPassHz(
+        float value
+    );
+
+    void setHighPassHz(
+        float value
+    );
+
     void setStereoWidth(
         float width
     );

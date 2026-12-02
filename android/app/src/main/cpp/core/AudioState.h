@@ -198,6 +198,28 @@ public:
         );
     }
 
+    inline void setHighPassHz(float value) {
+        mHighPassHz.store(
+            clampFinite(value, 0.0f, 500.0f, 0.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float highPassHz() const {
+        return mHighPassHz.load(std::memory_order_acquire);
+    }
+
+    inline void setLowPassHz(float value) {
+        mLowPassHz.store(
+            clampFinite(value, 1000.0f, 20000.0f, 20000.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float lowPassHz() const {
+        return mLowPassHz.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -812,6 +834,12 @@ private:
 
     std::atomic<float>
         mCrossfeedStrength{0.0f};
+
+    std::atomic<float>
+        mHighPassHz{0.0f};
+
+    std::atomic<float>
+        mLowPassHz{20000.0f};
 
     std::atomic<float>
         mStereoWidth{1.0f};

@@ -120,6 +120,12 @@ struct DSPConfig {
     float crossfeedStrength =
         0.0f;
 
+    float highPassHz =
+        0.0f;
+
+    float lowPassHz =
+        20000.0f;
+
     // (Field immersiveEnabled/solfeggioFreq/brainwaveFreq/resonanceIntensity/
     // dihapus 2026-11-10: tidak pernah dibaca — ImmersiveStage
     // membaca parameter langsung dari DSPParameters, bukan lewat DSPConfig.
@@ -166,6 +172,10 @@ struct DSPConfig {
         convolverEnabled = false;
 
         crossfeedStrength = 0.0f;
+
+        highPassHz = 0.0f;
+
+        lowPassHz = 20000.0f;
 
         headphoneCorrectionEnabled =
             false;
