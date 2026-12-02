@@ -163,7 +163,7 @@ describe("convolverStore", () => {
 
     expect(result.ok).toBe(false);
     expect(result.error).toBe(
-      "Bukan file WAV yang didukung (PCM/float 8/16/24/32-bit, mono/stereo).",
+      "Bukan file IR yang didukung (WAV .wav/.irs, PCM/float 8/16/24/32-bit, mono/stereo).",
     );
     expect(mockDeleteAsync).toHaveBeenCalledWith(
       "file:///doc/convolver/Hall Besar.wav",

@@ -1417,7 +1417,7 @@ const EqEffectsCard = memo(() => {
         </View>
 
         {/* CONVOLVER — IMPULSE RESPONSE (2026-11-20).
-            File IR .wav pilihan user (concert hall, tube amp,
+            File IR .wav/.irs pilihan user (concert hall, tube amp,
             karakter headphone) ala convolver ViPER4Android —
             "ruang" sebagai fitur, bukan sekadar efek. Toggle
             sendiri, di luar preset; TANPA gate headphone (IR
@@ -1453,7 +1453,7 @@ const EqEffectsCard = memo(() => {
           >
             {convolverIr
               ? `${convolverIr.name} · ${(convolverIr.sampleRateHz / 1000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} kHz · ${convolverIr.taps.toLocaleString("id-ID")} tap · ${(convolverIr.durationMs / 1000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} dtk`
-              : "Belum ada IR — pilih file .wav (ruang konser, ampli tabung, karakter headphone)."}
+              : "Belum ada IR — pilih file .wav/.irs (ruang konser, ampli tabung, karakter headphone)."}
           </Text>
           <View
             style={[
@@ -1480,7 +1480,7 @@ const EqEffectsCard = memo(() => {
                 },
               ]}
               accessibilityRole="button"
-              accessibilityLabel="Pilih file IR (.wav)"
+              accessibilityLabel="Pilih file IR (.wav/.irs)"
             >
               <Text
                 style={{

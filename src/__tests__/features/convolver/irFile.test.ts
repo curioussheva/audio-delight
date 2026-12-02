@@ -35,7 +35,14 @@ jest.mock("expo-file-system/legacy", () => ({
   deleteAsync: jest.fn(async () => {}),
 }));
 
-import { toNativePath } from "@/features/convolver/api/irFile";
+import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system/legacy";
+import {
+  convolverIrErrorMessage,
+  pickIrFile,
+  saveIrFile,
+  toNativePath,
+} from "@/features/convolver/api/irFile";
 
 describe("toNativePath", () => {
   it("mengkupas prefix file:// dari URI documentDirectory", () => {
@@ -56,5 +63,74 @@ describe("toNativePath", () => {
     expect(toNativePath("file:///doc/file://x.wav")).toBe(
       "/doc/file://x.wav",
     );
+  });
+});
+
+/**
+ * Terima .irs sejajar .wav (2026-12-02): picker dilonggarkan ke "*\/*"
+ * karena .irs tidak punya MIME standar di Android; sanitize
+ * mempertahankan akhiran .irs; validasi isi tetap di native
+ * (FormatError untuk non-WAV).
+ */
+describe("pickIrFile (.irs)", () => {
+  const getDocumentAsync = DocumentPicker.getDocumentAsync as jest.Mock;
+
+  it("memanggil picker dengan type */* supaya file .irs tampil", async () => {
+    getDocumentAsync.mockResolvedValueOnce({
+      canceled: false,
+      assets: [{ uri: "file:///cache/abc.irs", name: "Phantom Room - Studio.irs" }],
+    });
+    const picked = await pickIrFile();
+    expect(getDocumentAsync).toHaveBeenCalledWith({
+      type: "*/*",
+      copyToCacheDirectory: true,
+    });
+    expect(picked).toEqual({
+      uri: "file:///cache/abc.irs",
+      name: "Phantom Room - Studio.irs",
+    });
+  });
+
+  it("batal = null, bukan error", async () => {
+    getDocumentAsync.mockResolvedValueOnce({ canceled: true, assets: [] });
+    await expect(pickIrFile()).resolves.toBeNull();
+  });
+});
+
+describe("saveIrFile (sanitize .irs)", () => {
+  const copyAsync = FileSystem.copyAsync as jest.Mock;
+
+  beforeEach(() => {
+    copyAsync.mockClear();
+  });
+
+  it("nama .irs dipertahankan apa adanya", async () => {
+    const dest = await saveIrFile(
+      "file:///cache/abc.irs",
+      "Phantom Room - Studio.irs",
+    );
+    expect(dest).toBe(
+      "file:///doc/convolver/Phantom Room - Studio.irs",
+    );
+    expect(copyAsync).toHaveBeenCalledWith({
+      from: "file:///cache/abc.irs",
+      to: "file:///doc/convolver/Phantom Room - Studio.irs",
+    });
+  });
+
+  it("nama .wav tetap dipertahankan", async () => {
+    const dest = await saveIrFile("file:///cache/x", "Hall.wav");
+    expect(dest).toBe("file:///doc/convolver/Hall.wav");
+  });
+
+  it("nama tanpa ekstensi mendapat .wav", async () => {
+    const dest = await saveIrFile("file:///cache/x", "TanpaNama");
+    expect(dest).toBe("file:///doc/convolver/TanpaNama.wav");
+  });
+});
+
+describe("convolverIrErrorMessage", () => {
+  it("FormatError menyebut .wav/.irs", () => {
+    expect(convolverIrErrorMessage(2)).toContain(".wav/.irs");
   });
 });

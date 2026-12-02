@@ -1,6 +1,6 @@
 // src/features/convolver/api/irFile.ts
 //
-// Pilih + simpan file impulse response (.wav) untuk convolver.
+// Pilih + simpan file impulse response (.wav/.irs) untuk convolver.
 //
 // Alur: DocumentPicker (pola yang sama dengan import M3U —
 // copyToCacheDirectory: true, nama asli dari file.name karena hasil
@@ -62,7 +62,7 @@ export function convolverIrErrorMessage(status: number): string {
     case ConvolverIrStatus.FileError:
       return "File IR tidak bisa dibaca.";
     case ConvolverIrStatus.FormatError:
-      return "Bukan file WAV yang didukung (PCM/float 8/16/24/32-bit, mono/stereo).";
+      return "Bukan file IR yang didukung (WAV .wav/.irs, PCM/float 8/16/24/32-bit, mono/stereo).";
     case ConvolverIrStatus.TooLong:
       return "IR terlalu panjang — maks ~2 detik sesudah resample ke laju stream.";
     case ConvolverIrStatus.Silent:
@@ -84,10 +84,16 @@ export interface PickedIrFile {
 /**
  * Buka picker file IR. Return null bila user membatalkan (BUKAN
  * error — pemanggil tidak boleh menampilkan toast gagal).
+ *
+ * Filter MIME dilonggarkan ke "*\/*" (2026-12-02): `.irs` tidak punya
+ * MIME standar di Android, jadi dengan filter audio/wav file .irs
+ * tidak muncul di picker. Validasi mengandalkan ISI file, bukan
+ * ekstensi — native (IRLoader) menolak non-WAV dengan FormatError
+ * dan toast-nya sudah ada (convolverIrErrorMessage).
  */
 export async function pickIrFile(): Promise<PickedIrFile | null> {
   const result = await DocumentPicker.getDocumentAsync({
-    type: ["audio/wav", "audio/x-wav"],
+    type: "*/*",
     copyToCacheDirectory: true,
   });
 
@@ -105,7 +111,10 @@ export async function pickIrFile(): Promise<PickedIrFile | null> {
 function sanitizeFileName(name: string): string {
   const clean =
     name.replace(/[^A-Za-z0-9._\- ]/g, "_").trim() || "impulse-response.wav";
-  return /\.wav$/i.test(clean) ? clean : `${clean}.wav`;
+  // Pertahankan .wav ATAU .irs (2026-12-02); hanya tambah .wav bila
+  // tidak ada keduanya — native tidak peduli ekstensi (cek magic
+  // RIFF/WAVE), jadi .irs hasil picker tidak perlu di-rename.
+  return /\.(wav|irs)$/i.test(clean) ? clean : `${clean}.wav`;
 }
 
 /**
