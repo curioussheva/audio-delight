@@ -433,6 +433,7 @@ bool dspConfigEquals(
     // yang sama persis: tanpa ini slider crossfeed tidak terkirim ke
     // rantai.
     if (a.crossfeedStrength != b.crossfeedStrength) return false;
+    if (a.convolverWetMix != b.convolverWetMix) return false;
     if (a.compressorMakeupDb != b.compressorMakeupDb) return false;
     if (a.compressorKneeDb != b.compressorKneeDb) return false;
     if (a.compressorReleaseMs != b.compressorReleaseMs) return false;
@@ -567,6 +568,7 @@ void AudioPipeline::applyDSPConfig(
     mDspConfig.hrtfEnabled = params.hrtfEnabled;
     mDspConfig.convolverEnabled = params.convolverEnabled;
     mDspConfig.crossfeedStrength = params.crossfeedStrength;
+    mDspConfig.convolverWetMix = params.convolverWetMix;
     mDspConfig.compressorMakeupDb = params.compressorMakeupDb;
     mDspConfig.compressorKneeDb = params.compressorKneeDb;
     mDspConfig.compressorReleaseMs = params.compressorReleaseMs;

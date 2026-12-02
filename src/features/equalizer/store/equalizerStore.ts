@@ -246,6 +246,13 @@ export const compressorGainReductionDb = (
   return (slope * x * x) / (2 * knee);
 };
 
+// Wet/mix convolver (2026-12-02, opsi b): 0..1, default 1 =
+// perilaku lama (100% wet). Di luar preset, persist.
+export const clampConvolverWetMix = (v: number): number =>
+  Math.min(1, Math.max(0, Number.isFinite(v) ? v : 1));
+export const formatConvolverWetMix = (v: number): string =>
+  `${Math.round(clampConvolverWetMix(v) * 100)}%`;
+
 const getCurrentSessionId = async (): Promise<number> => {
   try {
     if (!NativeDSPModule?.createAudioSession) {
@@ -315,6 +322,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     compressorReleaseMs,
     compressorKneeDb,
     compressorMakeupDb,
+    convolverWetMix,
     crossfeedStrength,
   } = state;
 
@@ -433,6 +441,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
   const compressorReleaseMsValue = clampCompressorReleaseMs(scalarPending?.compressorReleaseMs ?? compressorReleaseMs ?? 200);
   const compressorKneeDbValue = clampCompressorKneeDb(scalarPending?.compressorKneeDb ?? compressorKneeDb ?? 6);
   const compressorMakeupDbValue = clampCompressorMakeupDb(scalarPending?.compressorMakeupDb ?? compressorMakeupDb ?? 0);
+  const convolverWetMixValue = clampConvolverWetMix(scalarPending?.convolverWetMix ?? convolverWetMix ?? 1);
   // Nilai efek yang dicetak di log "[DSP] Applied" (follow-up logcat
   // 14:47, 2026-11-19): nilai TERKIRIM ke native (sudah di-clamp;
   // 0 bila sakelar efeknya OFF) + activePresetId — jadi logcat
@@ -441,7 +450,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     isConvolverEnabled: boolean;
     ir?: { name: string } | null;
   }) =>
-    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} monoEnabled=${monoEnabledValue} swapChannelsEnabled=${swapChannelsEnabledValue} invertLeftEnabled=${invertLeftEnabledValue} invertRightEnabled=${invertRightEnabledValue} leftDelayMs=${leftDelayMsValue} rightDelayMs=${rightDelayMsValue} ditherEnabled=${ditherEnabledValue} loudnessStrength=${loudnessStrengthValue} compressorEnabled=${compressorEnabledValue} compressorThresholdDb=${compressorThresholdDbValue} compressorRatio=${compressorRatioValue} compressorAttackMs=${compressorAttackMsValue} compressorReleaseMs=${compressorReleaseMsValue} compressorKneeDb=${compressorKneeDbValue} compressorMakeupDb=${compressorMakeupDbValue} gains=[${gains.join(",")}]`;
+    `preset=${activePresetId ?? "?"} bass=${bass} widener=${virtualizer} reverb=${reverb} hrtf=${hrtf ? 1 : 0} conv=${conv.isConvolverEnabled ? 1 : 0}(${conv.ir?.name ?? "-"}) xf=${crossfade}s gapless=${gaplessEnabled ? 1 : 0} xfeed=${crossfeedValue.toFixed(2)} gain=${gain.toFixed(2)} bal=${balanceValue.toFixed(2)} highPassHz=${highPassHzValue} lowPassHz=${lowPassHzValue} monoEnabled=${monoEnabledValue} swapChannelsEnabled=${swapChannelsEnabledValue} invertLeftEnabled=${invertLeftEnabledValue} invertRightEnabled=${invertRightEnabledValue} leftDelayMs=${leftDelayMsValue} rightDelayMs=${rightDelayMsValue} ditherEnabled=${ditherEnabledValue} loudnessStrength=${loudnessStrengthValue} compressorEnabled=${compressorEnabledValue} compressorThresholdDb=${compressorThresholdDbValue} compressorRatio=${compressorRatioValue} compressorAttackMs=${compressorAttackMsValue} compressorReleaseMs=${compressorReleaseMsValue} compressorKneeDb=${compressorKneeDbValue} compressorMakeupDb=${compressorMakeupDbValue} convolverWetMix=${convolverWetMixValue} gains=[${gains.join(",")}]`;
 
   // (2026-11-20, fix logcat #9) — JALUR BATCH: satu panggilan native
   // `applyDspEffects` untuk seluruh apply, pengganti Promise.all 8
@@ -491,6 +500,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
         compressorReleaseMsValue,
         compressorKneeDbValue,
         compressorMakeupDbValue,
+        convolverWetMixValue,
         gaplessEnabled,
         finalSessionId,
       );
@@ -564,6 +574,7 @@ const applyAllEffectsToNative = async (state: any, trigger = "unknown") => {
     // global, seperti balance) — undefined = berhasil menurut wrapper
     // di bawah.
     ["setCrossfeedStrength", async () => NativeDSPModule?.setCrossfeedStrength?.(crossfeedValue)],
+    ["setConvolverWetMix", async () => NativeDSPModule?.setConvolverWetMix?.(convolverWetMixValue)],
     ["setCompressorMakeupDb", async () => NativeDSPModule?.setCompressorMakeupDb?.(compressorMakeupDbValue)],
     ["setCompressorKneeDb", async () => NativeDSPModule?.setCompressorKneeDb?.(compressorKneeDbValue)],
     ["setCompressorReleaseMs", async () => NativeDSPModule?.setCompressorReleaseMs?.(compressorReleaseMsValue)],
@@ -675,6 +686,7 @@ type ScalarPatch = Partial<{
   compressorReleaseMs: number;
   compressorKneeDb: number;
   compressorMakeupDb: number;
+  convolverWetMix: number;
   crossfeedStrength: number;
 }>;
 
@@ -870,6 +882,7 @@ const compressorAttackMsPusher = createUtilityPusher("setCompressorAttackMs");
 const compressorReleaseMsPusher = createUtilityPusher("setCompressorReleaseMs");
 const compressorKneeDbPusher = createUtilityPusher("setCompressorKneeDb");
 const compressorMakeupDbPusher = createUtilityPusher("setCompressorMakeupDb");
+const convolverWetMixPusher = createUtilityPusher("setConvolverWetMix");
 // (logcat #9) — throttle + fire-and-forget untuk tiga setter drag yang
 // dulu TANPA throttle (`setBassBoost` / `setVirtualizer` / `setReverb`:
 // tiap tick langsung `await` native → 41 janji tak ter-resolve, overlap
@@ -1005,6 +1018,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
       compressorReleaseMs: 200,
       compressorKneeDb: 6,
       compressorMakeupDb: 0,
+      convolverWetMix: 1,
       audioSessionId: -1,
       isInitialized: false,
       eqEnabledBeforeBitPerfect: null,
@@ -1427,6 +1441,14 @@ export const useEqualizerStore = create<EqualizerStore>()(
         }
       },
 
+      setConvolverWetMix: async (value: number) => {
+        const clamped = clampConvolverWetMix(value);
+        scalarPusher.push({ convolverWetMix: clamped });
+        if (get().isEQEnabled) {
+          convolverWetMixPusher.push(clamped);
+        }
+      },
+
       setReverb: async (preset: number) => {
         const clamped = Math.min(6, Math.max(0, preset));
         // (logcat #9, bagian 3) store set() di-throttle — lihat setBassBoost.
@@ -1623,6 +1645,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
           masterGain: MASTER_GAIN_DEFAULT,
           balance: BALANCE_DEFAULT,
           crossfeedStrength: CROSSFEED_DEFAULT,
+          convolverWetMix: 1,
           compressorMakeupDb: 0,
           compressorKneeDb: 6,
           compressorReleaseMs: 200,
@@ -1733,6 +1756,9 @@ export const useEqualizerStore = create<EqualizerStore>()(
         if (s.compressorMakeupDb !== undefined) {
           s.compressorMakeupDb = clampCompressorMakeupDb(s.compressorMakeupDb);
         }
+        if (s.convolverWetMix !== undefined) {
+          s.convolverWetMix = clampConvolverWetMix(s.convolverWetMix);
+        }
         return s;
       },
       partialize: (state) => ({
@@ -1745,6 +1771,7 @@ export const useEqualizerStore = create<EqualizerStore>()(
         masterGain: state.masterGain,
         balance: state.balance,
         crossfeedStrength: state.crossfeedStrength,
+        convolverWetMix: state.convolverWetMix,
         compressorMakeupDb: state.compressorMakeupDb,
         compressorKneeDb: state.compressorKneeDb,
         compressorReleaseMs: state.compressorReleaseMs,

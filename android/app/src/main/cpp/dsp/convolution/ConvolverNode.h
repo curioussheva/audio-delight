@@ -185,7 +185,8 @@ private:
     // deteksi swap — lihat process()).
     int mSeenGeneration = -1;
 
-    float mWetTarget = 0.0f;
+    bool mEnabledTarget = false;
+    float mWetMixTarget = 1.0f;
     float mWetCurrent = 0.0f;
 
     // Sama dengan GainNode / ReverbNode / HRTFNode (~10 ms @48 kHz).

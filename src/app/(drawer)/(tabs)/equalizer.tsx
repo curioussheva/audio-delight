@@ -88,6 +88,7 @@ import {
   DspChannelCard,
   DspDynamicsCard,
   DspFilterCard,
+  ConvolverWetMixSlider,
 } from "@/features/equalizer/components/DspUtilityControls";
 import { SavePresetModal } from "@/features/equalizer/components/SavePresetModal";
 import { HeadphoneSection } from "@/features/headphone/components/HeadphoneSection";
@@ -1450,6 +1451,7 @@ const EqEffectsCard = memo(() => {
             disabled={isDSPDisabled || !isEQEnabled}
             color={convolverColor}
           />
+          <ConvolverWetMixSlider />
           <Text
             style={[
               styles.disabledCaption,

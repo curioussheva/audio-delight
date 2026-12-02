@@ -367,6 +367,17 @@ public:
         return mCompressorMakeupDb.load(std::memory_order_acquire);
     }
 
+    inline void setConvolverWetMix(float value) {
+        mConvolverWetMix.store(
+            clampFinite(value, 0.0f, 1.0f, 1.0f),
+            std::memory_order_release
+        );
+    }
+
+    inline float convolverWetMix() const {
+        return mConvolverWetMix.load(std::memory_order_acquire);
+    }
+
     // =============================================
     // STEREO WIDTH
     // =============================================
@@ -1032,6 +1043,9 @@ private:
 
     std::atomic<float>
         mCompressorMakeupDb{0.0f};
+
+    std::atomic<float>
+        mConvolverWetMix{1.0f};
 
     std::atomic<float>
         mStereoWidth{1.0f};

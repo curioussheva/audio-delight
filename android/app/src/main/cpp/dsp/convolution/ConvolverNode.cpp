@@ -338,16 +338,21 @@ void ConvolverNode::process(
     const bool irLive =
         mIrLoaded.load(std::memory_order_acquire);
     const float target =
-        (mWetTarget > 0.5f && irLive) ? 1.0f : 0.0f;
+        (mEnabledTarget && irLive)
+            ? std::clamp(mWetMixTarget, 0.0f, 1.0f)
+            : 0.0f;
 
     // Wet settle di 0: passthrough bit-exact, biaya NOL. (Pola yang
     // sama dengan ReverbNode preset 0 / HRTFNode wet 0.)
     if (
         target <= kSettledEps
         && mWetCurrent <= kSettledEps
+        && !(mEnabledTarget && irLive)
     ) {
         return;
     }
+    // Enabled + IR hidup + mix 0: convolver tetap diproses supaya
+    // ekornya mutakhir saat mix dinaikkan (bukan ekor basi).
 
     int offset = 0;
     int remaining = frames;
@@ -400,16 +405,17 @@ void ConvolverNode::applyConfig(
     // (potong keras = klik). Node selalu dikunjungi graph; yang
     // diatur hanya target wet — early-return di process() yang
     // memberi passthrough bit-exact saat settle di 0.
-    const float target = config.convolverEnabled ? 1.0f : 0.0f;
-    if (target != mWetTarget) {
-        if (target > 0.5f) {
+    const bool target = config.convolverEnabled;
+    mWetMixTarget = std::clamp(config.convolverWetMix, 0.0f, 1.0f);
+    if (target != mEnabledTarget) {
+        if (target) {
             // OFF -> ON: bersihkan state convolver dulu (pola
             // ReverbNode 0 -> preset / HRTFNode OFF -> ON) — ekor
             // basi dari pemakaian sebelumnya tidak boleh meledak
             // keluar.
             resetConvolvers();
         }
-        mWetTarget = target;
+        mEnabledTarget = target;
     }
 }
 

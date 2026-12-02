@@ -89,6 +89,7 @@ export interface Spec extends TurboModule {
     compressorReleaseMs: number,
     compressorKneeDb: number,
     compressorMakeupDb: number,
+    convolverWetMix: number,
     gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
@@ -142,6 +143,7 @@ export interface Spec extends TurboModule {
   // 700 Hz, ala Meier), strength 0..1, 0 = mati. Setter void tanpa
   // sessionId (engine global, seperti setBalance di atas).
   setCrossfeedStrength(strength: number): void;
+  setConvolverWetMix(value: number): void;
   setCompressorMakeupDb(value: number): void;
   setCompressorKneeDb(value: number): void;
   setCompressorReleaseMs(value: number): void;

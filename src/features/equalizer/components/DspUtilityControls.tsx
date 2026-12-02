@@ -11,6 +11,7 @@ import {
   formatChannelDelayMs,
   CHANNEL_DELAY_MAX_MS,
   formatLoudnessStrength,
+  formatConvolverWetMix,
   HIGH_PASS_MAX_HZ,
   LOW_PASS_MIN_HZ,
   LOW_PASS_MAX_HZ,
@@ -476,6 +477,34 @@ export const DspDynamicsCard = memo(() => {
         onChange={onDither}
       />
     </UtilityCard>
+  );
+});
+
+export const ConvolverWetMixSlider = memo(() => {
+  const disabled = useUtilityDisabled();
+  const convolverWetMix = useEqualizerStore((s) => s.convolverWetMix);
+  const setConvolverWetMix = useEqualizerStore(
+    (s) => s.setConvolverWetMix,
+  );
+  const flushUtilityDrag = useEqualizerStore((s) => s.flushUtilityDrag);
+  const onChange = useCallback(
+    (v: number) => setConvolverWetMix(v),
+    [setConvolverWetMix],
+  );
+  return (
+    <View style={{ paddingHorizontal: 16 }}>
+      <UtilitySliderRow
+        label="WET / MIX"
+        value={convolverWetMix}
+        formatted={formatConvolverWetMix(convolverWetMix)}
+        min={0}
+        max={1}
+        step={0.01}
+        disabled={disabled}
+        onChange={onChange}
+        onComplete={flushUtilityDrag}
+      />
+    </View>
   );
 });
 

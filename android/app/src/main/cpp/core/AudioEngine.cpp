@@ -565,6 +565,13 @@ void AudioEngine::setCompressorMakeupDb(
     mState.setCompressorMakeupDb(value);
 }
 
+void AudioEngine::setConvolverWetMix(
+    float value
+) {
+
+    mState.setConvolverWetMix(value);
+}
+
 // =====================================================
 // STEREO WIDTH
 // =====================================================

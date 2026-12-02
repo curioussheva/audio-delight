@@ -1645,6 +1645,15 @@ void EngineManager::setCompressorMakeupDb(
     );
 }
 
+void EngineManager::setConvolverWetMix(
+    float value
+) {
+
+    mEngine.setConvolverWetMix(
+        value
+    );
+}
+
 void EngineManager::setStereoWide(
     float width
 ) {

@@ -100,6 +100,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun setNativeEqEnabled(enabled: Boolean)
     private external fun setNativeBalance(balance: Float)
     private external fun setNativeCrossfeedStrength(strength: Float)
+    private external fun setNativeConvolverWetMix(value: Float)
     private external fun setNativeCompressorMakeupDb(value: Float)
     private external fun setNativeCompressorKneeDb(value: Float)
     private external fun setNativeCompressorReleaseMs(value: Float)
@@ -530,6 +531,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
         compressorReleaseMs: Double,
         compressorKneeDb: Double,
         compressorMakeupDb: Double,
+        convolverWetMix: Double,
         gaplessEnabled: Boolean,
         sessionId: Double,
         promise: Promise,
@@ -590,6 +592,7 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
             setNativeCompressorReleaseMs(compressorReleaseMs.toFloat())
             setNativeCompressorKneeDb(compressorKneeDb.toFloat())
             setNativeCompressorMakeupDb(compressorMakeupDb.toFloat())
+            setNativeConvolverWetMix(convolverWetMix.toFloat())
             setNativeGaplessEnabled(gaplessEnabled)
             Log.i(TAG, "[DSP-TIMING] applyDspEffects native=${(System.nanoTime() - t0) / 1_000_000}ms")
             promise.resolve(true)
@@ -693,6 +696,11 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setCompressorMakeupDb(value: Double) {
         if (engineAvailable) setNativeCompressorMakeupDb(value.toFloat())
         else Log.w(TAG, "setCompressorMakeupDb dibuang: engine native tidak tersedia")
+    }
+
+    override fun setConvolverWetMix(value: Double) {
+        if (engineAvailable) setNativeConvolverWetMix(value.toFloat())
+        else Log.w(TAG, "setConvolverWetMix dibuang: engine native tidak tersedia")
     }
 
     override fun setExclusiveMode(enabled: Boolean) {

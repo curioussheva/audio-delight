@@ -236,6 +236,7 @@ public:
     void setMasterGain(float gain);
     void setBalance(float balance);
     void setCrossfeedStrength(float strength);
+    void setConvolverWetMix(float value);
     void setCompressorMakeupDb(float value);
     void setCompressorKneeDb(float value);
     void setCompressorReleaseMs(float value);

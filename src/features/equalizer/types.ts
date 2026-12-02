@@ -70,6 +70,7 @@ export interface EqualizerStore {
   compressorReleaseMs: number;
   compressorKneeDb: number;
   compressorMakeupDb: number;
+  convolverWetMix: number;
   audioSessionId: number;
   isInitialized: boolean;
   // Preferensi isEQEnabled sebelum DSP Guard mematikannya saat masuk
@@ -115,6 +116,7 @@ export interface EqualizerStore {
   setCompressorReleaseMs: (value: number) => Promise<void>;
   setCompressorKneeDb: (value: number) => Promise<void>;
   setCompressorMakeupDb: (value: number) => Promise<void>;
+  setConvolverWetMix: (value: number) => Promise<void>;
   setBandGain: (index: number, gain: number) => void;
   setBandsGain: (gains: number[]) => Promise<void>; // Ditambahkan untuk Full EQ Apply
 

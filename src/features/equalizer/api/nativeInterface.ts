@@ -43,6 +43,7 @@ export interface NativeDSPInterface {
     compressorReleaseMs: number,
     compressorKneeDb: number,
     compressorMakeupDb: number,
+    convolverWetMix: number,
     gaplessEnabled: boolean,
     sessionId: number,
   ): Promise<boolean>;
@@ -62,6 +63,7 @@ export interface NativeDSPInterface {
   // Crossfeed (2026-12-01): bocoran L<->R, strength 0..1, 0 = mati.
   // Setter void tanpa sessionId (engine global, seperti setBalance).
   setCrossfeedStrength(strength: number): void;
+  setConvolverWetMix(value: number): void;
   setCompressorMakeupDb(value: number): void;
   setCompressorKneeDb(value: number): void;
   setCompressorReleaseMs(value: number): void;

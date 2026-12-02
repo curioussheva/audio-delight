@@ -599,6 +599,19 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeCompressorMakeupDb(
     });
 }
 
+JNIEXPORT void JNICALL
+Java_com_pristineaudio_dsp_NativeDSPModule_setNativeConvolverWetMix(
+    JNIEnv* env,
+    jobject,
+    jfloat value
+) {
+    pristine::jni::guardedVoid(env, "setNativeConvolverWetMix", [&] {
+
+    EngineManager::get()
+        .setConvolverWetMix(value);
+    });
+}
+
 // =====================================================
 // LIMITER
 // =====================================================

@@ -175,6 +175,10 @@ public:
         float strength
     );
 
+    void setConvolverWetMix(
+        float value
+    );
+
     void setCompressorMakeupDb(
         float value
     );

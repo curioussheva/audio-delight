@@ -36,6 +36,7 @@ jest.mock("@/features/equalizer/api/nativeInterface", () => ({
     setBalance: jest.fn(),
     // Crossfeed: void di native (2026-12-01).
     setCrossfeedStrength: jest.fn(),
+    setConvolverWetMix: jest.fn(),
     setCompressorMakeupDb: jest.fn(),
     setCompressorKneeDb: jest.fn(),
     setCompressorReleaseMs: jest.fn(),
@@ -415,6 +416,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       200,
       6,
       0,
+      1,
       true,
       7,
     );
@@ -473,6 +475,7 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
       200,
       6,
       0,
+      1,
       true,
       7,
     );
@@ -619,6 +622,17 @@ describe("logcat #9 — batch applyDspEffects + fallback APK lama", () => {
     expect(mod.compressorGainReductionDb(-18, -18, 4, 6)).toBeCloseTo(
       0.5625,
     );
+  });
+
+  it("batch membawa wet/mix convolver persist (2026-12-02)", async () => {
+    const store = loadStore();
+    store.getState().setAudioSessionId(7);
+    const batch = installBatch();
+    await store.getState().setConvolverWetMix(0.35);
+    jest.clearAllMocks();
+    await store.getState().setEQEnabled(true);
+    expect(batch.mock.calls[0]).toContain(0.35);
+    expect(native().setConvolverWetMix).not.toHaveBeenCalled();
   });
 
   it("fallback: metode batch tidak ada (APK lama) -> setter individual jalan seperti dulu", async () => {
@@ -806,6 +820,7 @@ describe("logcat #9 — bagian 3: throttle store set() slider efek", () => {
       200,
       6,
       0,
+      1,
       true,
       7,
     );
