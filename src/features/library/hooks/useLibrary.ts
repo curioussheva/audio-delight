@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { LibraryScanner } from "@/features/library/api/scanner";
+import { syncPaginationAfterExternalLoad } from "@/features/library/hooks/libraryPagination";
 import { useLibraryStore } from "@/features/library/store/libraryStore";
 import { Song } from "@/shared/types/audio";
 
@@ -234,6 +235,23 @@ export const useLibrary = (
     },
     [searchQuery, filterBy, sortBy, limit, currentOffset, setTracks],
   );
+
+  // Muatan eksternal (initial scan setTracks halaman pertama langsung
+  // ke store) tidak melewati hook ini: offset/hasMore bisa tertinggal
+  // di state load-kosong (0/false) sehingga sisa library tidak pernah
+  // termuat via scroll. Sinkronkan dari jumlah tracks di store.
+  const storeTracksLength = useLibraryStore((s) => s.tracks.length);
+  useEffect(() => {
+    const next = syncPaginationAfterExternalLoad(
+      { offset: currentOffset, hasMore },
+      storeTracksLength,
+      limit,
+    );
+    if (next) {
+      setCurrentOffset(next.offset);
+      setHasMore(next.hasMore);
+    }
+  }, [storeTracksLength, currentOffset, hasMore, limit]);
 
   const loadMore = useCallback(async () => {
     if (!hasMore || loading || globalLoadingPromise) return;

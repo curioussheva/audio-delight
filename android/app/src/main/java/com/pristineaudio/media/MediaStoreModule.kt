@@ -135,8 +135,13 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                 }
             }.toTypedArray()
 
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
-                "${MediaStore.Audio.Media.DURATION} > 10000"
+            // JANGAN saring durasi di sini: lagu pendek/intro/interlude
+            // (<=10 dtk) dan file yang durasinya tidak diketahui
+            // MediaStore (DURATION 0/NULL, mis. sebagian FLAC/DSD)
+            // adalah lagu sah — filter DURATION > 10000 dulu membuangnya
+            // diam-diam, jadi folder berisi 18 file hanya menampilkan
+            // 14. IS_MUSIC tetap penjaga ringtone/notifikasi/alarm.
+            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
 
             val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 

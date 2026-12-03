@@ -117,6 +117,31 @@ describe("getLibraryFolders / getLibraryFolderSongs — SQL atas seluruh DB", ()
     for (const sql of sqls) expect(sql).not.toContain("LIMIT");
   });
 
+  it("regresi 14/18: folder 18 file tampil 18 sesudah scan fresh >1000 lagu", async () => {
+    const rows: Row[] = [];
+    for (let i = 0; i < 1897; i++) {
+      rows.push(song({ id: `f${i}`, title: `Aaa ${i}`, folder: "Lain" }));
+    }
+    for (let i = 0; i < 18; i++) {
+      rows.push(
+        song({
+          id: `t${i}`,
+          title: `Zzz ${String(i).padStart(2, "0")}`,
+          folder: "Album18",
+          // Lagu pendek / durasi tak diketahui tetap baris DB sah dan
+          // tidak boleh disaring query folder.
+          duration: i < 4 ? 0 : 180,
+        }),
+      );
+    }
+    seed(rows);
+
+    const folders = await LibraryScanner.getLibraryFolders();
+    expect(folders.find((f) => f.path === "Album18")?.count).toBe(18);
+    const detail = await LibraryScanner.getLibraryFolderSongs("Album18");
+    expect(detail).toHaveLength(18);
+  });
+
   it("folder kosong/null dikelompokkan sebagai Music (identitas existing)", async () => {
     seed([
       song({ id: "1", folder: "" }),
