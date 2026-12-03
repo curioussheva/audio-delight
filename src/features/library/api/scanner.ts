@@ -170,6 +170,80 @@ export function buildUpdateMetadataStatement(
   };
 }
 
+export type LibraryFolderFilter = "all" | "lossless" | "hi-res";
+
+export interface LibraryFolderQuery {
+  searchQuery?: string;
+  filterBy?: LibraryFolderFilter;
+}
+
+export interface LibraryFolderSummary {
+  path: string;
+  name: string;
+  count: number;
+  duration: number;
+  artwork?: string;
+}
+
+// Identitas folder existing: basename tersimpan di kolom folder;
+// kosong/null dikelompokkan sebagai "Music" (cermin selectFolders lama).
+const FOLDER_PATH_SQL =
+  "CASE WHEN folder IS NULL OR folder = '' THEN 'Music' ELSE folder END";
+
+function escapeLikeTerm(term: string): string {
+  return term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * Kondisi WHERE bersama daftar + detail folder.
+ *
+ * Search meniru filter klien filteredSource: query dipecah per spasi,
+ * SEMUA term harus cocok, dan satu term boleh cocok di title/artist/
+ * album/folder/codec/genre. Ini sengaja lebih lengkap daripada jalur
+ * SQL Songs lama (title/artist/album, cap 200) supaya tab Folder tidak
+ * ikut terpotong. Batas jujur: LIKE SQLite hanya case-insensitive
+ * untuk ASCII, sedangkan includes() JS Unicode — term non-ASCII yang
+ * beda kapitalisasi bisa berbeda hasil.
+ *
+ * Kualitas meniru isLosslessCodec/isHiRes: codec di-trim + uppercase
+ * sebelum dicocokkan ke daftar lossless.
+ */
+function buildFolderWhere(options: LibraryFolderQuery): {
+  sql: string;
+  params: any[];
+} {
+  const conditions = ["uri IS NOT NULL AND uri != ''"];
+  const params: any[] = [];
+
+  const terms = (options.searchQuery ?? "")
+    .trim()
+    .toLowerCase()
+    .split(" ")
+    .filter(Boolean);
+  for (const term of terms) {
+    const pattern = `%${escapeLikeTerm(term)}%`;
+    conditions.push(
+      "(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR " +
+        "album LIKE ? ESCAPE '\\' OR folder LIKE ? ESCAPE '\\' OR " +
+        "codec LIKE ? ESCAPE '\\' OR genre LIKE ? ESCAPE '\\')",
+    );
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+  }
+
+  if (options.filterBy === "lossless") {
+    conditions.push(
+      `UPPER(TRIM(COALESCE(codec, ''))) IN (${LOSSLESS_CODECS_SQL_LIST})`,
+    );
+  } else if (options.filterBy === "hi-res") {
+    conditions.push(
+      `(UPPER(TRIM(COALESCE(codec, ''))) IN (${LOSSLESS_CODECS_SQL_LIST}) ` +
+        "AND (sampleRate > 48000 OR bitDepth > 16))",
+    );
+  }
+
+  return { sql: conditions.join(" AND "), params };
+}
+
 export class LibraryScanner {
   /**
    * Simpan banyak lagu dalam SATU panggilan `db.executeBatch` — jalur
@@ -372,6 +446,75 @@ export class LibraryScanner {
       // Galat dilempar supaya pemanggil bisa membedakan "gagal" dari
       // "kosong" dan membiarkan daftar lama tetap tampil.
       console.error("[LibraryScanner] Query error:", error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * Daftar folder dari SELURUH DB (GROUP BY), bukan dari halaman
+   * 1000 lagu termuat — count folder tidak lagi menyusut karena
+   * pagination tab Songs. Galat dilempar (bukan []) supaya UI bisa
+   * membedakan gagal dari kosong dan mempertahankan daftar lama.
+   */
+  static async getLibraryFolders(
+    options: LibraryFolderQuery = {},
+  ): Promise<LibraryFolderSummary[]> {
+    const where = buildFolderWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT ${FOLDER_PATH_SQL} AS path,
+                COUNT(*) AS count,
+                COALESCE(SUM(duration), 0) AS duration,
+                MAX(NULLIF(artwork, '')) AS artwork
+           FROM songs
+          WHERE ${where.sql}
+          GROUP BY ${FOLDER_PATH_SQL}`,
+        where.params,
+      );
+      const rows = result.rows?._array ?? [];
+      return rows
+        .map((row: any) => {
+          const path = String(row.path || "Music");
+          const parts = path.split(/[/\\]/);
+          return {
+            path,
+            name: parts[parts.length - 1] || "Music",
+            count: Number(row.count || 0),
+            duration: Number(row.duration || 0),
+            artwork: row.artwork || undefined,
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    } catch (error: any) {
+      console.error("[LibraryScanner] Folder query error:", error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * Semua lagu satu folder dari DB (tanpa LIMIT), urutan sama dengan
+   * daftar lagu Library: judul NOCASE, id sebagai penentu seri.
+   * Hasilnya juga antrean Play Folder.
+   */
+  static async getLibraryFolderSongs(
+    folderPath: string,
+    options: LibraryFolderQuery = {},
+  ): Promise<Song[]> {
+    const where = buildFolderWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT * FROM songs
+          WHERE ${where.sql} AND ${FOLDER_PATH_SQL} = ?
+          ORDER BY title COLLATE NOCASE ASC, id ASC`,
+        [...where.params, folderPath],
+      );
+      const rows = result.rows?._array ?? [];
+      return rows.map((row: any) => this.dbRowToSong(row));
+    } catch (error: any) {
+      console.error(
+        "[LibraryScanner] Folder songs query error:",
+        error.message,
+      );
       throw error;
     }
   }

@@ -41,7 +41,6 @@ import { useLibraryStore } from "@/features/library/store/libraryStore";
 import type { MediaTrack } from "@/features/library/store/libraryStore";
 import {
   selectArtists,
-  selectFolders,
   selectGenres,
   selectFileTypes,
   selectLibraryStats,
@@ -657,13 +656,6 @@ export default function LibraryScreen() {
         : [],
     [activeTab, debouncedFilteredSource],
   );
-  const folders = useMemo(
-    () =>
-      activeTab === "folder"
-        ? selectFolders(debouncedFilteredSource)
-        : [],
-    [activeTab, debouncedFilteredSource],
-  );
   const genres = useMemo(
     () =>
       activeTab === "genre" ? selectGenres(debouncedFilteredSource) : [],
@@ -952,6 +944,7 @@ export default function LibraryScreen() {
     // LIB-52: jangan berkedip "No results" selama query SQL masih
     // berjalan — selama itu daftar memakai filter klien sementara.
     if (
+      activeTab !== "folder" &&
       filteredSource.length === 0 &&
       searchQuery.length > 0 &&
       !sqlSearching
@@ -1060,8 +1053,8 @@ export default function LibraryScreen() {
       case "folder":
         return (
           <FolderList
-            folders={folders}
-            tracks={filteredSource}
+            searchQuery={debouncedSearchQuery}
+            filterType={filterType}
             currentTrackId={currentSongId}
             favoriteIds={favoriteIdSet}
             onSongPress={handleSongPress} // Pakai bridge

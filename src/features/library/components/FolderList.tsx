@@ -1,10 +1,18 @@
-import React, { memo, useState, useMemo, useCallback, useRef } from "react";
+import React, {
+  memo,
+  useState,
+  useMemo,
+  useCallback,
+  useRef,
+  useEffect,
+} from "react";
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -22,6 +30,14 @@ import { AlphabetSlider } from "@/features/library/components/AlphabetSlider";
 import { scrollToIndexWithFallback } from "@/features/library/utils/scrollToIndexFallback";
 import { SongRow } from "@/features/library/components/SongRow";
 import { useStableQueuePress } from "@/features/library/hooks/useStableQueuePress";
+import {
+  LibraryScanner,
+  type LibraryFolderFilter,
+  type LibraryFolderSummary,
+} from "@/features/library/api/scanner";
+import { useLibraryStore } from "@/features/library/store/libraryStore";
+import { EmptyState } from "@/shared/components/ui/EmptyState";
+import { ErrorState } from "@/shared/components/ui/ErrorState";
 import {
   ScreenList,
   type ScrollableListHandle,
@@ -107,13 +123,20 @@ const FolderRow = memo(({ item, onPress, colors }: any) => {
 // statis ALL_THEMES). Tanpa memo, tiap ganti lagu ikut me-render ulang
 // daftar + turunan di dalamnya.
 export const FolderList = memo(function FolderList({
-  folders,
-  tracks,
+  searchQuery = "",
+  filterType = "all",
   currentTrackId,
   favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
   onToggleFavorite,
-}: any) {
+}: {
+  searchQuery?: string;
+  filterType?: LibraryFolderFilter;
+  currentTrackId?: string;
+  favoriteIds?: Set<string>;
+  onSongPress: (track: any, queue: any[]) => void;
+  onToggleFavorite: (id: string) => void;
+}) {
   const { theme } = useTheme();
   const { colors } = theme;
 
@@ -123,12 +146,89 @@ export const FolderList = memo(function FolderList({
     pickReadable(["#FFFFFF", "#000000"], colors.primary[500], AA_NORMAL) ??
     "#FFFFFF";
 
-  const [selectedFolder, setSelectedFolder] = useState<any | null>(null);
+  const [selectedFolder, setSelectedFolder] =
+    useState<LibraryFolderSummary | null>(null);
+  const [folders, setFolders] = useState<LibraryFolderSummary[]>([]);
+  const [foldersLoading, setFoldersLoading] = useState(true);
+  const [foldersError, setFoldersError] = useState<string | null>(null);
+  const [detailSongs, setDetailSongs] = useState<any[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
-  const filteredSongs = useMemo(() => {
-    if (!selectedFolder) return [];
-    return (tracks ?? []).filter((t) => t.folder === selectedFolder.path);
-  }, [tracks, selectedFolder]);
+  // Sinyal perubahan DB: identitas tracks berubah saat scan/enrichment
+  // menulis ulang store. Selama enrichment, query ditunda 2 dtk (pola
+  // grouping lama) supaya tick progres tidak memicu GROUP BY berulang;
+  // sesudah enrichment berhenti, nilai terakhir langsung dipakai.
+  const tracks = useLibraryStore((s) => s.tracks);
+  const isEnriching = useLibraryStore((s) => s.isEnriching);
+  const [refreshSource, setRefreshSource] = useState(tracks);
+  useEffect(() => {
+    if (!isEnriching) {
+      setRefreshSource(tracks);
+      return;
+    }
+    const t = setTimeout(() => setRefreshSource(tracks), 2000);
+    return () => clearTimeout(t);
+  }, [tracks, isEnriching]);
+
+  // Daftar folder via SQL GROUP BY atas seluruh DB. Guard cancelled:
+  // hasil query lama (ganti search/filter cepat) tidak menimpa yang baru.
+  useEffect(() => {
+    let cancelled = false;
+    setFoldersLoading(true);
+    LibraryScanner.getLibraryFolders({
+      searchQuery,
+      filterBy: filterType,
+    })
+      .then((rows) => {
+        if (cancelled) return;
+        setFolders(rows);
+        setFoldersError(null);
+        setFoldersLoading(false);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setFoldersError(e?.message ?? "Gagal memuat folder");
+        setFoldersLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchQuery, filterType, refreshSource, retryTick]);
+
+  // Detail folder via query per folder (tanpa LIMIT pagination).
+  const selectedPath = selectedFolder?.path;
+  useEffect(() => {
+    if (!selectedPath) {
+      setDetailSongs([]);
+      setDetailLoading(false);
+      setDetailError(null);
+      return;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
+    LibraryScanner.getLibraryFolderSongs(selectedPath, {
+      searchQuery,
+      filterBy: filterType,
+    })
+      .then((rows) => {
+        if (cancelled) return;
+        setDetailSongs(rows);
+        setDetailError(null);
+        setDetailLoading(false);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setDetailError(e?.message ?? "Gagal memuat lagu folder");
+        setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPath, searchQuery, filterType, refreshSource, retryTick]);
+
+  const filteredSongs = detailSongs;
 
   // LIST-7: onPress stabil via ref (useStableQueuePress) — pola lama
   // `useCallback((t) => onSongPress(t, filteredSongs),
@@ -176,10 +276,8 @@ export const FolderList = memo(function FolderList({
   );
 
   // ── AlphabetSlider (2026-11-30) ──────────────────────────────────────
-  // Folder diurutkan nama ASC (selectFolders — localeCompare), jadi
-  // slider alfabetis valid. Tanpa loadMore: folder dihitung dari halaman
-  // termuat; huruf yang belum ada di situ langsung clamp ke huruf
-  // terdekat (tidak pernah lompat ke folder yang salah).
+  // Folder diurutkan nama ASC (localeCompare di getLibraryFolders),
+  // jadi slider alfabetis valid atas seluruh folder DB.
   const foldersListRef = useRef<ScrollableListHandle | null>(null);
   const foldersIndex = useMemo(
     () =>
@@ -203,6 +301,41 @@ export const FolderList = memo(function FolderList({
   );
 
   if (!selectedFolder) {
+    if (foldersLoading && folders.length === 0) {
+      return (
+        <View style={styles.stateCenter}>
+          <ActivityIndicator size="large" color={colors.primary[500]} />
+          <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+            Memuat folder…
+          </Text>
+        </View>
+      );
+    }
+    if (foldersError && folders.length === 0) {
+      return (
+        <ErrorState
+          title="Gagal memuat folder"
+          message={foldersError}
+          actionLabel="Coba lagi"
+          onActionPress={() => setRetryTick((v) => v + 1)}
+        />
+      );
+    }
+    if (!foldersLoading && folders.length === 0) {
+      return (
+        <EmptyState
+          title="Tidak ada folder"
+          message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+          icon={
+            <Folder
+              size={60}
+              color={colors.text.disabled}
+              strokeWidth={1.5}
+            />
+          }
+        />
+      );
+    }
     return (
       <View style={{ flex: 1 }}>
         <ScreenList
@@ -292,7 +425,14 @@ export const FolderList = memo(function FolderList({
         </View>
 
         <TouchableOpacity
-          style={[styles.playAllBtn, { backgroundColor: colors.primary[500] }]}
+          disabled={detailLoading || filteredSongs.length === 0}
+          style={[
+            styles.playAllBtn,
+            {
+              backgroundColor: colors.primary[500],
+              opacity: detailLoading || filteredSongs.length === 0 ? 0.5 : 1,
+            },
+          ]}
           // U-P2-09: guard antrean kosong — tanpa ini filteredSongs yang
           // sempat kosong memanggil playSong(undefined, []).
           onPress={() => {
@@ -307,19 +447,48 @@ export const FolderList = memo(function FolderList({
         </TouchableOpacity>
       </View>
 
-      <ScreenList
-        data={filteredSongs}
-        keyExtractor={(item) => item.id}
-        renderItem={renderFolderSongItem}
-        extraData={currentTrackId}
-        contentContainerStyle={{ paddingBottom: 150 }}
-      />
+      {detailLoading && filteredSongs.length === 0 ? (
+        <View style={styles.stateCenter}>
+          <ActivityIndicator size="large" color={colors.primary[500]} />
+          <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+            Memuat lagu…
+          </Text>
+        </View>
+      ) : detailError && filteredSongs.length === 0 ? (
+        <ErrorState
+          title="Gagal memuat lagu folder"
+          message={detailError}
+          actionLabel="Coba lagi"
+          onActionPress={() => setRetryTick((v) => v + 1)}
+        />
+      ) : !detailLoading && filteredSongs.length === 0 ? (
+        <EmptyState
+          title="Tidak ada lagu"
+          message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+        />
+      ) : (
+        <ScreenList
+          data={filteredSongs}
+          keyExtractor={(item) => item.id}
+          renderItem={renderFolderSongItem}
+          extraData={currentTrackId}
+          contentContainerStyle={{ paddingBottom: 150 }}
+        />
+      )}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  stateCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: 24,
+  },
+  stateText: { fontSize: 14, fontFamily: FONT_FAMILY.regular },
   folderRow: {
     flexDirection: "row",
     alignItems: "center",
