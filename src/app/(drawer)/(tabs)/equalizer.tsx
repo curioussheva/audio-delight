@@ -97,7 +97,7 @@ import { useHrtfGate } from "@/features/hrtf/hooks/useHrtfGate";
 import { useCrossfeedGate } from "@/features/crossfeed/hooks/useCrossfeedGate";
 import { useHrtfStore } from "@/features/hrtf/store/hrtfStore";
 import { useConvolverStore } from "@/features/convolver/store/convolverStore";
-import { BUILTIN_IR_PRESETS } from "@/features/convolver/data/builtinIrPresets";
+import { BuiltinIrPresetDropdown } from "@/features/convolver/components/BuiltinIrPresetDropdown";
 import { findBuiltinIrPresetByPath } from "@/features/convolver/data/builtinIrPresetLookup";
 import {
   combinedCurveGains,
@@ -1076,7 +1076,7 @@ const EqEffectsCard = memo(() => {
       const result = await selectBuiltinPreset(id);
       if (result.ok) {
         showToast(
-          `Preset IR "${name}" dimuat — nyalakan convolver untuk mendengar ruangnya.`,
+          `Preset IR "${name}" dimuat — nyalakan convolver untuk mendengarnya.`,
           "success",
         );
       } else if (result.error) {
@@ -1541,82 +1541,17 @@ const EqEffectsCard = memo(() => {
               </TouchableOpacity>
             ) : null}
           </View>
-          {/* PRESET IR BAWAAN — RUANG (2026-12-02).
-              7 ruang terkurasi dari eedeidk/PulseAudio-IRSs (CC0),
-              gradasi kecil → besar. Pilih satu = tulis dari base64
-              bundel lalu muat lewat loader yang sama dengan file
-              custom. File custom tetap bisa dipakai (tombol di atas). */}
-          <Text
-            style={[
-              styles.disabledCaption,
-              {
-                color: colors.text.secondary,
-                paddingHorizontal: spacing.md,
-                marginTop: spacing.sm,
-              },
-            ]}
-          >
-            PRESET BAWAAN — RUANG
-          </Text>
-          <View
-            style={{
-              marginHorizontal: spacing.md,
-              marginTop: spacing.sm,
-              gap: spacing.sm,
-            }}
-          >
-            {BUILTIN_IR_PRESETS.map((preset) => {
-              const active = preset.id === activeBuiltinIrId;
-              return (
-                <TouchableOpacity
-                  key={preset.id}
-                  onPress={() => handleSelectBuiltinIr(preset.id, preset.name)}
-                  disabled={isDSPDisabled || !isEQEnabled}
-                  style={[
-                    styles.reverbBox,
-                    {
-                      backgroundColor: colors.background.tertiary,
-                      borderColor: active
-                        ? convolverColor
-                        : colors.border.medium,
-                      borderWidth: active ? 2 : 1,
-                      padding: spacing.md,
-                      minHeight: 44,
-                      flexDirection: "column",
-                      alignItems: "flex-start",
-                      justifyContent: "center",
-                    },
-                    (isDSPDisabled || !isEQEnabled) && {
-                      opacity: 0.4,
-                    },
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Preset IR ${preset.name}`}
-                >
-                  <Text
-                    style={{
-                      fontFamily: FONT_FAMILY.medium,
-                      fontSize: 13,
-                      color: colors.text.primary,
-                    }}
-                  >
-                    {preset.name}
-                    {active ? " · AKTIF" : ""}
-                  </Text>
-                  <Text
-                    style={{
-                      fontFamily: FONT_FAMILY.regular,
-                      fontSize: 12,
-                      color: colors.text.secondary,
-                      marginTop: 2,
-                    }}
-                  >
-                    {preset.description}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          {/* PRESET IR BAWAAN — dropdown Ruang vs Efek. Tertutup
+              default supaya kartu tidak memanjang; preset aktif tetap
+              terlihat di tombol dropdown. Pilih satu = tulis dari
+              base64 bundel lalu muat lewat loader yang sama dengan
+              file custom. */}
+          <BuiltinIrPresetDropdown
+            activePresetId={activeBuiltinIrId}
+            disabled={isDSPDisabled || !isEQEnabled}
+            accentColor={convolverColor}
+            onSelect={handleSelectBuiltinIr}
+          />
           <Text
             style={[
               styles.disabledCaption,

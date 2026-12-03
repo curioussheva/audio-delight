@@ -36,6 +36,7 @@ import {
 const DATA_DIR = join(__dirname, "../../../features/convolver/data");
 
 interface IndexEntry {
+  category: "room" | "effect";
   id: string;
   name: string;
   description: string;
@@ -126,6 +127,8 @@ function parseWavMirror(bytes: Buffer, label: string) {
   }
 
   let peak = 0;
+  let peakFrame = 0;
+  let latePeak = 0;
   for (let f = 0; f < frameCount; f++) {
     let mono = 0;
     for (let ch = 0; ch < numChannels; ch++) {
@@ -148,11 +151,22 @@ function parseWavMirror(bytes: Buffer, label: string) {
       mono += value;
     }
     if (numChannels === 2) mono *= 0.5;
-    peak = Math.max(peak, Math.abs(mono));
+    if (Math.abs(mono) > peak) {
+      peak = Math.abs(mono);
+      peakFrame = f;
+    }
+    if (f >= sampleRate * 0.03) latePeak = Math.max(latePeak, Math.abs(mono));
   }
   if (!(peak > 0)) fail("IR sunyi (peak 0)");
 
-  return { sampleRateHz: sampleRate, taps48k, durationMs: Math.round((frameCount * 1000) / sampleRate) };
+  return {
+    sampleRateHz: sampleRate,
+    taps48k,
+    durationMs: Math.round((frameCount * 1000) / sampleRate),
+    peak,
+    peakMs: (peakFrame * 1000) / sampleRate,
+    latePeak,
+  };
 }
 
 describe("builtinIrPresets", () => {
@@ -160,12 +174,13 @@ describe("builtinIrPresets", () => {
     const index: IndexEntry[] = JSON.parse(
       readFileSync(join(DATA_DIR, "builtinIrPresets.json"), "utf-8"),
     );
-    expect(index.length).toBe(4);
+    expect(index.length).toBe(8);
     expect(BUILTIN_IR_PRESETS.map((p) => p.id)).toEqual(
       index.map((e) => e.id),
     );
     for (const [i, entry] of index.entries()) {
       const preset = BUILTIN_IR_PRESETS[i];
+      expect(preset.category).toBe(entry.category);
       expect(preset.name).toBe(entry.name);
       expect(preset.description).toBe(entry.description);
       expect(preset.source).toBe(entry.source);
@@ -182,8 +197,14 @@ describe("builtinIrPresets", () => {
       ids.add(p.id);
       expect(p.name.trim().length).toBeGreaterThan(0);
       expect(p.description.trim().length).toBeGreaterThan(0);
-      expect(p.source).toMatch(/^https:\/\/raw\.githubusercontent\.com\//);
-      expect(p.sourceName.endsWith(".irs")).toBe(true);
+      if (p.category === "room") {
+        expect(p.source).toMatch(/^https:\/\/raw\.githubusercontent\.com\//);
+        expect(p.sourceName.endsWith(".irs")).toBe(true);
+      } else {
+        // Efek sintetis: sumbernya script generator lokal, bukan unduhan.
+        expect(p.source).toBe("scripts/gen-synthetic-effect-irs.mjs");
+        expect(p.sourceName.endsWith(".wav")).toBe(true);
+      }
       expect(p.base64.length).toBeGreaterThan(0);
     }
   });
@@ -204,6 +225,28 @@ describe("builtinIrPresets", () => {
       expect(preset.sampleRateHz).toBe(info.sampleRateHz);
       expect(preset.taps48k).toBe(info.taps48k);
       expect(preset.durationMs).toBe(info.durationMs);
+    }
+  });
+
+  it("4 ruang + 4 efek; IR efek pendek, peak aman, tanpa spike gema telat", () => {
+    expect(BUILTIN_IR_PRESETS.filter((p) => p.category === "room")).toHaveLength(4);
+    const effects = BUILTIN_IR_PRESETS.filter((p) => p.category === "effect");
+    expect(effects.map((p) => p.id)).toEqual([
+      "builtin-ir-synthetic-old-radio",
+      "builtin-ir-synthetic-toa-megaphone",
+      "builtin-ir-synthetic-telephone",
+      "builtin-ir-synthetic-guitar-cabinet",
+    ]);
+    for (const preset of effects) {
+      const info = parseWavMirror(
+        Buffer.from(preset.base64, "base64"),
+        preset.id,
+      );
+      expect(preset.durationMs).toBeLessThanOrEqual(100);
+      expect(preset.taps48k).toBeLessThanOrEqual(4800);
+      expect(info.peak).toBeLessThanOrEqual(0.2);
+      expect(info.peakMs).toBeLessThan(1);
+      expect(info.latePeak).toBeLessThan(0.01);
     }
   });
 

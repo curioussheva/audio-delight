@@ -1,1 +1,74 @@
-[{"description":"Ruang kecil yang hangat, ala musik kamar.","file":"ir/dfx-chamber-music.wav","id":"builtin-ir-dfx-chamber-music","name":"Chamber — Musik Kamar","source":"https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/DFX%20Classic%20Chamber%20Music.irs","sourceName":"DFX Classic Chamber Music.irs"},{"description":"Ruang studio halus, minim pewarnaan — favorit thread ASR.","file":"ir/phantom-room-studio.wav","id":"builtin-ir-phantom-room-studio","name":"Phantom Room — Studio","source":"https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/Phantom%20Room%20-%20Studio.irs","sourceName":"Phantom Room - Studio.irs"},{"description":"Ruang live, sedikit lebih terbuka dari Studio.","file":"ir/phantom-room-live.wav","id":"builtin-ir-phantom-room-live","name":"Phantom Room — Live","source":"https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/Phantom%20Room%20-%20Live.irs","sourceName":"Phantom Room - Live.irs"},{"description":"Ruang teater, lebih besar dan megah.","file":"ir/phantom-room-theater.wav","id":"builtin-ir-phantom-room-theater","name":"Phantom Room — Theater","source":"https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/Phantom%20Room%20-%20Theater.irs","sourceName":"Phantom Room - Theater.irs"}]
+[
+  {
+    "category": "room",
+    "description": "Ruang kecil yang hangat, ala musik kamar.",
+    "file": "ir/dfx-chamber-music.wav",
+    "id": "builtin-ir-dfx-chamber-music",
+    "name": "Chamber — Musik Kamar",
+    "source": "https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/DFX%20Classic%20Chamber%20Music.irs",
+    "sourceName": "DFX Classic Chamber Music.irs"
+  },
+  {
+    "category": "room",
+    "description": "Ruang studio halus, minim pewarnaan — favorit thread ASR.",
+    "file": "ir/phantom-room-studio.wav",
+    "id": "builtin-ir-phantom-room-studio",
+    "name": "Phantom Room — Studio",
+    "source": "https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/Phantom%20Room%20-%20Studio.irs",
+    "sourceName": "Phantom Room - Studio.irs"
+  },
+  {
+    "category": "room",
+    "description": "Ruang live, sedikit lebih terbuka dari Studio.",
+    "file": "ir/phantom-room-live.wav",
+    "id": "builtin-ir-phantom-room-live",
+    "name": "Phantom Room — Live",
+    "source": "https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/Phantom%20Room%20-%20Live.irs",
+    "sourceName": "Phantom Room - Live.irs"
+  },
+  {
+    "category": "room",
+    "description": "Ruang teater, lebih besar dan megah.",
+    "file": "ir/phantom-room-theater.wav",
+    "id": "builtin-ir-phantom-room-theater",
+    "name": "Phantom Room — Theater",
+    "source": "https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/Phantom%20Room%20-%20Theater.irs",
+    "sourceName": "Phantom Room - Theater.irs"
+  },
+  {
+    "category": "effect",
+    "description": "Radio lama sempit — bass/treble dipotong, honk tengah. IR sintetis 100 ms.",
+    "file": "ir/synthetic-old-radio.wav",
+    "id": "builtin-ir-synthetic-old-radio",
+    "name": "Efek — Old Radio",
+    "source": "scripts/gen-synthetic-effect-irs.mjs",
+    "sourceName": "synthetic-old-radio.wav"
+  },
+  {
+    "category": "effect",
+    "description": "Horn TOA/megaphone agresif di presence. IR sintetis 80 ms.",
+    "file": "ir/synthetic-toa-megaphone.wav",
+    "id": "builtin-ir-synthetic-toa-megaphone",
+    "name": "Efek — TOA / Megaphone",
+    "source": "scripts/gen-synthetic-effect-irs.mjs",
+    "sourceName": "synthetic-toa-megaphone.wav"
+  },
+  {
+    "category": "effect",
+    "description": "Kanal telepon klasik 300–3.400 Hz. IR sintetis 70 ms.",
+    "file": "ir/synthetic-telephone.wav",
+    "id": "builtin-ir-synthetic-telephone",
+    "name": "Efek — Telepon",
+    "source": "scripts/gen-synthetic-effect-irs.mjs",
+    "sourceName": "synthetic-telephone.wav"
+  },
+  {
+    "category": "effect",
+    "description": "Cabinet gitar: thump rendah, scoop tengah, bite lalu rolloff. IR sintetis 60 ms.",
+    "file": "ir/synthetic-guitar-cabinet.wav",
+    "id": "builtin-ir-synthetic-guitar-cabinet",
+    "name": "Efek — Guitar Cabinet",
+    "source": "scripts/gen-synthetic-effect-irs.mjs",
+    "sourceName": "synthetic-guitar-cabinet.wav"
+  }
+]

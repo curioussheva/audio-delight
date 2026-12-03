@@ -148,6 +148,9 @@ function validateWav(bytes, label) {
 }
 
 const presets = index.map((entry) => {
+  if (entry.category !== "room" && entry.category !== "effect") {
+    throw new Error(`${entry.id}: category harus "room" atau "effect"`);
+  }
   const { file, ...meta } = entry;
   const bytes = readFileSync(join(dataDir, file));
   const info = validateWav(bytes, file);
@@ -166,28 +169,31 @@ const header = `// src/features/convolver/data/builtinIrPresets.ts
 // Regenerasi: \`node scripts/gen-builtin-ir-presets.mjs\`.
 //
 // 4 preset ruang (gradasi kecil → besar) dari eedeidk/PulseAudio-IRSs
-// (lisensi CC0-1.0 — bebas pakai). DIHAPUS 2026-12-02 (audit noise):
+// (lisensi CC0-1.0 — bebas pakai) + 4 preset efek sintetis pendek
+// (Old Radio, TOA/megaphone, telepon, guitar cabinet) yang dibuat
+// deterministik oleh scripts/gen-synthetic-effect-irs.mjs — tanpa
+// unduhan/lisensi pihak ketiga. DIHAPUS 2026-12-02 (audit noise):
 // DFX Concert Hall, Large Ambience, Very Large Ambience — kernel gema
-// (lonjakan −0,88 di 186 ms), bukan ruang. DIKELUARKAN dari ronde ini:
-// IR efek (bass/clarity/Dolby/DTS — EQ/crossfeed/HRTF/reverb app sudah
-// lebih baik), pasangan Dolby Headphone (L)/(R) (efeknya bergantung
-// beda L/R, hancur di-downmix mono parser), dataset ASH-Listening-Set
-// (lisensi NOASSERTION + belum terverifikasi).
+// (lonjakan −0,88 di 186 ms), bukan ruang.
 //
 // Data yang dibundel = byte WAV apa adanya (base64). Saat dipilih, JS
 // menulisnya ke documentDirectory/convolver/presets/<id>.wav lalu
 // memuat lewat loader native yang sudah ada — TANPA perubahan native.
 
+export type BuiltinIrPresetCategory = "room" | "effect";
+
 export interface BuiltinIrPreset {
+  /** Kelompok UI: ruang vs efek cabinet/speaker. */
+  category: BuiltinIrPresetCategory;
   /** Id stabil, mis. "builtin-ir-phantom-room-studio". */
   id: string;
   /** Nama ramah user di UI, mis. "Phantom Room — Studio". */
   name: string;
   /** Deskripsi satu baris di UI. */
   description: string;
-  /** URL mentah file .irs di repo sumber. */
+  /** URL repo sumber (ruang) atau path script generator (efek sintetis). */
   source: string;
-  /** Nama file asli di repo sumber, mis. "Phantom Room - Studio.irs". */
+  /** Nama file asli/sintetis, mis. "Phantom Room - Studio.irs". */
   sourceName: string;
   /** Nama file cache di perangkat, "<id>.wav". */
   fileName: string;
