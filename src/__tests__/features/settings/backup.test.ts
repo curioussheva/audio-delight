@@ -100,6 +100,29 @@ describe("buildBackup + parseImportFile (round-trip)", () => {
     expect(parsed.preset).toEqual({ ...preset, isCustom: true });
   });
 
+  it("themeId lama dimigrasi ke tema kurasi terdekat", () => {
+    const backup = buildBackup(
+      { theme: { themeId: "emerald-noir" } },
+      "1.0.37",
+    );
+    const parsed = parseImportFile(JSON.stringify(backup));
+    expect(parsed.ok).toBe(true);
+    if (parsed.kind !== "backup") return;
+    expect(parsed.backup.settings.theme).toEqual({ themeId: "forest" });
+  });
+
+  it("themeId asing dilewati dengan peringatan, bukan jadi default", () => {
+    const backup = buildBackup(
+      { theme: { themeId: "tema-dari-masa-depan" } },
+      "1.0.37",
+    );
+    const parsed = parseImportFile(JSON.stringify(backup));
+    expect(parsed.ok).toBe(true);
+    if (parsed.kind !== "backup") return;
+    expect(parsed.backup.settings.theme).toBeUndefined();
+    expect(parsed.warnings.join(" ")).toMatch(/themeId tidak dikenal/);
+  });
+
   it("seksi yang tidak ada di file tidak muncul di hasil parse (merge, bukan wipe)", () => {
     const backup = buildBackup({ hrtf: { isHrtfEnabled: true } }, "1.0.37");
     const parsed = parseImportFile(JSON.stringify(backup));

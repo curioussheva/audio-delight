@@ -23,12 +23,12 @@ describe("getRandomTheme (U-P2-35)", () => {
   });
 
   it("mengembalikan tema lain bila hanya satu tema yang tersisa di pool", () => {
-    // Pool = semua tema kecuali yang dikecualikan; dengan 24 tema,
-    // hasilnya selalu ada dan selalu berbeda dari yang dikecualikan.
+    // Pool = semua tema kecuali yang dikecualikan; ID lama
+    // "emerald-noir" dimigrasi ke "forest", jadi forest yang terkecuali.
     const ids = new Set(
       Array.from({ length: 50 }, () => getRandomTheme("emerald-noir").id),
     );
-    expect(ids.has("emerald-noir")).toBe(false);
+    expect(ids.has("forest")).toBe(false);
     expect(ids.size).toBeGreaterThan(1);
   });
 });

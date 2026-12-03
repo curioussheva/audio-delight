@@ -170,35 +170,28 @@ export interface ThemeShadows {
   xl?: object;
 }
 
+// Kurasi 2026-12-03: 8 dark + 8 light berpasangan (lihat pairs.ts).
+// ID tema lama (24 tema) dimigrasikan lewat migration.ts, bukan lagi
+// anggota union ini.
 export type ThemeId =
-  // Original themes
-  | "deep-navy"
-  | "obsidian"
-  | "light-elegant"
-  | "light-silver"
-  | "light-gray"
-  | "pure-white"
-  | "midnight-blue"
-  | "charcoal-black"
-  | "forest-green"
-  | "ocean-wave"
-  | "golden-hour"
-  | "rose-gold"
-  | "neon-cyber"
-  | "sunset-orange"
-  | "emerald-noir"
-  // pristine.ts themes
+  // Brand (pristine.ts / warm.ts)
   | "pristine-noir"
   | "pristine-porcelain"
-  // warm.ts themes (Fase 1 redesign) — tema hangat, jadi default
   | "pristine-ember"
   | "pristine-hearth"
-  // dark.ts themes
-  | "cozy-metallic"
-  | "blue-jeans"
-  | "vinyl-noir"
-  | "aged-whiskey"
-  | "graphite-slate";
+  // Kurasi (curated.ts)
+  | "charcoal"
+  | "stone"
+  | "forest"
+  | "sage"
+  | "deep-teal"
+  | "mint"
+  | "burgundy"
+  | "blush"
+  | "plum"
+  | "lavender"
+  | "slate-blue"
+  | "sky";
 
 export interface Theme {
   id: ThemeId;

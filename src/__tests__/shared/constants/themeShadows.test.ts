@@ -11,16 +11,6 @@ import { BASE_SHADOWS } from "../../../shared/constants/themes/base";
 
 const themes = Object.values(ALL_THEMES);
 
-/** 6 tema yang dulu cacat (Fase 0 §5, Fase 1 §7). */
-const FIXED_IDS = [
-  "neon-cyber",
-  "sunset-orange",
-  "forest-green",
-  "ocean-wave",
-  "golden-hour",
-  "rose-gold",
-] as const;
-
 describe("shadows tema", () => {
   it("setiap tema punya shadows sm/md/lg sebagai objek bayangan", () => {
     for (const t of themes) {
@@ -45,17 +35,14 @@ describe("shadows tema", () => {
     }
   });
 
-  it("6 tema yang dulu cacat kini memakai BASE_SHADOWS", () => {
-    for (const id of FIXED_IDS) {
-      const t = ALL_THEMES[id];
-      expect(t).toBeDefined();
+  it("semua tema kurasi memakai BASE_SHADOWS", () => {
+    for (const t of themes) {
       expect(t.shadows).toEqual(BASE_SHADOWS);
     }
   });
 
   it("bayangan memakai warna hangat, bukan hitam pekat", () => {
-    // BASE_SHADOWS (Fase 1): shadowColor "#1D130C". Tema inline di
-    // theme.ts memakai salinan lokal dengan warna yang sama.
+    // BASE_SHADOWS (Fase 1): shadowColor "#1D130C".
     for (const t of themes) {
       for (const key of ["sm", "md", "lg"] as const) {
         const s = t.shadows[key] as unknown as Record<string, unknown>;

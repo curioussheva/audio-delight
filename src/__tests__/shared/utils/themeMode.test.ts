@@ -20,10 +20,10 @@ describe("findCounterpartTheme (U-P1-26)", () => {
     expect(findCounterpartTheme("pristine-porcelain")).toBe("pristine-noir");
   });
 
-  it("tema di luar keluarga brand tetap memakai perilaku lama (lawan-mode)", () => {
-    // ocean-wave gelap → pasangannya harus tema terang.
+  it("ID lama dimigrasi lalu dipasangkan satu keluarga", () => {
+    // ocean-wave → deep-teal → mint.
     const counterpart = findCounterpartTheme("ocean-wave");
-    expect(counterpart).not.toBeNull();
+    expect(counterpart).toBe("mint");
     expect(ALL_THEMES[counterpart!].isDark).toBe(false);
   });
 

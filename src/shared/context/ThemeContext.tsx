@@ -12,9 +12,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { Theme, ThemeId } from "@/shared/constants/themes/types";
 import {
-  ALL_THEMES,
   getThemeById,
   getRandomTheme,
+  resolveThemeId,
   DEFAULT_THEME,
 } from "@/shared/constants/theme";
 import { resolveToggleTarget } from "@/shared/utils/themeMode";
@@ -43,15 +43,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     const loadTheme = async () => {
       try {
-        const saved = (await AsyncStorage.getItem(
-          THEME_STORAGE_KEY,
-        )) as ThemeId | null;
+        const saved = await AsyncStorage.getItem(THEME_STORAGE_KEY);
+        // ID lama (sebelum kurasi 8+8) dimigrasi ke tema terdekat,
+        // bukan jatuh diam-diam ke default.
+        const resolved = resolveThemeId(saved);
 
-        if (saved && saved in ALL_THEMES) {
-          // Pilihan tersimpan TIDAK PERNAH ditimpa oleh default baru
-          // (Fase 1 redesign): user lama tetap di temanya sendiri.
-          setThemeId(saved);
-          setThemeObj(getThemeById(saved));
+        if (resolved) {
+          // Pilihan tersimpan TIDAK PERNAH ditimpa oleh default baru:
+          // user lama tetap di keluarga temanya sendiri.
+          setThemeId(resolved);
+          setThemeObj(getThemeById(resolved));
+          if (saved !== resolved) {
+            await AsyncStorage.setItem(THEME_STORAGE_KEY, resolved);
+          }
         } else {
           // Instalasi baru (atau simpanan rusak): default = pasangan
           // hangat (Fase 1) mengikuti mode sistem — ember gelap,
@@ -77,8 +81,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   // ThemeProvider, jadi tiap render RootLayout (fase boot) membangunkan
   // SEMUA pemakai useTheme di seluruh app walau temanya tidak berubah.
   const setTheme = useCallback(async (newThemeId: ThemeId) => {
-    const safeId =
-      newThemeId in ALL_THEMES ? newThemeId : DEFAULT_THEME.id;
+    // ID lama dari cadangan lama dimigrasi; ID asing ke default.
+    const safeId = resolveThemeId(newThemeId) ?? DEFAULT_THEME.id;
     setThemeId(safeId);
     setThemeObj(getThemeById(safeId));
 
@@ -91,11 +95,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Toggle terang <-> gelap untuk tema AKTIF, bukan lompat ke tema tetap.
   //
-  // Versi lama hanya mengenal dua dari 20 tema: dari tema apa pun yang gelap ia
-  // melempar ke "light-elegant", dan dari yang terang ke "emerald-noir". Jadi
-  // memakai toggle saat berada di "rose-gold" membuang pilihan user ke tema
-  // yang sama sekali lain. Sekarang ia mencari kandidat dengan mode berlawanan
-  // dengan jarak warna terdekat, supaya toggle terasa seperti membalik mode.
+  // Setiap tema kurasi punya pasangan lawan-mode satu keluarga
+  // (pairs.ts), jadi toggle simetris dan tidak mengganti keluarga tema.
   const toggleTheme = useCallback(() => {
     void setTheme(resolveToggleTarget(themeId));
   }, [setTheme, themeId]);

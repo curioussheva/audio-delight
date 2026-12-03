@@ -75,6 +75,7 @@ import {
   CROSSFADE_MAX_SECONDS,
   CROSSFADE_MIN_SECONDS,
 } from "@/features/crossfade/crossfade";
+import { resolveThemeId } from "@/shared/constants/themes/migration";
 
 // ─── Format ───────────────────────────────────────────────────────────────
 
@@ -1031,7 +1032,12 @@ function sanitizeBackupSettings(
   }
   if (isRecord(raw.theme)) {
     const id = asNonEmptyString(raw.theme.themeId);
-    if (id !== undefined) s.theme = { themeId: id };
+    // ID tema lama (sebelum kurasi 8+8) dimigrasi ke tema terdekat;
+    // ID asing dilewati, bukan diterapkan sebagai default yang salah rasa.
+    const resolved = id !== undefined ? resolveThemeId(id) : null;
+    if (resolved) s.theme = { themeId: resolved };
+    else if (id !== undefined)
+      warnings.push("Seksi tema: themeId tidak dikenal — dilewati.");
     else warnings.push("Seksi tema: themeId hilang — dilewati.");
   } else if (raw.theme !== undefined) {
     warnings.push("Seksi tema bukan objek — dilewati.");
