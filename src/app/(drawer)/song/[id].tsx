@@ -28,7 +28,7 @@ import { ConfirmDialog } from "@/shared/components/ui/ConfirmDialog";
 import { SectionCard } from "@/shared/components/ui/SectionCard";
 import { PristineTextInput } from "@/shared/components/ui/PristineTextInput";
 import { useToastStore } from "@/shared/store/toastStore";
-import { FONT_FAMILY } from "@/shared/constants/themes/base";
+import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import type { ThemeColors } from "@/shared/constants/themes/types";
 import { safeGoBack } from "@/shared/utils/navigation";
 import {
@@ -169,6 +169,7 @@ interface EditFormProps {
   editForm: EditFormData;
   colors: ThemeColors;
   accentOnElevated: string;
+  panelStyle: StyleProp<ViewStyle>;
   onFieldChange: (field: keyof EditFormData, text: string) => void;
   onCancel: () => void;
   onSave: () => void;
@@ -184,11 +185,12 @@ const EditForm = memo(
     editForm,
     colors,
     accentOnElevated,
+    panelStyle,
     onFieldChange,
     onCancel,
     onSave,
   }: EditFormProps) => (
-    <SectionCard style={sectionCardStyle}>
+    <SectionCard style={panelStyle}>
       <View style={styles.sectionHeader}>
         <Edit3 size={16} color={accentOnElevated} />
         <Text style={[styles.sectionTitle, { color: accentOnElevated }]}>
@@ -317,7 +319,7 @@ const parseOptionalInt = (
 // — SectionCard sendiri yang memberi permukaan elevated + radius md +
 // bayangan md dari token (dulu kartu lokal: permukaan secondary, radius 28,
 // padding 20).
-const sectionCardStyle = { marginHorizontal: 20, marginBottom: 16 };
+const sectionCardStyle = { marginHorizontal: 16, marginBottom: 16 };
 
 export default function SongDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -338,9 +340,19 @@ export default function SongDetailScreen() {
   // accent.orange (6,68 di Ember) bila tidak.
   const accentOnElevated = accentOn(
     [colors.primary[500], colors.accent.orange],
-    colors.background.elevated,
+    colors.background.secondary,
     [colors.text.primary, colors.text.secondary],
   );
+
+  // Penpot Song Detail: panel background.secondary radius lg + border
+  // light (board Metadata/Lirik), menggantikan permukaan elevated
+  // bawaan SectionCard lewat style override.
+  const panelStyle = {
+    ...sectionCardStyle,
+    backgroundColor: colors.background.secondary,
+    borderRadius: BASE_RADIUS.lg,
+    borderColor: colors.border.light,
+  };
 
   // U-P2-50: tombol "Kembali" harus selalu punya tujuan — masuk via
   // deep link tidak ada history untuk router.back(), jadi fallback ke
@@ -1052,7 +1064,10 @@ export default function SongDetailScreen() {
                   accessibilityLabel="Edit metadata"
                   style={[
                     styles.iconBtn,
-                    { backgroundColor: `${colors.primary[500]}15` },
+                    {
+                      backgroundColor: colors.background.secondary,
+                      borderColor: colors.border.light,
+                    },
                   ]}
                 >
                   <Edit3 size={22} color={colors.primary[500]} />
@@ -1071,7 +1086,13 @@ export default function SongDetailScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={handleToggleFavorite}
-                style={styles.iconBtn}
+                style={[
+                  styles.iconBtn,
+                  {
+                    backgroundColor: colors.background.secondary,
+                    borderColor: colors.border.light,
+                  },
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel={
                   song.isFavorite ? "Hapus dari favorit" : "Tambah ke favorit"
@@ -1088,7 +1109,18 @@ export default function SongDetailScreen() {
             </View>
           </View>
 
-          <View style={styles.artworkWrapper}>
+          <Text
+            style={[styles.screenTitle, { color: colors.text.primary }]}
+          >
+            Detail Lagu
+          </Text>
+
+          <View
+            style={[
+              styles.artworkWrapper,
+              { borderColor: colors.border.light },
+            ]}
+          >
             <View
               style={[
                 StyleSheet.absoluteFill,
@@ -1130,25 +1162,100 @@ export default function SongDetailScreen() {
           </View>
         </View>
 
-        <TouchableOpacity
-          style={[
-            styles.playButton,
-            { backgroundColor: colors.primary[500] },
-            theme.shadows.lg,
-          ]}
-          onPress={handlePlay}
-        >
-          <Play size={22} color={onPrimary} fill={onPrimary} />
-          <Text style={[styles.playButtonText, { color: onPrimary }]}>
-            PUTAR SEKARANG
-          </Text>
-        </TouchableOpacity>
+        {/* Penpot Song Detail: Putar Sekarang (primary) + Lengkapi
+            Metadata (secondary) sejajar. Sync online tetap HANYA manual
+            dari screen ini; saat edit metadata tombol sync disembunyikan
+            seperti sebelumnya (form edit yang tampil). */}
+        <View style={styles.actionRow}>
+          <TouchableOpacity
+            style={[
+              styles.playButton,
+              { backgroundColor: colors.accent.primary },
+              theme.shadows.lg,
+            ]}
+            onPress={handlePlay}
+            accessibilityRole="button"
+            accessibilityLabel="Putar sekarang"
+          >
+            <Play
+              size={20}
+              color={colors.accent.onPrimary}
+              fill={colors.accent.onPrimary}
+            />
+            <Text
+              style={[
+                styles.playButtonText,
+                { color: colors.accent.onPrimary },
+              ]}
+              numberOfLines={1}
+            >
+              PUTAR SEKARANG
+            </Text>
+          </TouchableOpacity>
+          {!isEditMode && (
+            <TouchableOpacity
+              style={[
+                styles.syncButton,
+                missingCount > 0
+                  ? { backgroundColor: colors.accent.primary }
+                  : {
+                      backgroundColor: colors.background.secondary,
+                      borderWidth: 1,
+                      borderColor: colors.border.light,
+                    },
+              ]}
+              onPress={() => setSyncModalVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                missingCount > 0
+                  ? `Lengkapi dari MusicBrainz, ${missingCount} field kosong`
+                  : "Lengkapi dari MusicBrainz"
+              }
+            >
+              <Database
+                size={18}
+                color={
+                  missingCount > 0 ? colors.accent.onPrimary : colors.accent.primary
+                }
+              />
+              <Text
+                style={[
+                  styles.syncButtonText,
+                  {
+                    color:
+                      missingCount > 0 ? colors.accent.onPrimary : colors.text.primary,
+                  },
+                ]}
+              >
+                Lengkapi Metadata
+              </Text>
+              {missingCount > 0 && (
+                <View
+                  style={[
+                    styles.syncBadge,
+                    { backgroundColor: colors.accent.onPrimary },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.syncBadgeText,
+                      { color: colors.accent.primary },
+                    ]}
+                  >
+                    {missingCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          )}
+        </View>
 
         {isEditMode ? (
           <EditForm
             editForm={editForm}
             colors={colors}
             accentOnElevated={accentOnElevated}
+            panelStyle={panelStyle}
             onFieldChange={handleEditFieldChange}
             onCancel={handleCancelEdit}
             onSave={handleSaveEdit}
@@ -1175,62 +1282,9 @@ export default function SongDetailScreen() {
                 </Text>
               </View>
             )}
-            <TouchableOpacity
-              style={[
-                styles.syncButton,
-                missingCount > 0
-                  ? { backgroundColor: colors.primary[500] }
-                  : {
-                      backgroundColor: colors.background.secondary,
-                      borderWidth: 1,
-                      borderColor: colors.border.light,
-                    },
-              ]}
-              onPress={() => setSyncModalVisible(true)}
-              accessibilityRole="button"
-              accessibilityLabel={
-                missingCount > 0
-                  ? `Lengkapi dari MusicBrainz, ${missingCount} field kosong`
-                  : "Lengkapi dari MusicBrainz"
-              }
-            >
-              <Database
-                size={18}
-                color={
-                  missingCount > 0 ? onPrimary : colors.primary[500]
-                }
-              />
-              <Text
-                style={[
-                  styles.syncButtonText,
-                  {
-                    color:
-                      missingCount > 0 ? onPrimary : colors.text.primary,
-                  },
-                ]}
-              >
-                Lengkapi dari MusicBrainz
-              </Text>
-              {missingCount > 0 && (
-                <View
-                  style={[
-                    styles.syncBadge,
-                    { backgroundColor: onPrimary },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.syncBadgeText,
-                      { color: colors.primary[500] },
-                    ]}
-                  >
-                    {missingCount} kosong
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
 
-            <SectionCard style={sectionCardStyle}>
+
+            <SectionCard style={panelStyle}>
               <View style={styles.sectionHeader}>
                 <Disc size={16} color={accentOnElevated} />
                 <Text
@@ -1239,6 +1293,16 @@ export default function SongDetailScreen() {
                   METADATA ALBUM
                 </Text>
               </View>
+              <DetailRow
+                label="Judul"
+                value={isFieldMissing(song, "title") ? "-" : song.title}
+                colors={colors}
+              />
+              <DetailRow
+                label="Artis"
+                value={isFieldMissing(song, "artist") ? "-" : song.artist}
+                colors={colors}
+              />
               <DetailRow
                 label="Album"
                 value={isFieldMissing(song, "album") ? "-" : song.album}
@@ -1265,7 +1329,7 @@ export default function SongDetailScreen() {
                 ditulis ke DB (handleApplyMetadata) tapi tidak pernah
                 ditampilkan di layar ini. Kosong → "-" (konsisten dengan
                 baris detail lain). */}
-            <SectionCard style={sectionCardStyle}>
+            <SectionCard style={panelStyle}>
               <View style={styles.sectionHeader}>
                 <User size={16} color={accentOnElevated} />
                 <Text
@@ -1299,7 +1363,7 @@ export default function SongDetailScreen() {
                 lagu tanpa file .lrc. Tulis/tempel menerima teks polos
                 atau LRC; impor membaca file .lrc pilihan user; hapus
                 memakai ConfirmDialog (data user). */}
-            <SectionCard style={sectionCardStyle}>
+            <SectionCard style={panelStyle}>
               <View style={styles.sectionHeader}>
                 <Music size={16} color={accentOnElevated} />
                 <Text
@@ -1454,7 +1518,7 @@ export default function SongDetailScreen() {
               )}
             </SectionCard>
 
-            <SectionCard style={sectionCardStyle}>
+            <SectionCard style={panelStyle}>
               <View style={styles.sectionHeader}>
                 <Info size={16} color={accentOnElevated} />
                 <Text
@@ -1490,7 +1554,7 @@ export default function SongDetailScreen() {
               />
             </SectionCard>
 
-            <SectionCard style={sectionCardStyle}>
+            <SectionCard style={panelStyle}>
               <View style={styles.sectionHeader}>
                 <Folder size={16} color={accentOnElevated} />
                 <Text
@@ -1573,7 +1637,7 @@ export default function SongDetailScreen() {
 
 const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  hero: { alignItems: "center", paddingHorizontal: 20, paddingBottom: 30 },
+  hero: { alignItems: "center", paddingHorizontal: 16, paddingBottom: 24 },
   navBar: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1582,74 +1646,88 @@ const styles = StyleSheet.create({
   },
   // U-P2-01: padding 10 + ikon 22 lama = 42dp, di bawah 44dp.
   // padding 12 → 46dp (ikon 22) / 50dp (ikon 26).
-  iconBtn: { padding: 12, borderRadius: 15 },
+  iconBtn: { padding: 12, borderRadius: BASE_RADIUS.pill, borderWidth: 1, borderColor: "transparent" },
   // U-P2-09: tombol back berlabel (dipakai navBar layar utama).
   backBtn: { flexDirection: "row", alignItems: "center", gap: 4 },
   backLabel: { fontSize: 16, fontFamily: FONT_FAMILY.semiBold },
   // U-P2-01: padding 8 + ikon 20 lama = 36dp, di bawah 44dp.
   // padding 12 → 44dp.
   iconBtnSmall: { padding: 12, marginLeft: 4 },
+  screenTitle: {
+    alignSelf: "stretch",
+    fontSize: 24,
+    fontFamily: FONT_FAMILY.displayBold,
+    marginTop: 8,
+    marginBottom: 16,
+  },
   artworkWrapper: {
-    width: 280,
-    height: 280,
-    borderRadius: 40,
+    width: 248,
+    height: 248,
+    borderRadius: BASE_RADIUS.xl,
+    borderWidth: 1,
     overflow: "hidden",
-    marginBottom: 24,
+    marginBottom: 20,
   },
   artwork: { width: "100%", height: "100%" },
   title: {
-    fontSize: 26,
+    fontSize: 28,
     fontFamily: FONT_FAMILY.displayBold,
     textAlign: "center",
     marginBottom: 6,
     paddingHorizontal: 10,
   },
-  artist: { fontSize: 18, fontFamily: FONT_FAMILY.regular, textAlign: "center" },
+  artist: { fontSize: 16, fontFamily: FONT_FAMILY.regular, textAlign: "center" },
   badgeContainer: { marginTop: 16 },
-  playButton: {
+  actionRow: {
     flexDirection: "row",
-    marginHorizontal: 24,
-    height: 64,
-    borderRadius: 32,
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 16,
+  },
+  playButton: {
+    flex: 1,
+    flexDirection: "row",
+    height: 52,
+    borderRadius: BASE_RADIUS.pill,
     alignItems: "center",
     justifyContent: "center",
-    gap: 12,
-    marginBottom: 32,
+    gap: 8,
+    paddingHorizontal: 8,
   },
   playButtonText: {
-    fontSize: 16,
+    fontSize: 13,
     fontFamily: FONT_FAMILY.bold,
     // U-P2-04: tanpa `color` — warna teks di-overide inline dengan
     // onPrimary (pickReadable atas primary[500]) di pemakaian style ini.
-    letterSpacing: 1,
+    letterSpacing: 0.5,
   },
   // U1: tombol sync "Lengkapi dari MusicBrainz" — ditekankan (latar
   // primary) + badge bila ada field kosong, biasa bila sudah lengkap.
   syncButton: {
+    flex: 1,
     flexDirection: "row",
-    marginHorizontal: 24,
     height: 52,
-    borderRadius: 26,
+    borderRadius: BASE_RADIUS.pill,
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    marginBottom: 16,
+    gap: 6,
+    paddingHorizontal: 8,
   },
-  syncButtonText: { fontSize: 15, fontFamily: FONT_FAMILY.bold },
+  syncButtonText: { fontSize: 13, fontFamily: FONT_FAMILY.bold },
   syncBadge: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 2 },
   syncBadgeText: { fontSize: 12, fontFamily: FONT_FAMILY.bold },
   incompleteNotice: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    marginHorizontal: 24,
+    marginHorizontal: 16,
     marginBottom: 12,
   },
   incompleteNoticeText: { fontSize: 13, fontFamily: FONT_FAMILY.semiBold, flex: 1 },
   artistImage: {
     width: 120,
     height: 120,
-    borderRadius: 60,
+    borderRadius: BASE_RADIUS.xl,
     alignSelf: "center",
     marginBottom: 16,
   },
@@ -1660,7 +1738,7 @@ const styles = StyleSheet.create({
   lyricsActionBtn: {
     flex: 1,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: BASE_RADIUS.pill,
     paddingVertical: 10,
     alignItems: "center",
     justifyContent: "center",
@@ -1670,7 +1748,7 @@ const styles = StyleSheet.create({
   lyricsEditorInput: {
     minHeight: 160,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: BASE_RADIUS.lg,
     padding: 12,
     fontSize: 14,
     fontFamily: FONT_FAMILY.regular,
@@ -1679,7 +1757,7 @@ const styles = StyleSheet.create({
   lyricsEditorHint: { fontSize: 12, lineHeight: 16, marginTop: 8 },
   lyricsSaveBtn: {
     flex: 1,
-    borderRadius: 12,
+    borderRadius: BASE_RADIUS.pill,
     paddingVertical: 10,
     alignItems: "center",
     justifyContent: "center",
@@ -1690,17 +1768,19 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 16,
   },
-  sectionTitle: { fontSize: 11, fontFamily: FONT_FAMILY.bold, letterSpacing: 1.5 },
+  sectionTitle: { fontSize: 12, fontFamily: FONT_FAMILY.semiBold, letterSpacing: 1.2 },
   detailRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    paddingVertical: 14,
+    paddingVertical: 10,
+    minHeight: 44,
+    alignItems: "center",
     borderBottomWidth: 0.5,
   },
-  detailLabel: { fontSize: 13, flex: 0.4 },
+  detailLabel: { fontSize: 14, flex: 0.4 },
   detailValue: {
     fontSize: 14,
-    fontFamily: FONT_FAMILY.bold,
+    fontFamily: FONT_FAMILY.semiBold,
     flex: 0.6,
     textAlign: "right",
   },
@@ -1715,7 +1795,7 @@ const styles = StyleSheet.create({
     marginTop: 20,
     paddingVertical: 12,
     paddingHorizontal: 30,
-    borderRadius: 15,
+    borderRadius: BASE_RADIUS.pill,
   },
   overlay: {
     ...StyleSheet.absoluteFillObject,
