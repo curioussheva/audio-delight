@@ -38,6 +38,9 @@ export const DEFAULT_SOLFEGEGGIO_TEMPLATE_ID = "fokus";
 /** Id untuk keadaan "tidak ada template yang cocok". */
 export const CUSTOM_TEMPLATE_ID = "kustom";
 
+/** Id opsi Off: resonator + exciter + kedalaman spatial mati. */
+export const OFF_TEMPLATE_ID = "off";
+
 export const SOLFEGGIO_TEMPLATES: readonly SolfeggioTemplate[] = [
   {
     id: "tenang",

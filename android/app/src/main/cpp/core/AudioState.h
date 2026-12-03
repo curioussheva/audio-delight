@@ -453,6 +453,36 @@ public:
         );
     }
 
+    inline void setBrainwaveIntensity(
+        float value
+    ) {
+        mBrainwaveIntensity.store(
+            clampFinite(value, 0.0f, 1.0f, 0.5f),
+            std::memory_order_release
+        );
+    }
+
+    inline float brainwaveIntensity() const {
+        return mBrainwaveIntensity.load(
+            std::memory_order_acquire
+        );
+    }
+
+    inline void setSolfeggioEnabled(
+        bool value
+    ) {
+        mSolfeggioEnabled.store(
+            value,
+            std::memory_order_release
+        );
+    }
+
+    inline bool solfeggioEnabled() const {
+        return mSolfeggioEnabled.load(
+            std::memory_order_acquire
+        );
+    }
+
     // =============================================
     // RESONANCE
     // =============================================
@@ -1061,7 +1091,13 @@ private:
         mBrainwaveFreq{0.0f};
 
     std::atomic<float>
+        mBrainwaveIntensity{0.5f};
+
+    std::atomic<float>
         mResonanceIntensity{0.5f};
+
+    std::atomic<bool>
+        mSolfeggioEnabled{true};
 
     // =============================================
     // EQ

@@ -53,7 +53,10 @@ import {
   EQ_FREQUENCIES,
 } from "@/features/equalizer/constants/presets";
 import { clampSolfeggioFreq } from "@/features/equalizer/api/solfeggioTemplates";
-import { clampBrainwaveFreq } from "@/features/equalizer/api/brainwaveBands";
+import {
+  clampBrainwaveFreq,
+  clampBrainwaveIntensity,
+} from "@/features/equalizer/api/brainwaveBands";
 import {
   DEFAULT_VISIBLE_SECTIONS,
   type VisibleSections,
@@ -137,6 +140,8 @@ export interface PlayerBackupSection {
   solfeggioFreq?: number;
   solfeggioTemplateId?: string;
   brainwaveFreq?: number;
+  brainwaveIntensity?: number;
+  solfeggioEnabled?: boolean;
   audioMode?: AudioMode;
 }
 
@@ -849,6 +854,13 @@ function sanitizePlayerSection(
   if (templateId !== undefined) s.solfeggioTemplateId = templateId;
   const brainwave = asFinite(raw.brainwaveFreq);
   if (brainwave !== undefined) s.brainwaveFreq = clampBrainwaveFreq(brainwave);
+  const brainwaveIntensity = asFinite(raw.brainwaveIntensity);
+  if (brainwaveIntensity !== undefined) {
+    s.brainwaveIntensity = clampBrainwaveIntensity(brainwaveIntensity);
+  }
+  if (typeof raw.solfeggioEnabled === "boolean") {
+    s.solfeggioEnabled = raw.solfeggioEnabled;
+  }
   const audioMode: unknown = raw.audioMode;
   if (typeof audioMode === "string" && AUDIO_MODES.includes(audioMode)) {
     s.audioMode = audioMode as AudioMode;

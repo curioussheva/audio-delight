@@ -360,6 +360,14 @@ public:
         float freq
     );
 
+    void setBrainwaveIntensity(
+        float intensity
+    );
+
+    void setSolfeggioEnabled(
+        bool enabled
+    );
+
     void setResonanceIntensity(
         float intensity
     );

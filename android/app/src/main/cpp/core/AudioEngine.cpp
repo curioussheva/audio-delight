@@ -825,6 +825,20 @@ void AudioEngine::setBrainwaveFreq(
     mState.setBrainwaveFreq(freq);
 }
 
+void AudioEngine::setBrainwaveIntensity(
+    float intensity
+) {
+
+    mState.setBrainwaveIntensity(intensity);
+}
+
+void AudioEngine::setSolfeggioEnabled(
+    bool enabled
+) {
+
+    mState.setSolfeggioEnabled(enabled);
+}
+
 // =====================================================
 // RESONANCE
 // =====================================================

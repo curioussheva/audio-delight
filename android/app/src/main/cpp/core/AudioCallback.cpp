@@ -339,7 +339,9 @@ void AudioCallback::updateParameters() {
     mParams.limiterEnabled = mState.isLimiterEnabled();
     mParams.solfeggioFreq = mState.solfeggioFreq();
     mParams.brainwaveFreq = mState.brainwaveFreq();
+    mParams.brainwaveIntensity = mState.brainwaveIntensity();
     mParams.resonanceIntensity = mState.resonanceIntensity();
+    mParams.solfeggioEnabled = mState.solfeggioEnabled();
     mParams.processingMode = mState.processingMode();
 
     // 🔥 FIX (2026-10-10): EQ 10-band + bass boost ikut dibaca.
