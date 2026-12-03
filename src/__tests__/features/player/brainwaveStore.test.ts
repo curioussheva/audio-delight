@@ -72,8 +72,6 @@ const mockNative = {
   setSolfeggioFreq: jest.fn(),
   setResonanceIntensity: jest.fn(),
   setBrainwaveFreq: jest.fn(),
-  setBrainwaveIntensity: jest.fn(),
-  setSolfeggioEnabled: jest.fn(),
 };
 
 jest.mock("@/features/equalizer/api/nativeInterface", () => ({
@@ -201,31 +199,6 @@ describe("brainwaveFreq store (denyut binaural)", () => {
     const store = loadStore();
     await store.getState().setAudioMode("immersive");
     expect(native().setBrainwaveFreq).not.toHaveBeenCalled();
-  });
-
-  it("intensitas binaural terpisah dari resonansi + persist sendiri", async () => {
-    const store = loadStore();
-    await store.getState().setResonanceIntensity(0.9);
-    jest.advanceTimersByTime(100);
-    await store.getState().setBrainwaveIntensity(0.25);
-    expect(store.getState().resonanceIntensity).toBe(0.9);
-    expect(store.getState().brainwaveIntensity).toBe(0.25);
-    expect(native().setBrainwaveIntensity).toHaveBeenCalledWith(0.25);
-    await store.getState().persistSolfeggioNow();
-    expect(storage().setItem).toHaveBeenCalledWith(
-      "brainwave_intensity",
-      "0.25",
-    );
-  });
-
-  it("migrasi: kunci intensitas binaural belum ada -> ikut resonansi lama", async () => {
-    const store = loadStore();
-    storage().getItem.mockImplementation(async (key: string) =>
-      key === "resonance_intensity" ? "0.7" : null,
-    );
-    await store.getState().initStore();
-    expect(store.getState().resonanceIntensity).toBe(0.7);
-    expect(store.getState().brainwaveIntensity).toBe(0.7);
   });
 
   it("initStore memulihkan denyut tersimpan", async () => {

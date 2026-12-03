@@ -8,7 +8,6 @@ import { accentOn } from "@/shared/utils/contrast";
 import { MODE_INFO } from "@/features/equalizer/api/modeInfo";
 import {
   CUSTOM_TEMPLATE_ID,
-  OFF_TEMPLATE_ID,
   SOLFEGGIO_FREQ_MAX,
   SOLFEGGIO_FREQ_MIN,
   SOLFEGGIO_TEMPLATES,
@@ -24,7 +23,7 @@ import { usePlayerStore } from "@/features/player/store/playerStore";
 import { SwitchToDspButton } from "@/features/equalizer/components/SwitchToDspButton";
 
 /**
- * Subscreen Solfeggio (mode immersive): template + tuning + intensitas terpisah.
+ * Subscreen Solfeggio (mode immersive): template + tuning + intensitas master.
  *
  * - Template: 7 frekuensi Solfeggio (396–963 Hz), masing-masing dengan
  *   intensitas default. Memilih template mengatur frekuensi + intensitas,
@@ -35,19 +34,17 @@ import { SwitchToDspButton } from "@/features/equalizer/components/SwitchToDspBu
  * - Frekuensi: slider 100–2000 Hz (jepit di store) untuk pilihan kustom.
  * - Tuning: TuningControl bersama (dipakai juga settings) — preset A=440 /
  *   A=432, stepper ±5 sen, nonaktif di Bit-Perfect.
- * - Intensitas resonansi: slider 0–100% (resonansi + exciter + kedalaman
- *   spatial), default 50%, live ke
+ * - Intensitas: slider master 0–100% (resonansi + exciter + spatial
+ *   bersama, dan volume denyut binaural), default 50%, live ke
  *   NativeDSPModule.setResonanceIntensity lewat playerStore — dorong
  *   native di-throttle 100 ms, tulis storage saat drag selesai (P2 audit
  *   BitPerfect/Solfeggio 2026-11-20).
  * - Denyut Binaural (2026-11-20): binaural beat akhirnya dihidupkan.
  *   Chip Mati + 5 pita (Delta 2,5 / Theta 6 / Alpha 10 / Beta 18 /
  *   Gamma 40 Hz) — frekuensi denyut yang benar-benar dimainkan native
- *   (carrier tetap 200 Hz). Volume denyut slider sendiri; hanya
+ *   (carrier tetap 200 Hz). Volume denyut mengikuti Intensitas; hanya
  *   terdengar lewat headphone/IEM. Asosiasi pita atribusi tradisional,
  *   bukan klaim medis.
- * - Off template mematikan resonator + exciter + kedalaman spatial;
- *   lebar stereo widener dan binaural tetap independen.
  * - Kontrol EQ/DSP diatur di tab DSP; nilainya tetap berlaku di sini
  *   (mis. lebar widener → lebar spatial; koreksi headphone punya seksi
  *   sendiri di bawah). Yang tidak berlaku: EQ 10-band, bass, reverb,
@@ -69,8 +66,8 @@ import { SwitchToDspButton } from "@/features/equalizer/components/SwitchToDspBu
  *    TuningControl + HeadphoneSection sudah memo dan memiliki
  *    langganannya sendiri — dibungkus kartu memo statis. Peringatan
  *    "Intensitas 0%" di kartu binaural memakai selector boolean
- *    (`brainwaveIntensity === 0`) supaya kartu itu tidak bangun tiap
- *    tick drag intensitas binaural — hanya saat 0% dilintasi.
+ *    (`resonanceIntensity === 0`) supaya kartu itu tidak bangun tiap
+ *    tick drag intensitas — hanya saat 0% dilintasi.
  *    Tombol DSP memo tanpa prop (SwitchToDspButton, commit BitPerfect).
  */
 export const SolfeggioSubscreen = memo(function SolfeggioSubscreen() {
@@ -87,7 +84,6 @@ export const SolfeggioSubscreen = memo(function SolfeggioSubscreen() {
         {info.description}
       </Text>
 
-      <EducationCard />
       <TemplateCard />
       <FrequencyCard />
       <TuningCard />
@@ -136,23 +132,6 @@ function useCardStyle() {
   };
 }
 
-const EducationCard = memo(function EducationCard() {
-  const { colors, card } = useCardStyle();
-  return (
-    <View style={[styles.card, card]}>
-      <Text style={[styles.cardTitle, { color: colors.text.primary }]}>
-        Bedanya apa?
-      </Text>
-      <Text style={[styles.cardHint, { color: colors.text.secondary }]}>
-        Template Solfeggio menonjolkan resonansi frekuensi tertentu pada
-        musik. Binaural Pulse menambah denyut dari selisih nada antar-telinga
-        dan hanya terdengar lewat headphone/IEM. Keduanya bisa dipakai
-        bersama atau dimatikan sendiri-sendiri.
-      </Text>
-    </View>
-  );
-});
-
 /**
  * Kartu Template Solfeggio — hanya render ulang bila template aktif
  * berganti. Drag slider lain tidak menyentuhnya.
@@ -165,7 +144,6 @@ const TemplateCard = memo(function TemplateCard() {
 
   const activeTemplate = getSolfeggioTemplate(solfeggioTemplateId);
   const isCustom = solfeggioTemplateId === CUSTOM_TEMPLATE_ID;
-  const isOff = solfeggioTemplateId === OFF_TEMPLATE_ID;
 
   return (
     <View style={[styles.card, card]}>
@@ -174,50 +152,14 @@ const TemplateCard = memo(function TemplateCard() {
           Template Solfeggio
         </Text>
         <Text style={[styles.value, { color: accentOnSecondary }]}>
-          {isOff ? "Off" : isCustom ? "Kustom" : activeTemplate?.name}
+          {isCustom ? "Kustom" : activeTemplate?.name}
         </Text>
       </View>
       <Text style={[styles.cardHint, { color: colors.text.tertiary }]}>
-        Pilih frekuensi + intensitas awal, atau Off untuk mematikan resonansi,
-        exciter, dan kedalaman spatial. Lebar stereo dan binaural tetap
-        independen.
+        Pilih frekuensi + intensitas awal. Mengubah slider di bawah sesudahnya
+        tidak mengunci template — status jadi Kustom.
       </Text>
       <View style={[styles.chipGrid, { marginTop: spacing.sm }]}>
-        <Pressable
-          onPress={() => {
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            void setSolfeggioTemplate(OFF_TEMPLATE_ID);
-          }}
-          accessibilityRole="button"
-          accessibilityState={{ selected: isOff }}
-          accessibilityLabel="Template Solfeggio Off"
-          style={({ pressed }) => [
-            styles.chip,
-            {
-              borderColor: isOff ? colors.primary[500] : colors.border.medium,
-              borderWidth: isOff ? 2 : 1,
-              backgroundColor: isOff
-                ? colors.background.tertiary
-                : colors.background.secondary,
-            },
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text
-            style={[
-              styles.chipName,
-              {
-                color: colors.text.primary,
-                fontFamily: isOff ? FONT_FAMILY.bold : FONT_FAMILY.semiBold,
-              },
-            ]}
-          >
-            Off
-          </Text>
-          <Text style={[styles.chipFreq, { color: colors.text.secondary }]}>
-            Tidak aktif
-          </Text>
-        </Pressable>
         {SOLFEGGIO_TEMPLATES.map((template) => {
           const active = template.id === solfeggioTemplateId;
           return (
@@ -267,11 +209,9 @@ const TemplateCard = memo(function TemplateCard() {
         })}
       </View>
       <Text style={[styles.cardHint, { color: colors.text.tertiary }]}>
-        {isOff
-          ? "Off — pilih template atau geser Frekuensi untuk menghidupkan lagi."
-          : isCustom
-            ? "Kustom — frekuensi atau intensitas diubah dari template."
-            : activeTemplate?.association}
+        {isCustom
+          ? "Kustom — frekuensi atau intensitas diubah dari template."
+          : activeTemplate?.association}
       </Text>
     </View>
   );
@@ -353,7 +293,7 @@ const TuningCard = memo(function TuningCard() {
 });
 
 /**
- * Kartu Intensitas resonansi — hanya render ulang bila intensitas
+ * Kartu Intensitas master — hanya render ulang bila intensitas
  * berubah (drag slider ini, atau ganti template). Drag frekuensi
  * dan ganti binaural tidak menyentuhnya.
  */
@@ -372,7 +312,7 @@ const IntensityCard = memo(function IntensityCard() {
     <View style={[styles.card, card]}>
       <View style={styles.rowBetween}>
         <Text style={[styles.cardTitle, { color: colors.text.primary }]}>
-          Intensitas Resonansi
+          Intensitas
         </Text>
         <Text style={[styles.value, { color: accentOnSecondary }]}>
           {Math.round(resonanceIntensity * 100)}%
@@ -389,12 +329,12 @@ const IntensityCard = memo(function IntensityCard() {
         minimumTrackTintColor={colors.primary[500]}
         maximumTrackTintColor={colors.background.tertiary}
         thumbTintColor={colors.primary[500]}
-        accessibilityLabel="Intensitas resonansi Solfeggio"
+        accessibilityLabel="Intensitas Solfeggio"
         accessibilityRole="adjustable"
       />
       <Text style={[styles.cardHint, { color: colors.text.tertiary }]}>
-        Mengatur resonansi, exciter, dan kedalaman spatial. Volume binaural
-        punya slider sendiri di bawah.
+        Intensitas master — resonansi, exciter, spatial, dan volume denyut
+        binaural diatur bersama.
       </Text>
     </View>
   );
@@ -411,7 +351,7 @@ const BrainwaveCard = memo(function BrainwaveCard() {
   const accentOnSecondary = useAccentOnSecondary();
   const brainwaveFreq = usePlayerStore((s) => s.brainwaveFreq);
   const setBrainwaveFreq = usePlayerStore((s) => s.setBrainwaveFreq);
-  const intensityIsZero = usePlayerStore((s) => s.brainwaveIntensity === 0);
+  const intensityIsZero = usePlayerStore((s) => s.resonanceIntensity === 0);
 
   // Pita denyut yang benar-benar dimainkan native untuk frekuensi
   // tersimpan (ambang sama dengan ImmersiveStage).
@@ -480,54 +420,14 @@ const BrainwaveCard = memo(function BrainwaveCard() {
           : "Tidak ada denyut — hanya musik + resonator."}
       </Text>
       <Text style={[styles.cardHint, { color: colors.text.tertiary }]}>
-        Hanya terdengar lewat headphone/IEM.
+        Hanya terdengar lewat headphone/IEM. Kekuatan denyut mengikuti slider
+        Intensitas.
       </Text>
-      <BrainwaveIntensitySlider />
       {intensityIsZero && brainwaveFreq > 0 && (
         <Text style={[styles.cardHint, { color: colors.text.tertiary }]}>
-          Intensitas binaural 0% — denyut tidak terdengar; naikkan slidernya.
+          Intensitas 0% — denyut tidak terdengar; naikkan Intensitas.
         </Text>
       )}
-    </View>
-  );
-});
-
-const BrainwaveIntensitySlider = memo(function BrainwaveIntensitySlider() {
-  const { colors } = useCardStyle();
-  const accentOnSecondary = useAccentOnSecondary();
-  const brainwaveIntensity = usePlayerStore((s) => s.brainwaveIntensity);
-  const setBrainwaveIntensity = usePlayerStore(
-    (s) => s.setBrainwaveIntensity,
-  );
-  const persistSolfeggioNow = usePlayerStore((s) => s.persistSolfeggioNow);
-  const handleSlidingComplete = useCallback(
-    () => void persistSolfeggioNow(),
-    [persistSolfeggioNow],
-  );
-  return (
-    <View>
-      <View style={styles.rowBetween}>
-        <Text style={[styles.cardTitle, { color: colors.text.primary }]}>
-          Intensitas Binaural
-        </Text>
-        <Text style={[styles.value, { color: accentOnSecondary }]}>
-          {Math.round(brainwaveIntensity * 100)}%
-        </Text>
-      </View>
-      <Slider
-        style={styles.slider}
-        minimumValue={0}
-        maximumValue={1}
-        step={0.01}
-        value={brainwaveIntensity}
-        onValueChange={setBrainwaveIntensity}
-        onSlidingComplete={handleSlidingComplete}
-        minimumTrackTintColor={colors.primary[500]}
-        maximumTrackTintColor={colors.background.tertiary}
-        thumbTintColor={colors.primary[500]}
-        accessibilityLabel="Intensitas binaural"
-        accessibilityRole="adjustable"
-      />
     </View>
   );
 });

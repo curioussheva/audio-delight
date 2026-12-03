@@ -312,19 +312,8 @@ struct DSPParameters {
     float brainwaveFreq =
         0.0f;
 
-    // Volume denyut binaural sendiri (0..1), terpisah dari intensitas
-    // resonansi Solfeggio.
-    float brainwaveIntensity =
-        0.5f;
-
     float resonanceIntensity =
         0.5f;
-
-    // Off template Solfeggio: false mematikan resonator + harmonic
-    // exciter + kedalaman spatial. Lebar stereo (stereoWidth) dan
-    // binaural tetap independen.
-    bool solfeggioEnabled =
-        true;
 
     // =============================================
     // HEADPHONE CORRECTION
@@ -343,12 +332,14 @@ struct DSPParameters {
     // baru (sekali per buffer) — termasuk saat nilainya sama dengan
     // buffer sebelumnya. Gunanya: konsumen bisa membedakan "snapshot
     // yang sama dibaca ulang" dari "snapshot baru", tanpa membandingkan
-    // seluruh struct field per field. Deteksi PERUBAHAN nilai tetap lewat
+    // 352 byte field per field. Deteksi PERUBAHAN nilai tetap lewat
     // perbandingan field (mis. dspConfigEquals), bukan field ini.
     //
     // uint32_t membungkus alami setelah ~2^32 buffer (~2,5 tahun pada
     // 48000 Hz / 960 frame); bandingkan dengan !=, bukan >.
-    // Diletakkan di akhir sesudah bool di atas.
+    // Diletakkan di akhir: mengisi padding ekor struct (bool di atas),
+    // jadi sizeof(DSPParameters) tetap 352 (344 sebelum reverbPreset
+    // ditambah 2026-11-19).
     uint32_t version =
         0;
 };

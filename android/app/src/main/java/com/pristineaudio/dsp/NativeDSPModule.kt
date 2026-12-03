@@ -130,8 +130,6 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     private external fun setNativeLimiterEnabled(enabled: Boolean)
     private external fun setNativeSolfeggioFreq(freq: Float)
     private external fun setNativeBrainwaveFreq(freq: Float)
-    private external fun setNativeBrainwaveIntensity(intensity: Float)
-    private external fun setNativeSolfeggioEnabled(enabled: Boolean)
     private external fun setNativeResonanceIntensity(intensity: Float)
 
     // 🔥 Mode pemrosesan (BitPerfect=0, DSP=1, Immersive=2).
@@ -957,16 +955,6 @@ class NativeDSPModule(reactContext: ReactApplicationContext) : NativeDSPModuleSp
     override fun setBrainwaveFreq(freq: Double) {
         if (engineAvailable) setNativeBrainwaveFreq(freq.toFloat())
         else Log.w(TAG, "setBrainwaveFreq dibuang: engine native tidak tersedia")
-    }
-
-    override fun setBrainwaveIntensity(intensity: Double) {
-        if (engineAvailable) setNativeBrainwaveIntensity(intensity.toFloat())
-        else Log.w(TAG, "setBrainwaveIntensity dibuang: engine native tidak tersedia")
-    }
-
-    override fun setSolfeggioEnabled(enabled: Boolean) {
-        if (engineAvailable) setNativeSolfeggioEnabled(enabled)
-        else Log.w(TAG, "setSolfeggioEnabled dibuang: engine native tidak tersedia")
     }
 
     override fun setResonanceIntensity(intensity: Double) {

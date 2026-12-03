@@ -756,22 +756,6 @@ Java_com_pristineaudio_dsp_NativeDSPModule_setNativeBrainwaveFreq(
 }
 
 JNIEXPORT void JNICALL
-Java_com_pristineaudio_dsp_NativeDSPModule_setNativeBrainwaveIntensity(
-    JNIEnv* env, jobject, jfloat intensity) {
-    pristine::jni::guardedVoid(env, "setNativeBrainwaveIntensity", [&] {
-    EngineManager::get().setBrainwaveIntensity(intensity);
-    });
-}
-
-JNIEXPORT void JNICALL
-Java_com_pristineaudio_dsp_NativeDSPModule_setNativeSolfeggioEnabled(
-    JNIEnv* env, jobject, jboolean enabled) {
-    pristine::jni::guardedVoid(env, "setNativeSolfeggioEnabled", [&] {
-    EngineManager::get().setSolfeggioEnabled(enabled);
-    });
-}
-
-JNIEXPORT void JNICALL
 Java_com_pristineaudio_dsp_NativeDSPModule_setNativeResonanceIntensity(
     JNIEnv* env, jobject, jfloat intensity) {
     pristine::jni::guardedVoid(env, "setNativeResonanceIntensity", [&] {

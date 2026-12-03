@@ -1466,14 +1466,6 @@ void EngineManager::setBrainwaveFreq(float freq) {
     mEngine.setBrainwaveFreq(freq);
 }
 
-void EngineManager::setBrainwaveIntensity(float intensity) {
-    mEngine.setBrainwaveIntensity(intensity);
-}
-
-void EngineManager::setSolfeggioEnabled(bool enabled) {
-    mEngine.setSolfeggioEnabled(enabled);
-}
-
 void EngineManager::setResonanceIntensity(float intensity) {
     mEngine.setResonanceIntensity(intensity);
 }

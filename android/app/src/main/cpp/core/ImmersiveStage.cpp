@@ -83,16 +83,10 @@ void ImmersiveStage::process(
         return;
     }
 
-    // Off template mematikan seluruh karakter Solfeggio yang digerakkan
-    // resonanceIntensity: resonator, harmonic exciter, dan kedalaman
-    // spatial. Lebar stereo dari widener dan binaural tetap independen.
-    const float resonanceIntensity =
-        params.solfeggioEnabled ? params.resonanceIntensity : 0.0f;
-
     // ---- 1. Solfeggio resonance -------------------------------------------
 
     mSolfeggio.setFrequency(params.solfeggioFreq);
-    mSolfeggio.setIntensity(resonanceIntensity);
+    mSolfeggio.setIntensity(params.resonanceIntensity);
 
     mSolfeggio.process(left, right, numFrames);
 
@@ -101,7 +95,7 @@ void ImmersiveStage::process(
     // Drive diturunkan dari intensitas resonansi: intensitas 0 = tanpa efek,
     // supaya slider yang sama mengendalikan seluruh karakter immersive.
     // Maksimum 12 dB (bukan 24) supaya tidak mendominasi sinyal sumber.
-    mHarmonic.setDrive(resonanceIntensity * 12.0f);
+    mHarmonic.setDrive(params.resonanceIntensity * 12.0f);
 
     mHarmonic.process(left, right, numFrames);
 
@@ -117,20 +111,20 @@ void ImmersiveStage::process(
     // Depth: seberapa banyak ruang ditambahkan. Diikat ke intensitas resonansi
     // supaya satu kontrol mengendalikan seluruh karakter immersive, tapi
     // maksimum 0.4 - lebih dari itu ruangnya menenggelamkan sumber.
-    mSpatial.setDepth(resonanceIntensity * 0.4f);
+    mSpatial.setDepth(params.resonanceIntensity * 0.4f);
 
     mSpatial.process(left, right, numFrames);
 
     // ---- 4. Brainwave generator -------------------------------------------
     //
-    // brainwaveFreq 0 = tidak ada binaural beat. Volumenya slider sendiri,
-    // terpisah dari intensitas resonansi Solfeggio.
+    // brainwaveFreq 0 = tidak ada binaural beat. Volume diikat ke intensitas
+    // resonansi supaya satu kontrol menaikkan/menurunkan seluruh efek.
     if (params.brainwaveFreq > 0.0f) {
         mBrainwave.setType(
             mapFrequencyToBrainwaveType(params.brainwaveFreq)
         );
 
-        mBrainwave.setVolume(params.brainwaveIntensity);
+        mBrainwave.setVolume(params.resonanceIntensity);
 
         mBrainwave.generate(
             left,

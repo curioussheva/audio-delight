@@ -32,16 +32,13 @@ import {
 import {
   DEFAULT_SOLFEGEGGIO_FREQ,
   DEFAULT_SOLFEGEGGIO_TEMPLATE_ID,
-  OFF_TEMPLATE_ID,
   activeSolfeggioTemplateId,
   clampSolfeggioFreq,
   getSolfeggioTemplate,
 } from "@/features/equalizer/api/solfeggioTemplates";
 import {
   DEFAULT_BRAINWAVE_FREQ,
-  DEFAULT_BRAINWAVE_INTENSITY,
   clampBrainwaveFreq,
-  clampBrainwaveIntensity,
 } from "@/features/equalizer/api/brainwaveBands";
 import {
   findSongByUri,
@@ -84,8 +81,6 @@ const KEYS = {
   SOLFEGGIO_FREQ: "solfeggio_freq",
   SOLFEGGIO_TEMPLATE: "solfeggio_template",
   BRAINWAVE_FREQ: "brainwave_freq",
-  BRAINWAVE_INTENSITY: "brainwave_intensity",
-  SOLFEGGIO_ENABLED: "solfeggio_enabled",
   MODE: "audio_mode_preference",
   LAST_SONG_ID: "last_song_id",
   LAST_QUEUE_IDS: "last_queue_ids",
@@ -180,12 +175,9 @@ export interface PlayerState {
   repeat: RepeatMode;
   playbackSpeed: number;
   tuningCents: number;
-  // Intensitas resonansi Solfeggio (0..1, default 0.5 = default native
+  // Intensitas master Solfeggio (0..1, default 0.5 = default native
   // ImmersiveStage). Satu nilai untuk resonansi + exciter + spatial.
   resonanceIntensity: number;
-  // Off template: false mematikan resonator + harmonic exciter +
-  // kedalaman spatial. Lebar stereo dan binaural tetap independen.
-  solfeggioEnabled: boolean;
   // Frekuensi resonator Solfeggio (Hz, default 528 = default native).
   // Template yang dipilih user ("fokus", "tenang", …) atau "kustom" kalau
   // frekuensi/intensitas tidak lagi cocok dengan template mana pun.
@@ -193,10 +185,9 @@ export interface PlayerState {
   solfeggioTemplateId: string;
   // Frekuensi denyut binaural (Hz, 0..40, default 0 = mati = default
   // native). 0 = tidak ada denyut; >0 = denyut aktif di mode Immersive
-  // saja (tahap Brainwave di akhir rantai ImmersiveStage).
+  // saja (tahap Brainwave di akhir rantai ImmersiveStage). Volume denyut
+  // mengikuti resonanceIntensity.
   brainwaveFreq: number;
-  // Volume denyut binaural sendiri (0..1), terpisah dari resonansi.
-  brainwaveIntensity: number;
   audioMode: AudioMode;
   lyrics: LyricLine[];
   sleepTimerEnd: number | null;
@@ -234,8 +225,6 @@ export interface PlayerState {
   setSolfeggioFreq: (freq: number) => Promise<void>;
   setSolfeggioTemplate: (id: string) => Promise<void>;
   setBrainwaveFreq: (freq: number) => Promise<void>;
-  setBrainwaveIntensity: (intensity: number) => Promise<void>;
-  setSolfeggioEnabled: (enabled: boolean) => Promise<void>;
   setAudioMode: (mode: AudioMode) => Promise<void>;
   setSleepTimer: (minutes: number | null) => void;
   setCurrentSong: (song: Song | null) => void;
@@ -271,8 +260,6 @@ type SolfeggioPush = {
   freq?: number;
   intensity?: number;
   brainwave?: number;
-  brainwaveIntensity?: number;
-  solfeggioEnabled?: boolean;
 };
 // Nilai terakhir yang belum ditulis ke AsyncStorage (per key).
 let _solfeggioPendingPersist: {
@@ -280,8 +267,6 @@ let _solfeggioPendingPersist: {
   intensity?: number;
   templateId?: string;
   brainwave?: number;
-  brainwaveIntensity?: number;
-  solfeggioEnabled?: boolean;
 } = {};
 
 const flushSolfeggioPersist = async (): Promise<void> => {
@@ -306,18 +291,6 @@ const flushSolfeggioPersist = async (): Promise<void> => {
         pending.brainwave.toString(),
       );
     }
-    if (pending.brainwaveIntensity !== undefined) {
-      await AsyncStorage.setItem(
-        KEYS.BRAINWAVE_INTENSITY,
-        pending.brainwaveIntensity.toString(),
-      );
-    }
-    if (pending.solfeggioEnabled !== undefined) {
-      await AsyncStorage.setItem(
-        KEYS.SOLFEGGIO_ENABLED,
-        pending.solfeggioEnabled ? "1" : "0",
-      );
-    }
   } catch (error) {
     console.error("[Player] flushSolfeggioPersist failed:", error);
   }
@@ -339,12 +312,6 @@ const solfeggioPusher = createThrottledPusher<SolfeggioPush, SolfeggioPush>({
     }
     if (pending.brainwave !== undefined) {
       NativeDSPModule?.setBrainwaveFreq?.(pending.brainwave);
-    }
-    if (pending.brainwaveIntensity !== undefined) {
-      NativeDSPModule?.setBrainwaveIntensity?.(pending.brainwaveIntensity);
-    }
-    if (pending.solfeggioEnabled !== undefined) {
-      NativeDSPModule?.setSolfeggioEnabled?.(pending.solfeggioEnabled);
     }
     // Trailing fire = drag sudah berhenti — tulis juga storage yang
     // tertunda, supaya nilai akhir tersimpan walau onSlidingComplete
@@ -371,11 +338,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playbackSpeed: 1.0,
   tuningCents: 0,
   resonanceIntensity: 0.5,
-  solfeggioEnabled: true,
   solfeggioFreq: DEFAULT_SOLFEGEGGIO_FREQ,
   solfeggioTemplateId: DEFAULT_SOLFEGEGGIO_TEMPLATE_ID,
   brainwaveFreq: DEFAULT_BRAINWAVE_FREQ,
-  brainwaveIntensity: DEFAULT_BRAINWAVE_INTENSITY,
   audioMode: "dsp",
   lyrics: [],
   sleepTimerEnd: null,
@@ -395,8 +360,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         solfeggioFreqRaw,
         solfeggioTemplateRaw,
         brainwaveFreqRaw,
-        brainwaveIntensityRaw,
-        solfeggioEnabledRaw,
         mode,
         lastSongId,
         lastQueueIdsRaw,
@@ -408,8 +371,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           AsyncStorage.getItem(KEYS.SOLFEGGIO_FREQ),
           AsyncStorage.getItem(KEYS.SOLFEGGIO_TEMPLATE),
           AsyncStorage.getItem(KEYS.BRAINWAVE_FREQ),
-          AsyncStorage.getItem(KEYS.BRAINWAVE_INTENSITY),
-          AsyncStorage.getItem(KEYS.SOLFEGGIO_ENABLED),
           AsyncStorage.getItem(KEYS.MODE),
           AsyncStorage.getItem(KEYS.LAST_SONG_ID),
           AsyncStorage.getItem(KEYS.LAST_QUEUE_IDS),
@@ -426,27 +387,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const restoredFreq = solfeggioFreqRaw
         ? clampSolfeggioFreq(parseFloat(solfeggioFreqRaw))
         : DEFAULT_SOLFEGEGGIO_FREQ;
-      const restoredEnabled =
-        solfeggioEnabledRaw !== null
-          ? solfeggioEnabledRaw === "1"
-          : solfeggioTemplateRaw !== OFF_TEMPLATE_ID;
-      const restoredTemplate = !restoredEnabled
-        ? OFF_TEMPLATE_ID
-        : solfeggioTemplateRaw &&
-            getSolfeggioTemplate(solfeggioTemplateRaw)?.freq === restoredFreq &&
-            getSolfeggioTemplate(solfeggioTemplateRaw)?.intensity ===
-              restoredIntensity
+      const restoredTemplate =
+        solfeggioTemplateRaw &&
+        getSolfeggioTemplate(solfeggioTemplateRaw)?.freq === restoredFreq &&
+        getSolfeggioTemplate(solfeggioTemplateRaw)?.intensity ===
+          restoredIntensity
           ? solfeggioTemplateRaw
           : activeSolfeggioTemplateId(restoredFreq, restoredIntensity);
       // Denyut binaural tersimpan (0 = mati = default engine).
       const restoredBrainwave = brainwaveFreqRaw
         ? clampBrainwaveFreq(parseFloat(brainwaveFreqRaw))
         : DEFAULT_BRAINWAVE_FREQ;
-      // Migrasi: sebelum slider terpisah, volume binaural mengikuti
-      // resonanceIntensity. Kunci baru belum ada -> mulai dari nilai lama.
-      const restoredBrainwaveIntensity = brainwaveIntensityRaw
-        ? clampBrainwaveIntensity(parseFloat(brainwaveIntensityRaw))
-        : restoredIntensity;
 
       set({
         ...(speed ? { playbackSpeed: parseFloat(speed) } : {}),
@@ -461,8 +412,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           ? { solfeggioTemplateId: restoredTemplate }
           : {}),
         ...(brainwaveFreqRaw ? { brainwaveFreq: restoredBrainwave } : {}),
-        brainwaveIntensity: restoredBrainwaveIntensity,
-        solfeggioEnabled: restoredEnabled,
         ...(mode ? { audioMode: mode as AudioMode } : {}),
       });
 
@@ -1424,7 +1373,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           console.warn("[Player] terapkan tuningCents gagal:", tuneErr);
         }
 
-        // Intensitas resonansi Solfeggio tersimpan — terapkan sebelum play,
+        // Intensitas master Solfeggio tersimpan — terapkan sebelum play,
         // pola yang sama dengan tuning di atas (native default 0.5
         // setelah app restart).
         try {
@@ -1456,13 +1405,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           const beat = get().brainwaveFreq;
           if (beat !== 0) {
             NativeDSPModule?.setBrainwaveFreq?.(beat);
-          }
-          const beatIntensity = get().brainwaveIntensity;
-          if (beatIntensity !== DEFAULT_BRAINWAVE_INTENSITY) {
-            NativeDSPModule?.setBrainwaveIntensity?.(beatIntensity);
-          }
-          if (!get().solfeggioEnabled) {
-            NativeDSPModule?.setSolfeggioEnabled?.(false);
           }
         } catch (beatErr) {
           console.warn("[Player] terapkan brainwaveFreq gagal:", beatErr);
@@ -1596,7 +1538,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  // Intensitas resonansi Solfeggio (0..1). State store di-update langsung
+  // Intensitas master Solfeggio (0..1). State store di-update langsung
   // tiap tick (UI responsif); dorong native di-throttle 100 ms dan tulis
   // AsyncStorage ditunda sampai drag selesai (P2 audit, pola
   // pushMasterGainThrottled) — dulu tiap tick = 2× setItem + 1× JNI.
@@ -1605,11 +1547,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const clamped = Math.min(1, Math.max(0, intensity));
       set({ resonanceIntensity: clamped });
       // Intensitas berubah -> template aktif bisa jadi "kustom".
-      // Saat Off, menggeser intensitas hanya menyiapkan nilai berikutnya;
-      // tidak diam-diam menghidupkan resonansi.
-      const templateId = get().solfeggioEnabled
-        ? activeSolfeggioTemplateId(get().solfeggioFreq, clamped)
-        : OFF_TEMPLATE_ID;
+      const templateId = activeSolfeggioTemplateId(
+        get().solfeggioFreq,
+        clamped,
+      );
       set({ solfeggioTemplateId: templateId });
       _solfeggioPendingPersist.intensity = clamped;
       _solfeggioPendingPersist.templateId = templateId;
@@ -1624,9 +1565,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setSolfeggioFreq: async (freq: number) => {
     try {
       const clamped = clampSolfeggioFreq(freq);
-      // Frekuensi manual adalah pilihan eksplisit untuk memakai
-      // resonansi lagi, jadi keluar dari Off.
-      set({ solfeggioFreq: clamped, solfeggioEnabled: true });
+      set({ solfeggioFreq: clamped });
       const templateId = activeSolfeggioTemplateId(
         clamped,
         get().resonanceIntensity,
@@ -1634,8 +1573,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({ solfeggioTemplateId: templateId });
       _solfeggioPendingPersist.freq = clamped;
       _solfeggioPendingPersist.templateId = templateId;
-      _solfeggioPendingPersist.solfeggioEnabled = true;
-      solfeggioPusher.push({ freq: clamped, solfeggioEnabled: true });
+      solfeggioPusher.push({ freq: clamped });
     } catch (error) {
       console.error("[Player] setSolfeggioFreq failed:", error);
     }
@@ -1647,7 +1585,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   // setSolfeggioTemplate. Native menerima Hz denyut dan memetakan ke pita
   // (<4 Delta, <8 Theta, <13 Alpha, <30 Beta, sisanya Gamma); yang
   // dimainkan selalu salah satu dari 2.5/6/10/18/40 Hz, carrier tetap
-  // 200 Hz, volume slider binaural sendiri.
+  // 200 Hz, volume mengikuti resonanceIntensity.
   setBrainwaveFreq: async (freq: number) => {
     try {
       const clamped = clampBrainwaveFreq(freq);
@@ -1659,35 +1597,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       await get().persistSolfeggioNow();
     } catch (error) {
       console.error("[Player] setBrainwaveFreq failed:", error);
-    }
-  },
-
-  setBrainwaveIntensity: async (intensity: number) => {
-    try {
-      const clamped = clampBrainwaveIntensity(intensity);
-      set({ brainwaveIntensity: clamped });
-      _solfeggioPendingPersist.brainwaveIntensity = clamped;
-      solfeggioPusher.push({ brainwaveIntensity: clamped });
-    } catch (error) {
-      console.error("[Player] setBrainwaveIntensity failed:", error);
-    }
-  },
-
-  setSolfeggioEnabled: async (enabled: boolean) => {
-    try {
-      const templateId = enabled
-        ? activeSolfeggioTemplateId(
-            get().solfeggioFreq,
-            get().resonanceIntensity,
-          )
-        : OFF_TEMPLATE_ID;
-      set({ solfeggioEnabled: enabled, solfeggioTemplateId: templateId });
-      _solfeggioPendingPersist.solfeggioEnabled = enabled;
-      _solfeggioPendingPersist.templateId = templateId;
-      solfeggioPusher.push({ solfeggioEnabled: enabled });
-      await get().persistSolfeggioNow();
-    } catch (error) {
-      console.error("[Player] setSolfeggioEnabled failed:", error);
     }
   },
 
@@ -1703,10 +1612,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   // atau frekuensi sesudahnya membuat template aktif jadi "kustom".
   setSolfeggioTemplate: async (id: string) => {
     try {
-      if (id === OFF_TEMPLATE_ID) {
-        await get().setSolfeggioEnabled(false);
-        return;
-      }
       const template = getSolfeggioTemplate(id);
       if (!template) {
         console.warn("[Player] setSolfeggioTemplate: id tak dikenal:", id);
@@ -1714,8 +1619,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       await get().setSolfeggioFreq(template.freq);
       await get().setResonanceIntensity(template.intensity);
-      set({ solfeggioEnabled: true, solfeggioTemplateId: template.id });
-      _solfeggioPendingPersist.solfeggioEnabled = true;
+      set({ solfeggioTemplateId: template.id });
       // Pilih template = aksi diskrit (ketuk), bukan drag — tulis
       // storage langsung, jangan tunggu drag selesai.
       _solfeggioPendingPersist.templateId = template.id;
@@ -1768,8 +1672,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (beat !== 0) {
         NativeDSPModule?.setBrainwaveFreq?.(beat);
       }
-      NativeDSPModule?.setBrainwaveIntensity?.(get().brainwaveIntensity);
-      NativeDSPModule?.setSolfeggioEnabled?.(get().solfeggioEnabled);
     }
 
     // Jalur: hanya relevan untuk bit-perfect.

@@ -169,16 +169,12 @@ describe("solfeggio subscreen node render", () => {
       "usePlayerStore((s) => s.setBrainwaveFreq)",
     );
     expect(brainwaveBody).toContain(
-      "usePlayerStore((s) => s.brainwaveIntensity === 0)",
+      "usePlayerStore((s) => s.resonanceIntensity === 0)",
     );
     expect(brainwaveBody).toContain(
       "{intensityIsZero && brainwaveFreq > 0 && (",
     );
     expect(brainwaveBody).not.toContain("resonanceIntensity * 100");
-    expect(brainwaveBody).toContain("BrainwaveIntensitySlider");
-    expect(src).toContain("Bedanya apa?");
-    expect(src).toContain("Template Solfeggio Off");
-    expect(src).toContain("Intensitas Binaural");
   });
 
   test("Solfeggio: TuningCard + HeadphoneCard statis (anak memo yang punya langganan sendiri)", () => {

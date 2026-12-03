@@ -146,8 +146,6 @@ export async function collectBackupSettings(
       solfeggioFreq: player.solfeggioFreq,
       solfeggioTemplateId: player.solfeggioTemplateId,
       brainwaveFreq: player.brainwaveFreq,
-      brainwaveIntensity: player.brainwaveIntensity,
-      solfeggioEnabled: player.solfeggioEnabled,
       audioMode: player.audioMode,
     },
     library: {
@@ -727,24 +725,6 @@ async function applyPlayer(
     steps.push([
       "frekuensi brainwave",
       () => player.setBrainwaveFreq(section.brainwaveFreq!),
-    ]);
-  }
-  // Backup lama belum punya slider binaural terpisah: volumenya dulu
-  // mengikuti resonanceIntensity, jadi pulihkan dari nilai itu.
-  const brainwaveIntensity =
-    section.brainwaveIntensity ?? section.resonanceIntensity;
-  if (brainwaveIntensity !== undefined) {
-    steps.push([
-      "intensitas binaural",
-      () => player.setBrainwaveIntensity(brainwaveIntensity),
-    ]);
-  }
-  // Enabled diterapkan sesudah template/freq/intensitas: freq manual
-  // menghidupkan resonansi, jadi Off dari backup harus menang terakhir.
-  if (section.solfeggioEnabled !== undefined) {
-    steps.push([
-      "template Solfeggio aktif/mati",
-      () => player.setSolfeggioEnabled(section.solfeggioEnabled!),
     ]);
   }
   // Mode PALING AKHIR: ganti mode memicu DSP Guard / reset rantai.
