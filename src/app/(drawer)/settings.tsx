@@ -62,7 +62,7 @@ import {
   useArtworkDisplayStore,
   type ArtworkFit,
 } from "@/features/player/store/artworkDisplayStore";
-import { FONT_FAMILY } from "@/shared/constants/themes/base";
+import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import { pickReadable, accentOn, compositeOver, AA_NORMAL } from "@/shared/utils/contrast";
 import { useAudioOutput } from "@/features/hardware/hooks/useAudioOutput";
 import { useDSPProcessingGate } from "@/features/hardware/hooks/useDSPProcessingGate";
@@ -150,7 +150,7 @@ const SectionHeader: React.FC<SectionHeaderProps> = ({
         styles.sectionHeader,
         {
           padding: spacing.md,
-          borderBottomColor: colors.background.tertiary,
+          borderBottomColor: colors.border.light,
         },
       ]}
       onPress={onPress}
@@ -211,7 +211,7 @@ const SettingRow: React.FC<SettingRowProps> = ({
       {
         paddingVertical: spacing.sm,
         paddingHorizontal: spacing.md,
-        borderTopColor: colors.background.tertiary,
+        borderTopColor: colors.border.light,
         borderTopWidth: bordered ? 1 : 0,
       },
     ]}
@@ -303,9 +303,9 @@ const CrossfadeSetting = memo(function CrossfadeSetting({
           value={crossfadeShown}
           onValueChange={setCrossfadeDraft}
           onSlidingComplete={handleCrossfadeComplete}
-          minimumTrackTintColor={colors.primary[500]}
+          minimumTrackTintColor={colors.accent.primary}
           maximumTrackTintColor={colors.background.tertiary}
-          thumbTintColor={colors.primary[500]}
+          thumbTintColor={colors.accent.primary}
           accessibilityLabel="Durasi crossfade antar lagu"
           accessibilityRole="adjustable"
         />
@@ -347,15 +347,18 @@ export default function SettingsScreen() {
       AA_NORMAL,
     ) ?? colors.background.primary;
 
-  // FASE 3 Settings: seksi memakai SectionCard (Fase 2) — permukaan
-  // elevated + radius md + bayangan md + hairline border dari token.
+  // Penpot Settings: tiap seksi = panel background.secondary radius lg
+  // + border.light (board TAMPILAN/AUDIO/LIBRARY & METADATA).
   // padding 0: header/baris di dalam sudah mengatur paddingnya sendiri
   // (SectionHeader padding md, SettingRow padding sm/md); padding kartu
-  // akan menggandakannya. marginBottom tetap seperti Section lokal dulu.
+  // akan menggandakannya.
   const sectionCardStyle: ViewStyle = {
     marginBottom: spacing.md,
     padding: 0,
     overflow: "hidden",
+    backgroundColor: colors.background.secondary,
+    borderRadius: BASE_RADIUS.lg,
+    borderColor: colors.border.light,
   };
 
   // FASE 3 Settings: teks status yang terbaca — status.error/warning
@@ -1072,13 +1075,21 @@ export default function SettingsScreen() {
             paddingVertical: spacing.sm,
             paddingHorizontal: spacing.md,
             borderBottomWidth: 1,
-            borderBottomColor: colors.background.tertiary,
+            borderBottomColor: colors.border.light,
           },
         ]}
       >
         <View style={styles.row}>
           <Brush size={20} color={colors.text.secondary} strokeWidth={2.2} />
-          <Text style={{ color: colors.text.primary, marginLeft: spacing.sm }}>
+          <Text
+            style={{
+              color: colors.text.primary,
+              marginLeft: spacing.sm,
+              fontFamily: FONT_FAMILY.semiBold,
+              fontSize: 16,
+              lineHeight: 24,
+            }}
+          >
             Tema
           </Text>
         </View>
@@ -1110,7 +1121,7 @@ export default function SettingsScreen() {
             paddingVertical: spacing.sm,
             paddingHorizontal: spacing.md,
             borderBottomWidth: 1,
-            borderBottomColor: colors.background.tertiary,
+            borderBottomColor: colors.border.light,
           },
         ]}
       >
@@ -1120,7 +1131,15 @@ export default function SettingsScreen() {
           ) : (
             <Sun size={20} color={colors.text.secondary} strokeWidth={2.2} />
           )}
-          <Text style={{ color: colors.text.primary, marginLeft: spacing.sm }}>
+          <Text
+            style={{
+              color: colors.text.primary,
+              marginLeft: spacing.sm,
+              fontFamily: FONT_FAMILY.semiBold,
+              fontSize: 16,
+              lineHeight: 24,
+            }}
+          >
             Mode Gelap
           </Text>
         </View>
@@ -1129,7 +1148,7 @@ export default function SettingsScreen() {
           onValueChange={toggleTheme}
           trackColor={{
             false: colors.background.tertiary,
-            true: colors.primary[500],
+            true: colors.accent.primary,
           }}
           thumbColor={isDarkMode ? colors.text.primary : colors.text.secondary}
         />
@@ -1154,7 +1173,15 @@ export default function SettingsScreen() {
             color={colors.text.secondary}
             strokeWidth={2.2}
           />
-          <Text style={{ color: colors.text.primary, marginLeft: spacing.sm }}>
+          <Text
+            style={{
+              color: colors.text.primary,
+              marginLeft: spacing.sm,
+              fontFamily: FONT_FAMILY.semiBold,
+              fontSize: 16,
+              lineHeight: 24,
+            }}
+          >
             Tampilan Sampul
           </Text>
         </View>
@@ -1186,17 +1213,17 @@ export default function SettingsScreen() {
                 onPress={() => setArtworkFit(option.id)}
                 style={{
                   flex: 1,
-                  borderRadius: 12,
+                  borderRadius: BASE_RADIUS.lg,
                   paddingVertical: spacing.sm,
                   paddingHorizontal: spacing.md,
                   alignItems: "center",
                   backgroundColor: isActive
-                    ? colors.primary[500]
-                    : colors.background.tertiary,
+                    ? colors.accent.primary
+                    : colors.background.secondary,
                   borderWidth: 1,
                   borderColor: isActive
-                    ? colors.primary[500]
-                    : colors.border.medium,
+                    ? colors.accent.primary
+                    : colors.border.light,
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isActive }}
@@ -1204,15 +1231,15 @@ export default function SettingsScreen() {
               >
                 <Text
                   style={{
-                    color: isActive ? onAccent : colors.text.primary,
-                    fontWeight: "700",
+                    color: isActive ? colors.accent.onPrimary : colors.text.primary,
+                    fontFamily: FONT_FAMILY.semiBold,
                   }}
                 >
                   {option.label}
                 </Text>
                 <Text
                   style={{
-                    color: isActive ? onAccent : colors.text.secondary,
+                    color: isActive ? colors.accent.onPrimary : colors.text.secondary,
                     fontSize: 11,
                     marginTop: 2,
                     textAlign: "center",
@@ -1525,7 +1552,7 @@ export default function SettingsScreen() {
                 }}
                 trackColor={{
                   false: colors.background.tertiary,
-                  true: colors.primary[500],
+                  true: colors.accent.primary,
                 }}
                 thumbColor={
                   audioMode === "bit-perfect"
@@ -1563,6 +1590,10 @@ export default function SettingsScreen() {
               style={{
                 color: colors.text.secondary,
                 fontSize: 12,
+                lineHeight: 16,
+                fontFamily: FONT_FAMILY.semiBold,
+                letterSpacing: 1.2,
+                textTransform: "uppercase",
                 marginBottom: spacing.xs,
               }}
             >
@@ -1586,13 +1617,34 @@ export default function SettingsScreen() {
                   onPress={() => handleSelectMode(m.id)}
                   style={[
                     styles.dacItem,
+                    {
+                      backgroundColor: colors.background.secondary,
+                      borderColor: colors.border.light,
+                    },
                     isActive && {
-                      backgroundColor: colors.primary[500] + "25",
-                      borderColor: colors.primary[500],
+                      backgroundColor: colors.accent.primary + "25",
+                      borderColor: colors.accent.primary,
                     },
                   ]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: isActive }}
+                  accessibilityLabel={m.label}
                 >
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    {/* Radio Penpot: lingkaran aksen saat mode aktif. */}
+                    <View
+                      style={[
+                        styles.modeRadio,
+                        {
+                          borderColor: isActive
+                            ? colors.accent.primary
+                            : colors.border.light,
+                          backgroundColor: isActive
+                            ? colors.accent.primary
+                            : colors.background.tertiary,
+                        },
+                      ]}
+                    />
                     <m.Icon
                       size={16}
                       color={isFallback ? colors.status.error : m.color}
@@ -1617,13 +1669,6 @@ export default function SettingsScreen() {
                           : m.hint}
                       </Text>
                     </View>
-                    {isActive && (
-                      <CheckCircle
-                        size={20}
-                        color={accentOnSecondary}
-                        strokeWidth={2.5}
-                      />
-                    )}
                   </View>
 
                   {/* Status jalur untuk bit-perfect: dilaporkan, bukan diblokir. */}
@@ -1684,7 +1729,7 @@ export default function SettingsScreen() {
                 onValueChange={dspGate.setEnabled}
                 trackColor={{
                   false: colors.background.tertiary,
-                  true: colors.primary[500],
+                  true: colors.accent.primary,
                 }}
                 thumbColor={
                   dspGate.enabled ? colors.text.primary : colors.text.secondary
@@ -1759,7 +1804,7 @@ export default function SettingsScreen() {
               onValueChange={handleToggleReplayGain}
               trackColor={{
                 false: colors.background.tertiary,
-                true: colors.primary[500],
+                true: colors.accent.primary,
               }}
               thumbColor={
                 isReplayGainEnabled ? colors.text.primary : colors.text.secondary
@@ -1869,7 +1914,7 @@ export default function SettingsScreen() {
               }
               trackColor={{
                 false: colors.background.tertiary,
-                true: colors.primary[500],
+                true: colors.accent.primary,
               }}
               thumbColor={
                 gaplessEnabled
@@ -1930,7 +1975,7 @@ export default function SettingsScreen() {
               }
               trackColor={{
                 false: colors.background.tertiary,
-                true: colors.primary[500],
+                true: colors.accent.primary,
               }}
               thumbColor={
                 outputProfilesEnabled
@@ -2463,7 +2508,7 @@ export default function SettingsScreen() {
               onValueChange={handleToggleAutoEnriching}
               trackColor={{
                 false: colors.background.tertiary,
-                true: colors.primary[500],
+                true: colors.accent.primary,
               }}
               thumbColor={
                 isAutoEnrichingEnabled ? colors.text.primary : colors.text.secondary
@@ -2493,7 +2538,7 @@ export default function SettingsScreen() {
               onValueChange={handleToggleAutoScan}
               trackColor={{
                 false: colors.background.tertiary,
-                true: colors.primary[500],
+                true: colors.accent.primary,
               }}
               thumbColor={
                 isAutoScanEnabled ? colors.text.primary : colors.text.secondary
@@ -2755,7 +2800,9 @@ export default function SettingsScreen() {
               alignItems: "center",
               justifyContent: "space-between",
               backgroundColor: colors.background.tertiary,
-              borderRadius: 12,
+              borderRadius: BASE_RADIUS.lg,
+              borderWidth: 1,
+              borderColor: colors.border.light,
               padding: spacing.md,
             }}
           >
@@ -2786,6 +2833,7 @@ export default function SettingsScreen() {
           tanpa padding horizontal sendiri. */}
       <ScreenHeader
         title="Settings"
+        subtitle="Tampilan, audio, library & cadangan"
         variant="large"
         style={{ paddingHorizontal: 0, marginBottom: spacing.md }}
       />
@@ -2814,7 +2862,16 @@ export default function SettingsScreen() {
           strokeWidth={2.5}
           style={{ marginRight: 8 }}
         />
-        <Text style={{ color: errorOnResetBg }}>Reset All Settings</Text>
+        <Text
+          style={{
+            color: errorOnResetBg,
+            fontFamily: FONT_FAMILY.semiBold,
+            fontSize: 16,
+            lineHeight: 24,
+          }}
+        >
+          Reset All Settings
+        </Text>
       </TouchableOpacity>
 
       <ThemePicker
@@ -2899,19 +2956,26 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     borderBottomWidth: 1,
   },
-  sectionTitle: { fontSize: 18, fontFamily: FONT_FAMILY.bold },
+  sectionTitle: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILY.semiBold,
+    letterSpacing: 1.2,
+    textTransform: "uppercase",
+  },
   settingRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    minHeight: 56,
   },
   row: { flexDirection: "row", alignItems: "center" },
-  themeColorDot: { width: 20, height: 20, borderRadius: 4 },
+  themeColorDot: { width: 20, height: 20, borderRadius: BASE_RADIUS.sm },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
-  pill: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 20 },
+  pill: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: BASE_RADIUS.pill },
   resetButton: {
     padding: 16,
-    borderRadius: 12,
+    borderRadius: BASE_RADIUS.lg,
     alignItems: "center",
     borderWidth: 1,
     flexDirection: "row",
@@ -2933,6 +2997,16 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderRadius: BASE_RADIUS.lg,
+    marginBottom: 8,
+  },
+  modeRadio: {
+    width: 20,
+    height: 20,
+    borderRadius: BASE_RADIUS.pill,
+    borderWidth: 1,
   },
 });
 
