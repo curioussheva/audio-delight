@@ -1003,7 +1003,7 @@ export default function PlayerScreen() {
             isPlaying={isPlaying}
             audioSessionId={audioSessionId}
             barCount={48}
-            sensitivity={1.8}
+            sensitivity={2.0}
           />
         </View>
 

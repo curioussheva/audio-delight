@@ -72,8 +72,10 @@ const DEFAULT_BAR_COUNT = 48;
 const MAX_BAR_COUNT = 128;
 const MIN_BAR_COUNT = 16;
 
-// Bar digambar setinggi maks 85% area (sama seperti AnalyzerSpectrum) —
-const BAR_HEIGHT_FACTOR = 0.85;
+// Bar digambar setinggi maks 80% area (sama seperti AnalyzerSpectrum) —
+// langit-langit diturunkan sedikit (0,85 -> 0,80, 2026-12-03) supaya
+// bar puncak tidak terlalu mepet atas kanvas tetap.
+const BAR_HEIGHT_FACTOR = 0.8;
 
 // Gradient vertikal SATU shader untuk halo + bar + topi peak:
 // cokelat-amber gelap di bawah (amp 0 = -80 dB) → merah di atas
@@ -406,7 +408,7 @@ export const ParametricSpectrumView: React.FC<
 
       // Pass 1 — target mentah (TANPA jepit) + puncak frame. Jepit
       // keras di 1,0 membuat bar duduk rata di langit-langit saat lagu
-      // keras (sensitivity 1,8: pin mulai −44,5 dBFS di tengah) — dan
+      // keras (sensitivity 2,0: pin mulai −48 dBFS di tengah) — dan
       // respons historisnya adalah MEMBESARKAN kanvas (64→96→108),
       // yang lalu memaksa re-juggling chrome + sampul. Kini kanvas
       // TETAP 108: puncak frame yang diskalakan (normalizeBarScale),

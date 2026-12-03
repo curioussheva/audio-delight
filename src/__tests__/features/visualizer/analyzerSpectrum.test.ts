@@ -337,8 +337,8 @@ describe("normalizeBarScale (2026-12-02, inversi kanvas/bar Player)", () => {
   it("frame pin (> 1): skala = 1/frameMax — hanya bar tertinggi menyentuh langit-langit", () => {
     expect(normalizeBarScale(2)).toBe(0.5);
     expect(normalizeBarScale(4)).toBe(0.25);
-    // 2,25 = faktor pin bar tengah di sensitivity 1,8.
-    expect(normalizeBarScale(2.25)).toBeCloseTo(1 / 2.25, 12);
+    // 2,5 = faktor pin bar tengah di sensitivity 2,0 (tilt tengah 1,25).
+    expect(normalizeBarScale(2.5)).toBeCloseTo(1 / 2.5, 12);
   });
 
   it("ceiling kustom dihormati", () => {

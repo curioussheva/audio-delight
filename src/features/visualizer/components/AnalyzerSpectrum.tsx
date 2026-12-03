@@ -139,9 +139,11 @@ const MIN_BAR_WIDTH = 14;
 // Peluruhan peak hold per frame (~0.2/detik pada polling 10 Hz).
 const PEAK_DECAY = 0.02;
 
-// Bar digambar setinggi maks 85% area (sama seperti SpectrumAnalyzer) —
-// jadi puncak 0 dB berada di 15% dari atas, tepat di garis grid 0 dB.
-const BAR_HEIGHT_FACTOR = 0.85;
+// Bar digambar setinggi maks 80% area (sama seperti ParametricSpectrumView) —
+// jadi puncak 0 dB berada di 20% dari atas, tepat di garis grid 0 dB.
+// Grid + label dB memakai faktor yang sama, jadi skala dB tetap jujur
+// (flatResponse: sensitivity tidak berlaku di Analyzer).
+const BAR_HEIGHT_FACTOR = 0.8;
 
 // Glow halo ala ParametricSpectrumView: bar yang sama, 2 px lebih lebar
 // (1 px tiap sisi), opacity rendah — halo lembut TANPA BlurMask.

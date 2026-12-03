@@ -334,7 +334,7 @@ export function dbToValue(db: number): number {
  * puncak frame tidak akan pin (tampilan lama, tanpa perubahan), atau
  * `ceiling / frameMax` bila akan pin — jadi hanya bar tertinggi yang
  * menyentuh langit-langit, bukan seluruh bar duduk rata di sana
- * (sensitivity 1,8: pin mulai −44,5 dBFS di tengah, jadi dataran rata
+ * (sensitivity 2,0: pin mulai −48 dBFS di tengah, jadi dataran rata
  * itu merata di musik normal, bukan kasus tepi).
  * NaN / <= 0 / tak hingga = 1: data rusak tidak boleh membisukan bar.
  * "worklet" supaya bisa dipanggil dari useDerivedValue (UI thread);
