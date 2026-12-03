@@ -22,7 +22,6 @@ import { useRouter } from "expo-router";
 // Icons
 import {
   ArrowLeft,
-  ChevronRight,
   Search,
   ScanText,
   SearchX,
@@ -186,7 +185,7 @@ function useDebouncedValue<T>(value: T, delayMs: number, active: boolean): T {
 // - flag scan (via useScanFlags) → tombol scan AUTO/SCAN, filter
 //   dimatikan saat scan jalan.
 // Hitungan pending + badge Enhance TIDAK lagi di sini: bar header 360 dp
-// hanya muat 3 tombol aksi (Search/Filter/Scan) — pill enrichment
+// memuat utility group Search/Filter/Statistik/Scan — pill enrichment
 // (ikon + angka) mendorong Filter + Scan keluar layar (2026-11-30).
 // Keduanya pindah ke EnrichmentStatsRow, baris stats di bawah header.
 // Prop dari layar hanya state lokal pencarian/filter (berubah saat user
@@ -218,6 +217,7 @@ const LibraryHeader = memo(function LibraryHeader({
 }: LibraryHeaderProps) {
   const { theme } = useTheme();
   const { colors } = theme;
+  const router = useRouter();
   const s = useMemo(() => createStyles(colors), [colors]);
 
   const tracks = useLibraryStore((st) => st.tracks);
@@ -286,7 +286,7 @@ const LibraryHeader = memo(function LibraryHeader({
       <View style={s.headerActions}>
         <TouchableOpacity
           onPress={onToggleSearch}
-          hitSlop={12}
+          hitSlop={6}
           style={s.headerIconBtn}
           accessibilityRole="button"
           accessibilityLabel="Cari"
@@ -304,7 +304,7 @@ const LibraryHeader = memo(function LibraryHeader({
               f === "all" ? "lossless" : f === "lossless" ? "hi-res" : "all",
             )
           }
-          hitSlop={12}
+          hitSlop={6}
           style={[
             s.headerIconBtn,
             filterType !== "all" && {
@@ -329,8 +329,18 @@ const LibraryHeader = memo(function LibraryHeader({
         </TouchableOpacity>
 
         <TouchableOpacity
+          onPress={() => router.push("/(drawer)/stats")}
+          hitSlop={6}
+          style={s.headerIconBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Statistik Mendengarkan"
+        >
+          <TrendingUp size={20} color={colors.text.secondary} strokeWidth={2} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
           onPress={isScanning ? onCancelScan : onManualRescan}
-          hitSlop={12}
+          hitSlop={6}
           style={[
             s.headerIconBtn,
             s.scanButton,
@@ -1239,7 +1249,7 @@ export default function LibraryScreen() {
       <View
         style={[
           s.header,
-          { paddingTop: insets.top + 8, paddingHorizontal: 16 },
+          { paddingTop: insets.top + 8, paddingHorizontal: 12 },
         ]}
       >
         <LibraryHeader
@@ -1279,35 +1289,6 @@ export default function LibraryScreen() {
         onTabChange={setActiveTab}
         onRefresh={onRefresh}
       />
-
-      {/* Statistik Mendengarkan (item 10): kartu ringkas → layar
-          statistik. Satu baris tetap di atas konten semua tab supaya
-          mudah ditemukan tanpa memakan tempat daftar. */}
-      <TouchableOpacity
-        style={[
-          s.statsCard,
-          {
-            backgroundColor: colors.background.secondary,
-            borderColor: colors.border.medium,
-          },
-        ]}
-        onPress={() => router.push("/(drawer)/stats")}
-        accessibilityRole="button"
-        accessibilityLabel="Buka Statistik Mendengarkan"
-      >
-        <TrendingUp size={20} color={colors.primary[500]} />
-        <View style={s.statsCardText}>
-          <Text
-            style={[s.statsCardTitle, { color: colors.text.primary }]}
-          >
-            Statistik Mendengarkan
-          </Text>
-          <Text style={[s.statsCardSub, { color: colors.text.tertiary }]}>
-            Artis & lagu teratas, jam dengar, streak
-          </Text>
-        </View>
-        <ChevronRight size={18} color={colors.text.secondary} />
-      </TouchableOpacity>
 
       {/* U-P1-39: daftar lama tetap tampil, tapi error refresh tidak lagi
           sunyi — banner jujur + tombol coba lagi. */}
@@ -1386,37 +1367,36 @@ const createStyles = (colors: any) =>
       minWidth: 0,
     },
     headerTitle: {
-      fontSize: 24,
-      lineHeight: 28,
+      fontSize: 22,
+      lineHeight: 26,
       // FASE 3 (1): judul layar Playfair Display lewat token (seperti
       // judul lagu Player) — keluarga Bold sudah membawa bobotnya.
       fontFamily: FONT_FAMILY.displayBold,
-      letterSpacing: 1,
+      letterSpacing: 0.5,
       textTransform: "uppercase",
     },
     headerStats: {
-      fontSize: 12,
+      fontSize: 11,
       fontFamily: FONT_FAMILY.medium,
       marginTop: 2,
     },
     headerActions: {
       flexDirection: "row",
-      gap: 4,
+      gap: 2,
       alignItems: "center",
     },
-    // U-P2-01: tombol ikon header ≥44dp — ikon 18–26 + hitSlop 8 lama
-    // cuma ~34–42dp. Pola yang sama dengan DrawerMenuButton (min 44×44
-    // + hitSlop 12 → efektif ~50dp).
+    // Utility group 4 aksi (Search/Filter/Statistik/Scan) di 360 dp:
+    // ikon 36×44 + hitSlop 6, pill SCAN 68 — judul/stats tetap muat.
     headerIconBtn: {
-      minWidth: 44,
+      minWidth: 36,
       minHeight: 44,
       justifyContent: "center",
       alignItems: "center",
     },
     scanButton: {
       // Penpot Button Secondary: pill outline di kanan header.
-      minWidth: 76,
-      paddingHorizontal: 12,
+      minWidth: 68,
+      paddingHorizontal: 8,
       paddingVertical: 8,
       borderRadius: BASE_RADIUS.pill,
       borderWidth: 1,
@@ -1433,7 +1413,7 @@ const createStyles = (colors: any) =>
     scanningIndicator: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 6,
+      gap: 4,
     },
     scanningText: {
       fontSize: 12,
@@ -1526,29 +1506,6 @@ const createStyles = (colors: any) =>
     retryBtnText: {
       fontSize: 14,
       fontFamily: FONT_FAMILY.bold,
-    },
-    // Statistik Mendengarkan (item 10): kartu ringkas di atas konten —
-    // satu baris, ikon + judul + subjudul + chevron.
-    statsCard: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
-      marginHorizontal: 16,
-      marginBottom: 8,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      borderRadius: BASE_RADIUS.lg,
-      borderWidth: 1,
-    },
-    statsCardText: { flex: 1 },
-    statsCardTitle: {
-      fontSize: 15,
-      fontFamily: FONT_FAMILY.semiBold,
-    },
-    statsCardSub: {
-      fontSize: 12,
-      fontFamily: FONT_FAMILY.regular,
-      marginTop: 1,
     },
     // F: header detail playlist (pola yang sama dengan layar drawer
     // Playlist) — tombol kembali + judul + hapus.

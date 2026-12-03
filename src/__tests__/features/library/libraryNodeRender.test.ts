@@ -664,11 +664,18 @@ describe("Library — pemetaan visual Penpot Berkas Baru 1", () => {
     "../../../features/library/components/SongRow.tsx",
   );
 
-  it("header LIBRARY Playfair 24 rata kiri + tombol SCAN pill", () => {
+  it("header LIBRARY Playfair 22 rata kiri + tombol SCAN pill", () => {
     expect(library).toContain('alignItems: "flex-start"');
-    expect(library).toContain("fontSize: 24");
+    expect(library).toContain("fontSize: 22");
     expect(library).toContain("borderRadius: BASE_RADIUS.pill");
     expect(library).toContain('"SCAN"');
+  });
+
+  it("statistik = ikon utility group header, tanpa kartu di list", () => {
+    expect(library).toContain('accessibilityLabel="Statistik Mendengarkan"');
+    expect(library).toContain('router.push("/(drawer)/stats")');
+    expect(library).not.toContain("statsCard");
+    expect(library).not.toContain("Buka Statistik Mendengarkan");
   });
 
   it("chip tab pill elevated/border, aktif primary", () => {
