@@ -8,7 +8,7 @@ import {
   StyleSheet,
   TouchableOpacity,
 } from "react-native";
-import { ChevronLeft, Trash2, Music2, Plus } from "lucide-react-native";
+import { ChevronLeft, Trash2, Music2, Plus, Play } from "lucide-react-native";
 
 import { useTheme } from "@/shared/context/ThemeContext";
 import { ScreenHeader } from "@/shared/components/ui/ScreenHeader";
@@ -16,6 +16,8 @@ import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { ScreenList } from "@/shared/components/ui/ScreenList";
 import { ScreenLoading } from "@/shared/components/ui/ScreenLoading";
 import { ConfirmDialog } from "@/shared/components/ui/ConfirmDialog";
+import { PristineButton } from "@/shared/components/ui/PristineButton";
+import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import { useToastStore } from "@/shared/store/toastStore";
 import { usePlaylists } from "@/features/playlist/hooks/usePlaylists";
 import { useImportM3U } from "@/features/playlist/hooks/useImportM3U";
@@ -153,6 +155,15 @@ export default function PlaylistsScreen() {
     },
     [playSong],
   );
+
+  // Penpot Playlist: "Putar Semua" memutar lagu pertama dengan seluruh
+  // isi playlist sebagai antrean (jalur playSong yang sama dengan tap
+  // baris). Ref menjaga antrean selalu yang terbaru.
+  const handlePlayAll = useCallback(() => {
+    const songs = selectedSongsRef.current;
+    if (songs.length > 0) playSong(songs[0], songs);
+  }, [playSong]);
+  const handleOpenAddModal = useCallback(() => setShowAddModal(true), []);
 
   // LIST-5: long-press → Song Detail — dulu di dalam SongRow
   // (useRouter per baris); sekarang satu handler stabil dari induk.
@@ -351,26 +362,56 @@ export default function PlaylistsScreen() {
               "Lagu Disukai" bukan playlist DB. Smart playlist ikut
               disembunyikan (virtual, read-only). */}
           {!isReadOnlyPlaylistId(selectedPlaylist.id) && (
-            <>
-              <TouchableOpacity
-                onPress={() => setShowAddModal(true)}
-                style={styles.backBtn}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Tambah lagu ke playlist"
-              >
-                <Plus size={22} color={colors.text.primary} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleDeletePlaylist}
-                style={styles.backBtn}
-                hitSlop={8}
-              >
-                <Trash2 size={20} color={colors.status.error} />
-              </TouchableOpacity>
-            </>
+            <TouchableOpacity
+              onPress={handleDeletePlaylist}
+              style={[
+                styles.iconBtn,
+                {
+                  backgroundColor: colors.background.secondary,
+                  borderColor: colors.border.light,
+                },
+              ]}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Hapus playlist"
+            >
+              <Trash2 size={20} color={colors.status.error} />
+            </TouchableOpacity>
           )}
         </View>
+
+        {/* Penpot Playlist: Putar Semua (primary) + Tambah Lagu
+            (secondary, hanya playlist yang bisa diedit — favorit/smart
+            tetap read-only seperti sebelumnya). */}
+        <View style={styles.actionRow}>
+          <PristineButton
+            label="Putar Semua"
+            icon={
+              <Play
+                size={18}
+                color={colors.accent.onPrimary}
+                fill={colors.accent.onPrimary}
+              />
+            }
+            onPress={handlePlayAll}
+            disabled={selectedSongs.length === 0}
+            style={styles.actionButton}
+          />
+          {!isReadOnlyPlaylistId(selectedPlaylist.id) && (
+            <PristineButton
+              label="Tambah Lagu"
+              variant="secondary"
+              icon={<Plus size={18} color={colors.text.primary} />}
+              onPress={handleOpenAddModal}
+              style={styles.actionButton}
+            />
+          )}
+        </View>
+        <Text
+          style={[styles.sectionLabel, { color: colors.text.secondary }]}
+        >
+          ANTREAN PLAYLIST
+        </Text>
 
         {/* U-P2-53: isi playlist lewat pola daftar bersama — jalur
             FlashList (daftar vertikal panjang, bukan bersarang). */}
@@ -438,7 +479,10 @@ export default function PlaylistsScreen() {
     <View style={[styles.container, { backgroundColor: colors.background.primary }]}>
       {/* U-P2-53: header bersama. Detail playlist tetap memakai header
           kembali-nya sendiri (bukan header layar). */}
-      <ScreenHeader title="Playlist" />
+      <ScreenHeader
+        title="Playlist"
+        subtitle={`${playlistItems.length} playlist · ${favoriteCount} lagu disukai`}
+      />
       <PlaylistList
         playlists={playlistItems}
         smartPlaylists={smartItems}
@@ -465,24 +509,57 @@ const styles = StyleSheet.create({
   detailHeader: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 8,
+    paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 8,
+    gap: 8,
   },
   backBtn: {
-    padding: 8,
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: -8,
+  },
+  iconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: BASE_RADIUS.pill,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
   detailTitleWrap: {
     flex: 1,
-    marginLeft: 4,
   },
   detailTitle: {
     fontSize: 20,
-    fontWeight: "800",
+    lineHeight: 24,
+    fontFamily: FONT_FAMILY.displayBold,
   },
   detailSubtitle: {
-    fontSize: 13,
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILY.regular,
     marginTop: 2,
+  },
+  actionRow: {
+    flexDirection: "row",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 16,
+  },
+  actionButton: {
+    flex: 1,
+  },
+  sectionLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILY.semiBold,
+    letterSpacing: 1.2,
+    paddingHorizontal: 16,
+    paddingBottom: 8,
   },
   emptyDetail: {
     flex: 1,

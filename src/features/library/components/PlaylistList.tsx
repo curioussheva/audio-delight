@@ -69,7 +69,13 @@ const PlaylistRow = memo(
       <TouchableOpacity
         onPress={handlePress}
         activeOpacity={0.7}
-        style={styles.playlistRow}
+        style={[
+          styles.playlistRow,
+          {
+            backgroundColor: colors.background.secondary,
+            borderColor: colors.border.light,
+          },
+        ]}
       >
         <View
           style={[
@@ -101,7 +107,7 @@ const PlaylistRow = memo(
           >
             {item.name}
           </Text>
-          <Text style={[styles.playlistMeta, { color: colors.text.tertiary }]}>
+          <Text style={[styles.playlistMeta, { color: colors.text.secondary }]}>
             {item.count || 0} tracks
             {isSmart ? " • Otomatis" : ""}
           </Text>
@@ -174,9 +180,9 @@ const PlaylistListHeader = memo(function PlaylistListHeader({
             <View style={styles.sectionTitleRow}>
               <Wand2 size={16} color={colors.primary[500]} />
               <Text
-                style={[styles.sectionTitle, { color: colors.text.primary }]}
+                style={[styles.sectionTitle, { color: colors.text.secondary }]}
               >
-                Playlist Otomatis
+                PLAYLIST OTOMATIS
               </Text>
             </View>
           </View>
@@ -205,9 +211,9 @@ const PlaylistListHeader = memo(function PlaylistListHeader({
         <View style={styles.sectionTitleRow}>
           <Sparkles size={16} color={colors.primary[500]} />
           <Text
-            style={[styles.sectionTitle, { color: colors.text.primary }]}
+            style={[styles.sectionTitle, { color: colors.text.secondary }]}
           >
-            Playlist Saya
+            PLAYLIST SAYA
           </Text>
         </View>
 
@@ -402,27 +408,32 @@ const styles = StyleSheet.create({
   listContent: { paddingBottom: 120 },
   headerContainer: { paddingTop: 10 },
 
+  // Penpot Playlist: baris = panel secondary radius lg + border light.
   playlistRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 12,
-    paddingHorizontal: 20,
+    paddingHorizontal: 12,
+    marginHorizontal: 16,
+    marginVertical: 4,
+    borderRadius: BASE_RADIUS.lg,
+    borderWidth: 1,
   },
   iconContainer: {
-    width: 54,
-    height: 54,
-    borderRadius: BASE_RADIUS.lg,
+    width: 56,
+    height: 56,
+    borderRadius: BASE_RADIUS.md,
     justifyContent: "center",
     alignItems: "center",
   },
   playlistInfo: { flex: 1, marginLeft: 16 },
-  playlistName: { fontSize: 16, fontFamily: FONT_FAMILY.bold },
-  playlistMeta: { fontSize: 12, fontFamily: FONT_FAMILY.regular, marginTop: 2 },
+  playlistName: { fontSize: 16, lineHeight: 24, fontFamily: FONT_FAMILY.semiBold },
+  playlistMeta: { fontSize: 12, lineHeight: 16, fontFamily: FONT_FAMILY.regular, marginTop: 2 },
 
   sectionDivider: {
     height: 1,
-    marginHorizontal: 20,
-    marginVertical: 12,
+    marginHorizontal: 16,
+    marginVertical: 8,
     opacity: 0.5,
   },
 
@@ -430,12 +441,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 10,
     marginBottom: 4,
   },
   sectionTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  sectionTitle: { fontSize: 18, fontFamily: FONT_FAMILY.displayBold, lineHeight: 24 },
+  sectionTitle: { fontSize: 12, fontFamily: FONT_FAMILY.semiBold, lineHeight: 16, letterSpacing: 1.2 },
 
   actionHeaderGroup: {
     flexDirection: "row",

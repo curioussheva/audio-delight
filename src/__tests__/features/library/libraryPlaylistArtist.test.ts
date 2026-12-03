@@ -71,10 +71,10 @@ describe("PlaylistList — ListHeaderComponent jadi komponen memo", () => {
       playlist.indexOf("memo(function PlaylistList("),
     );
     expect(header).toContain("Lagu Disukai");
-    expect(header).toContain("Playlist Otomatis");
-    expect(header).toContain("Playlist Saya");
+    expect(header).toContain("PLAYLIST OTOMATIS");
+    expect(header).toContain("PLAYLIST SAYA");
     const main = playlist.slice(playlist.indexOf("memo(function PlaylistList("));
-    expect(main).not.toContain("Playlist Otomatis");
+    expect(main).not.toContain("PLAYLIST OTOMATIS");
     expect(main).not.toContain("Lagu Disukai");
   });
 });
