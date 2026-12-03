@@ -243,12 +243,13 @@ export const LibraryTabBar = memo(function LibraryTabBar({
               style={[
                 styles.tabPill,
                 {
+                  // Penpot Chip: aktif accent, nonaktif elevated + border.
                   backgroundColor: isActive
                     ? colors.primary[500]
-                    : `${colors.background.tertiary}80`,
+                    : colors.background.elevated,
                   borderColor: isActive
                     ? colors.primary[500]
-                    : colors.background.tertiary,
+                    : colors.border.medium,
                 },
               ]}
             >
@@ -296,11 +297,10 @@ export const LibraryTabBar = memo(function LibraryTabBar({
 const styles = StyleSheet.create({
   container: {
     paddingTop: 8,
-    borderBottomWidth: 1,
   },
   scrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
     alignItems: "center",
     gap: 8,
   },
@@ -343,7 +343,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: BASE_RADIUS.xl,
+    borderRadius: BASE_RADIUS.pill,
     borderWidth: 1,
     gap: 8,
   },

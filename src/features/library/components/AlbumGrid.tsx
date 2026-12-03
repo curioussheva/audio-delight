@@ -486,7 +486,7 @@ const styles = StyleSheet.create({
   artworkContainer: {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    borderRadius: BASE_RADIUS.md,
+    borderRadius: BASE_RADIUS.lg,
     justifyContent: "center",
     alignItems: "center",
     overflow: "hidden",
@@ -498,11 +498,11 @@ const styles = StyleSheet.create({
     right: 8,
     paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: BASE_RADIUS.sm,
+    borderRadius: BASE_RADIUS.pill,
   },
   countText: { fontSize: 10, fontFamily: FONT_FAMILY.bold },
   tileMeta: { marginTop: 8, paddingHorizontal: 2 },
-  tileName: { fontSize: 14, fontFamily: FONT_FAMILY.bold },
+  tileName: { fontSize: 15, fontFamily: FONT_FAMILY.semiBold },
   tileArtist: { fontSize: 12, fontFamily: FONT_FAMILY.regular, marginTop: 2, opacity: 0.7 },
 
   // Empty state

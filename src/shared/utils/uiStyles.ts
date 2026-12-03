@@ -362,7 +362,8 @@ export function buildSearchInputStyles(theme: Theme): SearchInputStyles {
       gap: spacing.sm,
       minHeight: 48,
       backgroundColor: colors.background.secondary,
-      borderRadius: radius.sm,
+      // Penpot SearchBar: pill.
+      borderRadius: radius.pill,
       paddingHorizontal: spacing.md,
     },
     input: {

@@ -143,11 +143,11 @@ describe("PristineTextInput", () => {
 });
 
 describe("SearchInput", () => {
-  it("bar pencarian dari token: tinggi 48, radius sm, latar secondary", () => {
+  it("bar pencarian dari token: tinggi 48, radius pill (Penpot SearchBar), latar secondary", () => {
     for (const t of themes) {
       const s = buildSearchInputStyles(t);
       expect(s.container.minHeight).toBe(48);
-      expect(s.container.borderRadius).toBe(t.radius.sm);
+      expect(s.container.borderRadius).toBe(t.radius.pill);
       expect(s.container.backgroundColor).toBe(t.colors.background.secondary);
       expect(s.input.fontSize).toBe(t.typography.body1?.fontSize ?? 16);
       expect(s.input.color).toBe(t.colors.text.primary);

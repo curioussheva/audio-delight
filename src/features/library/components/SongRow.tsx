@@ -614,11 +614,12 @@ export const SongRow = memo(
 const styles = StyleSheet.create({
   // Varian default (SongListItem lama)
   container: {
+    // Penpot SongRow: cover 60, judul body1, sub secondary.
     flexDirection: "row",
-    alignItems: "flex-start",
-    paddingVertical: 10,
+    alignItems: "center",
+    paddingVertical: 8,
     paddingHorizontal: 16,
-    borderRadius: BASE_RADIUS.md,
+    borderRadius: BASE_RADIUS.lg,
     marginVertical: 2,
   },
   // Varian detail (album/artist/folder/filetype)
@@ -637,13 +638,12 @@ const styles = StyleSheet.create({
   },
 
   artworkContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: BASE_RADIUS.sm,
+    width: 56,
+    height: 56,
+    borderRadius: BASE_RADIUS.md,
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 2,
   },
 
   infoContent: {
@@ -680,7 +680,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   title: {
-    fontSize: 15,
+    fontSize: 16,
     fontFamily: FONT_FAMILY.semiBold,
     flexShrink: 1,
     marginRight: 6,

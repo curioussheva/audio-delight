@@ -275,7 +275,7 @@ const LibraryHeader = memo(function LibraryHeader({
           LIBRARY
         </Text>
         <Text
-          style={[s.headerStats, { color: colors.text.tertiary }]}
+          style={[s.headerStats, { color: colors.text.secondary }]}
           numberOfLines={1}
           ellipsizeMode="tail"
         >
@@ -341,22 +341,27 @@ const LibraryHeader = memo(function LibraryHeader({
             isScanning ? "Batalkan pemindaian" : "Pindai ulang library"
           }
         >
-          {isScanning ? (
-            <View style={s.scanningIndicator}>
+          <View style={s.scanningIndicator}>
               {/* 2026-11-23: ikon tombol AUTO/SCAN STATIS selama scan —
                   dulu ActivityIndicator (spinner ke-3 saat scan awal,
                   bareng bar "Discovering files…" + chip "Scanning
                   library…"). Target maks 2 animasi: yang beranimasi
                   tinggal bar + chip. Tombol tetap berfungsi: tap =
                   batalkan scan (onCancelScan). */}
-              <ScanText size={16} color={colors.primary[500]} strokeWidth={2} />
-              <Text style={s.scanningText}>
+              <ScanText
+                size={16}
+                color={isScanning ? colors.primary[500] : colors.text.primary}
+                strokeWidth={2}
+              />
+              <Text
+                style={[
+                  s.scanningText,
+                  !isScanning && { color: colors.text.primary },
+                ]}
+              >
                 {isAutoScanning ? "AUTO" : "SCAN"}
               </Text>
-            </View>
-          ) : (
-            <ScanText size={22} color={colors.text.primary} strokeWidth={2} />
-          )}
+          </View>
         </TouchableOpacity>
       </View>
     </>
@@ -405,7 +410,7 @@ const EnrichmentStatsRow = memo(function EnrichmentStatsRow({
           <Text style={s.enhanceBadgeText}>{unenrichedCount}</Text>
         </View>
       </TouchableOpacity>
-      <Text style={[s.enrichRowText, { color: colors.text.tertiary }]}>
+      <Text style={[s.enrichRowText, { color: colors.status.warning }]}>
         lagu belum diperkaya
       </Text>
     </View>
@@ -1234,7 +1239,7 @@ export default function LibraryScreen() {
       <View
         style={[
           s.header,
-          { paddingTop: insets.top + 8, paddingHorizontal: 20 },
+          { paddingTop: insets.top + 8, paddingHorizontal: 16 },
         ]}
       >
         <LibraryHeader
@@ -1370,7 +1375,9 @@ const createStyles = (colors: any) =>
       paddingBottom: 12,
     },
     headerCenter: {
-      alignItems: "center",
+      // Penpot Library: judul + stats rata kiri di samping drawer.
+      alignItems: "flex-start",
+      flex: 1,
       // 2026-11-30 (header 3 tombol): bar header 360 dp hanya muat
       // 3 tombol aksi + judul + stats (325,1 dp tanpa sufiks pending,
       // lebih 5,1 dp) — tengah boleh menyusut 5 dp, stats terpotong
@@ -1379,21 +1386,22 @@ const createStyles = (colors: any) =>
       minWidth: 0,
     },
     headerTitle: {
-      fontSize: 16,
+      fontSize: 24,
+      lineHeight: 28,
       // FASE 3 (1): judul layar Playfair Display lewat token (seperti
       // judul lagu Player) — keluarga Bold sudah membawa bobotnya.
       fontFamily: FONT_FAMILY.displayBold,
-      letterSpacing: 3,
+      letterSpacing: 1,
       textTransform: "uppercase",
     },
     headerStats: {
-      fontSize: 10,
+      fontSize: 12,
       fontFamily: FONT_FAMILY.medium,
       marginTop: 2,
     },
     headerActions: {
       flexDirection: "row",
-      gap: 16,
+      gap: 4,
       alignItems: "center",
     },
     // U-P2-01: tombol ikon header ≥44dp — ikon 18–26 + hitSlop 8 lama
@@ -1406,8 +1414,14 @@ const createStyles = (colors: any) =>
       alignItems: "center",
     },
     scanButton: {
-      padding: 4,
-      borderRadius: BASE_RADIUS.sm,
+      // Penpot Button Secondary: pill outline di kanan header.
+      minWidth: 76,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: BASE_RADIUS.pill,
+      borderWidth: 1,
+      borderColor: colors.border.medium,
+      backgroundColor: colors.background.elevated,
     },
     scanButtonActive: {
       flexDirection: "row",
@@ -1422,7 +1436,7 @@ const createStyles = (colors: any) =>
       gap: 6,
     },
     scanningText: {
-      fontSize: 10,
+      fontSize: 12,
       fontFamily: FONT_FAMILY.bold,
       color: colors.primary[500],
     },
@@ -1519,11 +1533,11 @@ const createStyles = (colors: any) =>
       flexDirection: "row",
       alignItems: "center",
       gap: 12,
-      marginHorizontal: 20,
+      marginHorizontal: 16,
       marginBottom: 8,
       paddingHorizontal: 14,
       paddingVertical: 12,
-      borderRadius: BASE_RADIUS.md,
+      borderRadius: BASE_RADIUS.lg,
       borderWidth: 1,
     },
     statsCardText: { flex: 1 },

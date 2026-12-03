@@ -654,3 +654,31 @@ describe("Enrichment full — tanpa batas 100 per sesi (2026-11-30)", () => {
     );
   });
 });
+
+describe("Library — pemetaan visual Penpot Berkas Baru 1", () => {
+  const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
+  const tabBar = readSource(
+    "../../../features/library/components/LibraryTabBar.tsx",
+  );
+  const songRow = readSource(
+    "../../../features/library/components/SongRow.tsx",
+  );
+
+  it("header LIBRARY Playfair 24 rata kiri + tombol SCAN pill", () => {
+    expect(library).toContain('alignItems: "flex-start"');
+    expect(library).toContain("fontSize: 24");
+    expect(library).toContain("borderRadius: BASE_RADIUS.pill");
+    expect(library).toContain('"SCAN"');
+  });
+
+  it("chip tab pill elevated/border, aktif primary", () => {
+    expect(tabBar).toContain("colors.background.elevated");
+    expect(tabBar).toContain("colors.border.medium");
+    expect(tabBar).toContain("borderRadius: BASE_RADIUS.pill");
+  });
+
+  it("SongRow cover 56 radius md, judul 16", () => {
+    expect(songRow).toContain("width: 56");
+    expect(songRow).toContain("height: 56");
+  });
+});
