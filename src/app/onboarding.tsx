@@ -14,7 +14,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useTheme } from "@/shared/context/ThemeContext";
-import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
+import { BASE_RADIUS, FONT_FAMILY } from "@/shared/constants/themes/base";
+import type { ThemeColors } from "@/shared/constants/themes/types";
+import { accentOn } from "@/shared/utils/contrast";
 import {
   resolveOnboardingBack,
   shouldRedirectFromOnboarding,
@@ -35,7 +37,7 @@ interface ModeCardProps {
   description: string;
   icon: keyof typeof Ionicons.glyphMap;
   tags: string[];
-  colors: any;
+  colors: ThemeColors;
 }
 
 // Per-node render (2026-11-22): ModeCard memo — pilih satu mode hanya
@@ -58,53 +60,76 @@ const ModeCard = memo(function ModeCard({
   tags,
   colors,
 }: ModeCardProps) {
+  // Penpot Onboarding: panel secondary radius lg; pilihan aktif ditandai
+  // border aksen 2 dp + lingkaran centang. Aksen sebagai teks/ikon diukur
+  // terhadap panel supaya tetap terbaca di semua tema.
+  const accentColor = accentOn(
+    [colors.accent.primary],
+    colors.background.secondary,
+    [colors.text.primary, colors.text.secondary],
+  );
+
   return (
     <TouchableOpacity
-    activeOpacity={0.7}
-    accessibilityRole="button"
-    accessibilityLabel={`${title}. ${description}`}
-    accessibilityState={{ selected: isSelected }}
-    style={[
-      styles.modeCard,
-      {
-        backgroundColor: isSelected
-          ? colors.primary[500] + "15"
-          : "transparent",
-        borderColor: isSelected ? colors.primary[500] : "transparent",
-      },
-    ]}
-    onPress={() => onSelect(mode)}
-  >
-    <View
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${description}`}
+      accessibilityState={{ selected: isSelected }}
       style={[
-        styles.iconCircle,
-        { backgroundColor: colors.primary[500] + "33" },
+        styles.modeCard,
+        {
+          backgroundColor: colors.background.secondary,
+          borderColor: isSelected
+            ? colors.accent.primary
+            : colors.border.light,
+          borderWidth: isSelected ? 2 : 1,
+        },
       ]}
+      onPress={() => onSelect(mode)}
     >
-      <Ionicons name={icon} size={30} color={colors.primary[500]} />
-    </View>
-    <View style={styles.cardContent}>
-      <Text style={[styles.cardTitle, { color: colors.text.primary }]}>
-        {title}
-      </Text>
-      <Text style={[styles.cardDescription, { color: colors.text.secondary }]}>
-        {description}
-      </Text>
-      <View style={styles.tagRow}>
-        {tags.map((tag) => (
-          <Text
-            key={tag}
-            style={[
-              styles.tag,
-              { borderColor: colors.primary[500], color: colors.primary[500] },
-            ]}
-          >
-            {tag}
-          </Text>
-        ))}
+      <View
+        style={[
+          styles.iconCircle,
+          { backgroundColor: colors.background.tertiary },
+        ]}
+      >
+        <Ionicons name={icon} size={26} color={accentColor} />
       </View>
-    </View>
-  </TouchableOpacity>
+      <View style={styles.cardContent}>
+        <Text style={[styles.cardTitle, { color: colors.text.primary }]}>
+          {title}
+        </Text>
+        <Text
+          style={[styles.cardDescription, { color: colors.text.secondary }]}
+        >
+          {description}
+        </Text>
+        <Text style={[styles.tag, { color: accentColor }]}>
+          {tags.join(" · ")}
+        </Text>
+      </View>
+      <View
+        style={[
+          styles.selectedMark,
+          {
+            backgroundColor: isSelected
+              ? colors.accent.primary
+              : "transparent",
+            borderColor: isSelected
+              ? colors.accent.primary
+              : colors.border.medium,
+          },
+        ]}
+      >
+        {isSelected && (
+          <Ionicons
+            name="checkmark"
+            size={16}
+            color={colors.accent.onPrimary}
+          />
+        )}
+      </View>
+    </TouchableOpacity>
   );
 });
 
@@ -326,7 +351,7 @@ export default function OnboardingScreen() {
           { backgroundColor: colors.background.primary },
         ]}
       >
-        <ActivityIndicator size="large" color={colors.primary[500]} />
+        <ActivityIndicator size="large" color={colors.accent.primary} />
         <Text style={[styles.hintText, { color: colors.text.secondary }]}>
           Memuat...
         </Text>
@@ -356,9 +381,6 @@ export default function OnboardingScreen() {
         <Text style={[styles.welcomeText, { color: colors.text.primary }]}>
           PristineAudio
         </Text>
-        <View
-          style={[styles.divider, { backgroundColor: colors.primary[500] }]}
-        />
         <Text style={[styles.subtitle, { color: colors.text.secondary }]}>
           Choose Your Audio Experience
         </Text>
@@ -379,7 +401,7 @@ export default function OnboardingScreen() {
         <ModeCard
           mode="dsp"
           title="DSP Mode"
-          description="Equalizer, visualizer, & pemrosesan audio tingkat lanjut."
+          description="EQ parametrik, bass, widener, reverb, convolver, dan koreksi headphone."
           icon="pulse"
           tags={MODE_TAGS["dsp"]}
           isSelected={selectedMode === "dsp"}
@@ -404,15 +426,8 @@ export default function OnboardingScreen() {
             Dulu tidak ada petunjuk apa pun bahwa menekan "Continue" akan
             memunculkan dialog izin media + notifikasi; user hanya melihat
             dialog sistem muncul tanpa penjelasan. Label sekarang menyebutkan
-            apa langkah berikutnya, dan warna teks tombol mengikuti kontras
-            terukur (dulu "#000" hardcoded - gagal di tema dengan primary
-            yang gelap). */}
-        {selectedMode && !isSubmitting && (
-          <Text style={[styles.permHint, { color: colors.text.tertiary }]}>
-            Langkah berikutnya: izin akses media &amp; notifikasi
-          </Text>
-        )}
-
+            apa langkah berikutnya. Tombol pill aksen mengikuti komponen
+            Button Primary Penpot; teksnya memakai token onPrimary. */}
         <TouchableOpacity
           disabled={!selectedMode || isSubmitting}
           accessibilityRole="button"
@@ -429,8 +444,8 @@ export default function OnboardingScreen() {
             {
               backgroundColor:
                 selectedMode && !isSubmitting
-                  ? colors.primary[500]
-                  : colors.background.secondary,
+                  ? colors.accent.primary
+                  : colors.background.tertiary,
             },
           ]}
           onPress={handleFinish}
@@ -441,12 +456,8 @@ export default function OnboardingScreen() {
               {
                 color:
                   selectedMode && !isSubmitting
-                    ? pickReadable(
-                        [colors.text.inverse, "#FFFFFF", "#000000"],
-                        colors.primary[500],
-                        AA_NORMAL,
-                      )
-                    : colors.text.secondary,
+                    ? colors.accent.onPrimary
+                    : colors.text.disabled,
               },
             ]}
           >
@@ -454,11 +465,15 @@ export default function OnboardingScreen() {
           </Text>
         </TouchableOpacity>
 
-        {!selectedMode && (
+        {selectedMode && !isSubmitting ? (
+          <Text style={[styles.hintText, { color: colors.text.tertiary }]}>
+            Langkah berikutnya: izin akses media &amp; notifikasi
+          </Text>
+        ) : !selectedMode ? (
           <Text style={[styles.hintText, { color: colors.text.tertiary }]}>
             Select a mode to continue
           </Text>
-        )}
+        ) : null}
       </View>
     </View>
   );
@@ -466,63 +481,92 @@ export default function OnboardingScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: { alignItems: "center", marginTop: 40, marginBottom: 30 },
-  logo: { width: 100, height: 100, marginBottom: 15 },
-  welcomeText: { fontSize: 26, fontWeight: "800", letterSpacing: -0.5 },
+  header: {
+    alignItems: "center",
+    paddingHorizontal: 16,
+    marginTop: 32,
+    marginBottom: 24,
+  },
+  logo: {
+    width: 80,
+    height: 80,
+    marginBottom: 12,
+    borderRadius: BASE_RADIUS.xl,
+  },
+  welcomeText: {
+    fontFamily: FONT_FAMILY.displayBold,
+    fontSize: 32,
+    lineHeight: 40,
+    textAlign: "center",
+  },
   subtitle: {
-    fontSize: 14,
+    fontFamily: FONT_FAMILY.regular,
+    fontSize: 16,
+    lineHeight: 24,
     marginTop: 8,
     textAlign: "center",
-    paddingHorizontal: 40,
   },
-  divider: { height: 3, width: 40, borderRadius: 2, marginTop: 12 },
-  optionsContainer: { flex: 1, paddingHorizontal: 24, gap: 16 },
+  optionsContainer: { flex: 1, paddingHorizontal: 16, gap: 16 },
   modeCard: {
+    minHeight: 122,
     padding: 20,
-    borderRadius: 24,
+    borderRadius: BASE_RADIUS.lg,
     flexDirection: "row",
     alignItems: "center",
-    borderWidth: 1.5,
-    ...Platform.select({
-      android: { elevation: 2 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.1,
-        shadowRadius: 10,
-      },
-    }),
   },
   iconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 20,
+    width: 48,
+    height: 48,
+    borderRadius: BASE_RADIUS.pill,
     justifyContent: "center",
     alignItems: "center",
   },
-  cardContent: { flex: 1, marginLeft: 16 },
-  cardTitle: { fontSize: 18, fontWeight: "700", marginBottom: 4 },
-  cardDescription: { fontSize: 13, lineHeight: 18, opacity: 0.7 },
-  tagRow: { flexDirection: "row", marginTop: 12, gap: 8 },
+  cardContent: { flex: 1, marginLeft: 16, marginRight: 12 },
+  cardTitle: {
+    fontFamily: FONT_FAMILY.semiBold,
+    fontSize: 20,
+    lineHeight: 28,
+    marginBottom: 4,
+  },
+  cardDescription: {
+    fontFamily: FONT_FAMILY.regular,
+    fontSize: 14,
+    lineHeight: 20,
+  },
   tag: {
-    fontSize: 9,
-    fontWeight: "800",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
+    fontFamily: FONT_FAMILY.semiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    letterSpacing: 1,
+    marginTop: 8,
   },
-  footer: { paddingHorizontal: 24, paddingBottom: 20, alignItems: "center" },
-  nextButton: {
-    height: 58,
-    borderRadius: 20,
+  selectedMark: {
+    width: 24,
+    height: 24,
+    borderRadius: BASE_RADIUS.pill,
+    borderWidth: 1,
     justifyContent: "center",
     alignItems: "center",
-    width: "100%",
   },
-  nextButtonText: { fontSize: 16, fontWeight: "700" },
-  permHint: { fontSize: 12, marginBottom: 8, textAlign: "center" },
-  hintText: { fontSize: 12, marginTop: 12, textAlign: "center" },
+  footer: { paddingHorizontal: 16, paddingBottom: 8, alignItems: "center" },
+  nextButton: {
+    width: 168,
+    height: 52,
+    borderRadius: BASE_RADIUS.pill,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  nextButtonText: {
+    fontFamily: FONT_FAMILY.semiBold,
+    fontSize: 16,
+    lineHeight: 24,
+  },
+  hintText: {
+    fontFamily: FONT_FAMILY.regular,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 12,
+    textAlign: "center",
+  },
   guardLoading: { justifyContent: "center", alignItems: "center", gap: 12 },
 });
- 

@@ -896,7 +896,7 @@ const performInitialization = useCallback(async () => {
   }
 
   // ── UI STATE: SPLASH IMAGE ─────────────────────
-  // Interstitial splash.png (contain, latar tema) antara splash native
+  // Interstitial splash.png (contain, latar splash native) di antara splash native
   // dan rute pertama. LY-9: HANYA first-run (belum onboarded) — rutenya
   // ditentukan index + guard (onboarding untuk pengguna baru).
   if (appState === "splash-image") {
