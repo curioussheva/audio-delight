@@ -111,6 +111,8 @@ export interface NativeDSPInterface {
   setLimiterEnabled(enabled: boolean): void;
   setSolfeggioFreq(freq: number): void;
   setBrainwaveFreq(freq: number): void;
+  setBrainwaveIntensity(intensity: number): void;
+  setSolfeggioEnabled(enabled: boolean): void;
   setResonanceIntensity(intensity: number): void;
 }
 

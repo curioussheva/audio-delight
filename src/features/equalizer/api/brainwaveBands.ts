@@ -9,8 +9,8 @@
 // menerima Hz denyut 0..40 yang dipetakan ImmersiveStage ke pita
 // (<4 Delta, <8 Theta, <13 Alpha, <30 Beta, sisanya Gamma). 0 = mati
 // (gate di ImmersiveStage: generate tidak dipanggil — passthrough
-// bit-exact). Volume denyut mengikuti resonanceIntensity (ImmersiveStage:
-// `mBrainwave.setVolume(params.resonanceIntensity)`); intensitas 0 =
+// bit-exact). Volume denyut memakai slider intensitas binaural sendiri,
+// terpisah dari intensitas resonansi Solfeggio; intensitas binaural 0 =
 // denyut tidak terdengar walau frekuensi > 0.
 //
 // CATATAN KEJUJURAN: komentar AudioState.h (C-P2) menulis rencana UI
@@ -37,6 +37,14 @@ export const DEFAULT_BRAINWAVE_FREQ = 0;
 
 /** Batas atas yang diterima native (AudioState.h menjepit 0..40). */
 export const BRAINWAVE_FREQ_MAX = 40;
+
+/** Intensitas binaural default; migrasi lama mengikuti resonanceIntensity. */
+export const DEFAULT_BRAINWAVE_INTENSITY = 0.5;
+
+export function clampBrainwaveIntensity(intensity: number): number {
+  if (!Number.isFinite(intensity)) return DEFAULT_BRAINWAVE_INTENSITY;
+  return Math.min(1, Math.max(0, intensity));
+}
 
 export const BRAINWAVE_BANDS: readonly BrainwaveBand[] = [
   {

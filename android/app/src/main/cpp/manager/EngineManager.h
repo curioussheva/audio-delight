@@ -261,6 +261,8 @@ public:
     // immersive
     void setSolfeggioFreq(float freq);
     void setBrainwaveFreq(float freq);
+    void setBrainwaveIntensity(float intensity);
+    void setSolfeggioEnabled(bool enabled);
     void setResonanceIntensity(float intensity);
 
     // mode

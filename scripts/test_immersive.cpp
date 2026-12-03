@@ -22,11 +22,14 @@
 #include "dsp/immersive/BrainwaveGenerator.h"
 #include "dsp/immersive/HarmonicExciter.h"
 #include "dsp/immersive/SpatialFieldProcessor.h"
+#include "core/ImmersiveStage.h"
+#include "core/AudioTypes.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace pristine::dsp;
@@ -333,6 +336,73 @@ static void testSpatialWidens() {
     check(diff > 1.0, "umpan silang menciptakan perbedaan L/R dari input mono");
 }
 
+
+// =====================================================
+// 4. IMMERSIVE STAGE: OFF + INTENSITAS BINAURAL TERPISAH
+// =====================================================
+
+static void testImmersiveStageOffAndBrainwaveIntensity() {
+    std::printf("\n4. ImmersiveStage Off + intensitas binaural terpisah\n");
+    const int frames = 48000;
+    const float sr = 48000.0f;
+    auto make = [&]() {
+        std::vector<float> l(frames), r(frames);
+        for (int i = 0; i < frames; ++i) {
+            l[i] = 0.4f * std::sin(2.0 * M_PI * 528.0 * i / sr);
+            r[i] = 0.3f * std::sin(2.0 * M_PI * 330.0 * i / sr);
+        }
+        return std::pair<std::vector<float>, std::vector<float>>(l, r);
+    };
+
+    // Off + binaural mati + width netral = bit-exact walau intensitas
+    // resonansi tinggi: resonator/exciter/kedalaman spatial mati.
+    auto off = make();
+    auto offCopy = off;
+    pristine::ImmersiveStage stageOff;
+    stageOff.prepare(48000);
+    pristine::DSPParameters params;
+    params.solfeggioEnabled = false;
+    params.resonanceIntensity = 1.0f;
+    params.brainwaveFreq = 0.0f;
+    params.brainwaveIntensity = 1.0f;
+    params.stereoWidth = 1.0f;
+    stageOff.process(off.first.data(), off.second.data(), frames, params);
+    check(
+        std::memcmp(off.first.data(), offCopy.first.data(),
+                    frames * sizeof(float)) == 0 &&
+        std::memcmp(off.second.data(), offCopy.second.data(),
+                    frames * sizeof(float)) == 0,
+        "Off template = bypass resonansi/exciter/kedalaman spatial");
+
+    // Off tidak mematikan binaural; volumenya dari brainwaveIntensity,
+    // bukan resonanceIntensity (di sini resonansi 0, binaural 0,5).
+    auto beat = make();
+    pristine::ImmersiveStage stageBeat;
+    stageBeat.prepare(48000);
+    params.resonanceIntensity = 0.0f;
+    params.brainwaveFreq = 10.0f;
+    params.brainwaveIntensity = 0.5f;
+    stageBeat.process(beat.first.data(), beat.second.data(), frames, params);
+    check(binEnergy(beat.first, 195.0, sr) >
+              binEnergy(offCopy.first, 195.0, sr) * 10.0,
+          "binaural tetap hidup saat template Off + intensitas sendiri");
+
+    // Intensitas binaural 0 membungkam denyut walau resonansi penuh.
+    auto silentBeat = make();
+    auto silentCopy = silentBeat;
+    pristine::ImmersiveStage stageSilent;
+    stageSilent.prepare(48000);
+    params.solfeggioEnabled = false;
+    params.resonanceIntensity = 1.0f;
+    params.brainwaveIntensity = 0.0f;
+    stageSilent.process(silentBeat.first.data(), silentBeat.second.data(),
+                        frames, params);
+    check(
+        std::memcmp(silentBeat.first.data(), silentCopy.first.data(),
+                    frames * sizeof(float)) == 0,
+        "intensitas binaural 0 = denyut mati walau resonansi 1");
+}
+
 // =====================================================
 // MAIN
 // =====================================================
@@ -345,6 +415,7 @@ int main() {
     testBrainwaveAdds();
     testHarmonicProducesHarmonics();
     testSpatialWidens();
+    testImmersiveStageOffAndBrainwaveIntensity();
 
     std::printf("\n========================================\n");
     std::printf("HASIL: %d lulus, %d gagal\n", gPass, gFail);

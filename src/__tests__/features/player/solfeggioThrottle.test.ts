@@ -56,6 +56,9 @@ jest.mock("../../../specs/NativeVisualizerBridge", () => ({
 const mockNative = {
   setSolfeggioFreq: jest.fn(),
   setResonanceIntensity: jest.fn(),
+  setBrainwaveFreq: jest.fn(),
+  setBrainwaveIntensity: jest.fn(),
+  setSolfeggioEnabled: jest.fn(),
 };
 
 jest.mock("@/features/equalizer/api/nativeInterface", () => ({
@@ -181,6 +184,27 @@ describe("Solfeggio slider throttle + persist tertunda (P2 audit)", () => {
     jest.advanceTimersByTime(100);
     expect(store.getState().solfeggioFreq).toBe(2000);
     expect(native().setSolfeggioFreq).toHaveBeenLastCalledWith(2000);
+  });
+
+  it("template Off mematikan native + persist; freq manual menghidupkan lagi", async () => {
+    const store = loadStore();
+    await store.getState().setSolfeggioTemplate("off");
+    expect(store.getState().solfeggioEnabled).toBe(false);
+    expect(store.getState().solfeggioTemplateId).toBe("off");
+    expect(native().setSolfeggioEnabled).toHaveBeenCalledWith(false);
+    expect(storage().setItem).toHaveBeenCalledWith("solfeggio_enabled", "0");
+    expect(storage().setItem).toHaveBeenCalledWith("solfeggio_template", "off");
+
+    jest.advanceTimersByTime(100);
+    await store.getState().setResonanceIntensity(0.8);
+    expect(store.getState().solfeggioEnabled).toBe(false);
+    expect(store.getState().solfeggioTemplateId).toBe("off");
+
+    jest.advanceTimersByTime(100);
+    await store.getState().setSolfeggioFreq(600);
+    expect(store.getState().solfeggioEnabled).toBe(true);
+    expect(store.getState().solfeggioTemplateId).toBe("kustom");
+    expect(native().setSolfeggioEnabled).toHaveBeenLastCalledWith(true);
   });
 
   it("kedua slider berbagi satu jendela throttle", async () => {

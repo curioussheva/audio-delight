@@ -57,6 +57,8 @@ const fullSettings = (): BackupSettings => ({
     solfeggioFreq: 528,
     solfeggioTemplateId: "528",
     brainwaveFreq: 10,
+    brainwaveIntensity: 0.25,
+    solfeggioEnabled: false,
     audioMode: "dsp",
   },
   library: { isAutoScanEnabled: false, isAutoEnrichingEnabled: true },
