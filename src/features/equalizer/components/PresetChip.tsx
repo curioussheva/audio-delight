@@ -89,9 +89,9 @@ export const PresetChip = memo(
             !disabled && {
               shadowColor: accent,
               shadowOffset: { width: 0, height: 4 },
-              shadowOpacity: 0.5,
-              shadowRadius: 10,
-              elevation: 8,
+              shadowOpacity: 0.25,
+              shadowRadius: 6,
+              elevation: 4,
             },
         ]}
       >
@@ -112,9 +112,9 @@ export const PresetChip = memo(
 
 const styles = StyleSheet.create({
   chip: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingVertical: 8,
-    borderRadius: BASE_RADIUS.md,
+    borderRadius: BASE_RADIUS.pill,
     marginRight: 10,
     // U-P2-01: minHeight 40 lama, di bawah 44dp.
     minHeight: 44,

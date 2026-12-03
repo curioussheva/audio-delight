@@ -55,8 +55,7 @@ const tintOver = (fg: string, bg: string, alpha: number): string => {
   const f = parseHex(fg);
   const b = parseHex(bg);
   if (!f || !b) throw new Error(`hex tidak terbaca: ${fg} / ${bg}`);
-  const mix = (x: number, y: number) =>
-    Math.round(x * alpha + y * (1 - alpha));
+  const mix = (x: number, y: number) => Math.round(x * alpha + y * (1 - alpha));
   return `#${[mix(f.r, b.r), mix(f.g, b.g), mix(f.b, b.b)]
     .map((v) => v.toString(16).padStart(2, "0"))
     .join("")}`;
@@ -75,17 +74,9 @@ const dspColors = (t: Theme) => {
   };
 };
 
-/** Warna aktif mode (master = DSP/DSP+Solfeggio/Bit-Perfect) seperti
+/** Warna aktif mode + chip seksi (accent.primary, pola Penpot) seperti
  * di equalizer.tsx. */
-const modeActiveColors = (t: Theme) => {
-  const c = t.colors;
-  const master = accentOn(
-    [c.accent.green, c.accent.orange, c.accent.blue],
-    c.background.secondary,
-    [c.text.primary, c.text.secondary],
-  );
-  return { master };
-};
+const modeActiveColors = (t: Theme) => ({ master: t.colors.accent.primary });
 
 describe("FASE 3 EQ — kontras layar Audio", () => {
   it.each(THEMES)(
@@ -93,9 +84,9 @@ describe("FASE 3 EQ — kontras layar Audio", () => {
     (t) => {
       const c = t.colors;
       for (const text of [c.text.primary, c.text.secondary, c.text.tertiary]) {
-        expect(contrastRatio(text, c.background.primary)).toBeGreaterThanOrEqual(
-          AA_NORMAL,
-        );
+        expect(
+          contrastRatio(text, c.background.primary),
+        ).toBeGreaterThanOrEqual(AA_NORMAL);
       }
     },
   );
@@ -105,9 +96,9 @@ describe("FASE 3 EQ — kontras layar Audio", () => {
     (t) => {
       const c = t.colors;
       for (const text of [c.text.primary, c.text.secondary]) {
-        expect(contrastRatio(text, c.background.secondary)).toBeGreaterThanOrEqual(
-          AA_NORMAL,
-        );
+        expect(
+          contrastRatio(text, c.background.secondary),
+        ).toBeGreaterThanOrEqual(AA_NORMAL);
       }
     },
   );
@@ -127,9 +118,9 @@ describe("FASE 3 EQ — kontras layar Audio", () => {
     (t) => {
       const c = t.colors;
       for (const text of [c.text.primary, c.text.secondary]) {
-        expect(contrastRatio(text, c.background.tertiary)).toBeGreaterThanOrEqual(
-          AA_NORMAL,
-        );
+        expect(
+          contrastRatio(text, c.background.tertiary),
+        ).toBeGreaterThanOrEqual(AA_NORMAL);
       }
     },
   );
@@ -139,29 +130,42 @@ describe("FASE 3 EQ — kontras layar Audio", () => {
     (t) => {
       const c = t.colors;
       for (const text of [c.text.primary, c.text.secondary]) {
-        expect(contrastRatio(text, c.background.elevated)).toBeGreaterThanOrEqual(
-          AA_NORMAL,
-        );
+        expect(
+          contrastRatio(text, c.background.elevated),
+        ).toBeGreaterThanOrEqual(AA_NORMAL);
       }
     },
   );
 
   it.each(THEMES)(
-    "label + hint mode aktif (pickReadable di atas warna master) lolos AA",
+    "label + hint mode/chip seksi aktif (pickReadable di atas accent.primary) lolos AA",
     (t) => {
       const c = t.colors;
       const { master } = modeActiveColors(t);
       expect(
         contrastRatio(
-          pickReadable([c.text.inverse, c.text.primary], master, AA_NORMAL) ??
-            c.text.primary,
+          pickReadable(
+            [
+              c.accent.onPrimary,
+              c.text.inverse,
+              c.background.primary,
+              c.text.primary,
+            ],
+            master,
+            AA_NORMAL,
+          ) ?? c.text.primary,
           master,
         ),
       ).toBeGreaterThanOrEqual(AA_NORMAL);
       expect(
         contrastRatio(
           pickReadable(
-            [c.text.inverse, c.text.secondary],
+            [
+              c.accent.onPrimary,
+              c.text.inverse,
+              c.background.primary,
+              c.text.secondary,
+            ],
             master,
             AA_NORMAL,
           ) ?? c.text.secondary,
@@ -235,16 +239,10 @@ describe("FASE 3 EQ — kontras layar Audio", () => {
       const sec = c.background.secondary;
       const fallback = [c.text.primary, c.text.secondary];
       expect(
-        contrastRatio(
-          accentOn([c.accent.green], sec, fallback),
-          sec,
-        ),
+        contrastRatio(accentOn([c.accent.green], sec, fallback), sec),
       ).toBeGreaterThanOrEqual(AA_NORMAL);
       expect(
-        contrastRatio(
-          accentOn([c.accent.orange], sec, fallback),
-          sec,
-        ),
+        contrastRatio(accentOn([c.accent.orange], sec, fallback), sec),
       ).toBeGreaterThanOrEqual(AA_NORMAL);
     },
   );

@@ -44,11 +44,7 @@ interface Props {
   inCard?: boolean;
 }
 
-export const HeadphoneSection = memo(({
-  accent,
-  disabled,
-  inCard,
-}: Props) => {
+export const HeadphoneSection = memo(({ accent, disabled, inCard }: Props) => {
   const { theme } = useTheme();
 
   const colors = theme.colors;
@@ -86,9 +82,7 @@ export const HeadphoneSection = memo(({
 
   // Picker preset bawaan — cari berdasarkan nama, bukan dropdown panjang.
   const [builtinQuery, setBuiltinQuery] = useState("");
-  const [loadingBuiltinId, setLoadingBuiltinId] = useState<string | null>(
-    null,
-  );
+  const [loadingBuiltinId, setLoadingBuiltinId] = useState<string | null>(null);
   const builtinResults = useMemo(
     () => searchBuiltinPresets(builtinQuery),
     [builtinQuery],
@@ -152,7 +146,7 @@ export const HeadphoneSection = memo(({
       // format tidak dikenali, atau lebih dari 16 filter.
       setImportError(
         "Preset ditolak. Pastikan formatnya AutoEQ/Squiglink " +
-          "(baris \"Preamp:\" dan \"Filter N: ON PK/LSC/HSC ...\"), " +
+          '(baris "Preamp:" dan "Filter N: ON PK/LSC/HSC ..."), ' +
           "maksimal 16 filter.",
       );
       return;
@@ -167,14 +161,20 @@ export const HeadphoneSection = memo(({
     <View
       style={[
         styles.wrap,
-        {
-          // inCard: kartu induk yang memberi padding — padding seksi
-          // sendiri di-nol-kan supaya tidak dobel.
-          paddingHorizontal: inCard ? 0 : spacing.md,
-          paddingTop: inCard ? 0 : spacing.md,
-          paddingBottom: inCard ? 0 : spacing.xs,
-          opacity: disabled ? 0.4 : 1,
-        },
+        inCard
+          ? { opacity: disabled ? 0.4 : 1 }
+          : {
+              // Penpot Equalizer: koreksi headphone satu panel
+              // secondary radius xl, sejajar kartu EQ lain.
+              backgroundColor: colors.background.secondary,
+              borderColor: colors.border.medium,
+              borderWidth: 1,
+              borderRadius: BASE_RADIUS.xl,
+              marginHorizontal: spacing.md,
+              marginBottom: spacing.md,
+              padding: spacing.md,
+              opacity: disabled ? 0.4 : 1,
+            },
       ]}
     >
       <View style={styles.headerRow}>
@@ -244,7 +244,10 @@ export const HeadphoneSection = memo(({
                   (isBound ? ", terikat ke perangkat ini" : "") +
                   ". Tekan lama untuk menghapus."
                 }
-                accessibilityState={{ selected: isActive, disabled: !!disabled }}
+                accessibilityState={{
+                  selected: isActive,
+                  disabled: !!disabled,
+                }}
                 disabled={disabled}
                 onPress={async () => {
                   if (isActive) {
@@ -270,7 +273,9 @@ export const HeadphoneSection = memo(({
                 style={[
                   styles.card,
                   {
-                    backgroundColor: isActive ? tint + "22" : colors.background.elevated,
+                    backgroundColor: isActive
+                      ? tint + "22"
+                      : colors.background.elevated,
                     borderColor: isActive ? tint : colors.border.medium,
                   },
                 ]}
@@ -290,12 +295,16 @@ export const HeadphoneSection = memo(({
                   {p.name}
                 </Text>
 
-                <Text style={[styles.cardMeta, { color: colors.text.secondary }]}>
+                <Text
+                  style={[styles.cardMeta, { color: colors.text.secondary }]}
+                >
                   {p.filterCount} filter
                 </Text>
 
                 {isBound && (
-                  <Text style={[styles.cardMeta, { color: colors.text.secondary }]}>
+                  <Text
+                    style={[styles.cardMeta, { color: colors.text.secondary }]}
+                  >
                     terikat
                   </Text>
                 )}
@@ -345,9 +354,9 @@ export const HeadphoneSection = memo(({
           (Harman in-ear 2019) — unit, eartips, dan telinga tiap orang
           berbeda, jadi hasilnya bisa tidak sama persis di perangkatmu. */}
       <Text style={[styles.builtinNote, { color: colors.text.secondary }]}>
-        Preset bawaan bersifat perkiraan: dihitung dari satu hasil pengukuran
-        ke satu kurva target — unit, eartips, dan telingamu bisa memberi hasil
-        yang berbeda.
+        Preset bawaan bersifat perkiraan: dihitung dari satu hasil pengukuran ke
+        satu kurva target — unit, eartips, dan telingamu bisa memberi hasil yang
+        berbeda.
       </Text>
 
       {builtinQuery.trim() === "" ? (
@@ -415,16 +424,14 @@ export const HeadphoneSection = memo(({
                       { color: colors.text.secondary },
                     ]}
                   >
-                    {preset.filterCount} filter • {preset.database} • Harman
-                    IE 2019
+                    {preset.filterCount} filter • {preset.database} • Harman IE
+                    2019
                   </Text>
                 </View>
                 {isLoading ? (
                   <ActivityIndicator color={tint} />
                 ) : isActive ? (
-                  <Text
-                    style={[styles.builtinRowState, { color: tint }]}
-                  >
+                  <Text style={[styles.builtinRowState, { color: tint }]}>
                     Aktif
                   </Text>
                 ) : alreadyAdded ? (
@@ -500,7 +507,9 @@ export const HeadphoneSection = memo(({
         <View
           style={[
             styles.modalBackdrop,
-            { backgroundColor: colors.background.overlay ?? "rgba(0,0,0,0.55)" },
+            {
+              backgroundColor: colors.background.overlay ?? "rgba(0,0,0,0.55)",
+            },
           ]}
         >
           <View
@@ -524,7 +533,10 @@ export const HeadphoneSection = memo(({
               placeholderTextColor={colors.text.secondary}
               style={[
                 styles.input,
-                { color: colors.text.primary, borderColor: colors.border.medium },
+                {
+                  color: colors.text.primary,
+                  borderColor: colors.border.medium,
+                },
               ]}
             />
 
@@ -540,7 +552,10 @@ export const HeadphoneSection = memo(({
               style={[
                 styles.input,
                 styles.inputMulti,
-                { color: colors.text.primary, borderColor: colors.border.medium },
+                {
+                  color: colors.text.primary,
+                  borderColor: colors.border.medium,
+                },
               ]}
             />
 
@@ -645,8 +660,8 @@ const styles = StyleSheet.create({
   titleInCard: { fontSize: 14, fontFamily: FONT_FAMILY.bold },
   pill: {
     borderWidth: 1,
-    borderRadius: BASE_RADIUS.md,
-    paddingHorizontal: 10,
+    borderRadius: BASE_RADIUS.pill,
+    paddingHorizontal: 12,
     paddingVertical: 3,
   },
   pillText: { fontSize: 12, fontFamily: FONT_FAMILY.regular },
@@ -663,7 +678,7 @@ const styles = StyleSheet.create({
 
   card: {
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: BASE_RADIUS.lg,
     paddingHorizontal: 12,
     paddingVertical: 8,
     minWidth: 120,
@@ -690,7 +705,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
     maxHeight: 240,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: BASE_RADIUS.lg,
   },
   builtinRow: {
     flexDirection: "row",
@@ -715,7 +730,7 @@ const styles = StyleSheet.create({
   action: {
     flex: 1,
     borderWidth: 1,
-    borderRadius: BASE_RADIUS.sm,
+    borderRadius: BASE_RADIUS.pill,
     paddingVertical: 9,
     alignItems: "center",
   },

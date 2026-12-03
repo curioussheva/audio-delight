@@ -262,11 +262,34 @@ const SectionToggle = ({
   const { theme } = useTheme();
   const colors = theme.colors;
   const Icon = shown ? (activeIcon === "zap" ? Zap : Eye) : EyeOff;
+  // Penpot Equalizer: chip seksi aktif = accent.primary, nonaktif =
+  // permukaan elevated + border (pola chip Library/Player).
+  const chipBg = shown
+    ? colors.accent.primary
+    : (colors.background.elevated ?? colors.background.tertiary);
+  const chipText = shown
+    ? (pickReadable(
+        [
+          colors.accent.onPrimary,
+          colors.text.inverse,
+          colors.background.primary,
+          colors.text.primary,
+        ],
+        chipBg,
+        AA_NORMAL,
+      ) ?? colors.text.primary)
+    : colors.text.secondary;
 
   return (
     <TouchableOpacity
       onPress={onPress}
-      style={[styles.viewBtn, { backgroundColor: colors.background.tertiary }]}
+      style={[
+        styles.viewBtn,
+        {
+          backgroundColor: chipBg,
+          borderColor: shown ? colors.accent.primary : colors.border.medium,
+        },
+      ]}
       accessibilityRole="button"
       accessibilityLabel={`Tampilkan atau sembunyikan ${label.toLowerCase()}`}
       accessibilityState={{ expanded: shown }}
@@ -276,18 +299,9 @@ const SectionToggle = ({
         // FASE 3 EQ: keadaan mati DULU tertiary di atas tombol tertiary
         // (terukur 3,94–4,34 — di bawah AA di 3 dari 4 tema). Secondary
         // tetap redup tapi lolos di semua tema.
-        color={shown ? colors.text.primary : colors.text.secondary}
+        color={chipText}
       />
-      <Text
-        style={[
-          styles.viewBtnText,
-          {
-            color: shown ? colors.text.primary : colors.text.secondary,
-          },
-        ]}
-      >
-        {label}
-      </Text>
+      <Text style={[styles.viewBtnText, { color: chipText }]}>{label}</Text>
     </TouchableOpacity>
   );
 };
@@ -371,8 +385,9 @@ const EqMasterCard = memo(() => {
               Pemrosesan DSP
             </Text>
             <Text style={[styles.cardHint, { color: colors.text.secondary }]}>
-              EQ, bass boost, pelebar stereo, reverb, HRTF, koreksi headphone,
-              dan master gain hanya berlaku saat ini menyala.
+              {isEQEnabled
+                ? "Master EQ aktif"
+                : "Master EQ nonaktif — efek di bawah tidak memproses"}
             </Text>
           </View>
           {/* D6: sakelar master dibungkus Pressable 44×44 seperti
@@ -492,6 +507,18 @@ const EqGraphCard = memo(({ width }: { width: number }) => {
           },
         ]}
       >
+        <Text
+          style={[
+            styles.sectionTitle,
+            {
+              color: colors.text.secondary,
+              alignSelf: "flex-start",
+              marginBottom: spacing.sm,
+            },
+          ]}
+        >
+          GRAFIK EQ
+        </Text>
         {/* GRAPH SECTION — B3: saat DSP bypass (mode non-DSP atau
             sakelar master mati), graph meredup + label BYPASS supaya
             kurva tidak terlihat seolah memproses. */}
@@ -1019,9 +1046,7 @@ const EqEffectsCard = memo(() => {
   const convolverIr = useConvolverStore((s) => s.ir);
   const loadConvolverIr = useConvolverStore((s) => s.loadIr);
   const clearConvolverIr = useConvolverStore((s) => s.clearIr);
-  const selectBuiltinPreset = useConvolverStore(
-    (s) => s.selectBuiltinPreset,
-  );
+  const selectBuiltinPreset = useConvolverStore((s) => s.selectBuiltinPreset);
 
   // Preset bawaan yang sedang aktif (dari path IR tersimpan) — file
   // custom tidak pernah cocok (lihat builtinIrPresetLookup).
@@ -1255,28 +1280,19 @@ const EqEffectsCard = memo(() => {
           >
             <View style={styles.balanceLabels}>
               <Text
-                style={[
-                  styles.balanceLabel,
-                  { color: colors.text.secondary },
-                ]}
+                style={[styles.balanceLabel, { color: colors.text.secondary }]}
               >
                 STEREO BALANCE
               </Text>
               <Text
-                style={[
-                  styles.balanceValue,
-                  { color: colors.text.primary },
-                ]}
+                style={[styles.balanceValue, { color: colors.text.primary }]}
               >
                 {formatBalance(balance)}
               </Text>
             </View>
             <View style={styles.balanceSliderRow}>
               <Text
-                style={[
-                  styles.balanceEnd,
-                  { color: colors.text.tertiary },
-                ]}
+                style={[styles.balanceEnd, { color: colors.text.tertiary }]}
               >
                 KIRI
               </Text>
@@ -1296,10 +1312,7 @@ const EqEffectsCard = memo(() => {
                 accessibilityRole="adjustable"
               />
               <Text
-                style={[
-                  styles.balanceEnd,
-                  { color: colors.text.tertiary },
-                ]}
+                style={[styles.balanceEnd, { color: colors.text.tertiary }]}
               >
                 KANAN
               </Text>
@@ -1327,20 +1340,14 @@ const EqEffectsCard = memo(() => {
                 CROSSFEED
               </Text>
               <Text
-                style={[
-                  styles.crossfeedValue,
-                  { color: colors.text.primary },
-                ]}
+                style={[styles.crossfeedValue, { color: colors.text.primary }]}
               >
                 {formatCrossfeedStrength(crossfeedStrength)}
               </Text>
             </View>
             <View style={styles.crossfeedSliderRow}>
               <Text
-                style={[
-                  styles.crossfeedEnd,
-                  { color: colors.text.tertiary },
-                ]}
+                style={[styles.crossfeedEnd, { color: colors.text.tertiary }]}
               >
                 MATI
               </Text>
@@ -1360,10 +1367,7 @@ const EqEffectsCard = memo(() => {
                 accessibilityRole="adjustable"
               />
               <Text
-                style={[
-                  styles.crossfeedEnd,
-                  { color: colors.text.tertiary },
-                ]}
+                style={[styles.crossfeedEnd, { color: colors.text.tertiary }]}
               >
                 PENUH
               </Text>
@@ -1566,9 +1570,7 @@ const EqEffectsCard = memo(() => {
               return (
                 <TouchableOpacity
                   key={preset.id}
-                  onPress={() =>
-                    handleSelectBuiltinIr(preset.id, preset.name)
-                  }
+                  onPress={() => handleSelectBuiltinIr(preset.id, preset.name)}
                   disabled={isDSPDisabled || !isEQEnabled}
                   style={[
                     styles.reverbBox,
@@ -1867,21 +1869,6 @@ export default function EqualizerScreen() {
     void setAudioMode(mode);
   };
 
-  // Warna aksen dipilih lewat pengukuran terhadap permukaan tempat ia dipakai.
-  //
-  // Rantai lama (`accent?.orange ?? status.warning ?? primary[500]`) gagal
-  // kontras di banyak tema: primary[500] pada tema gelap justru warna gelap
-  // (charcoal-black 1.12:1, midnight-blue 1.30:1), sehingga fader dan label
-  // nyaris tak terlihat. `accentOn` mengembalikan aksen tema selama terbaca,
-  // dan jatuh ke warna teks kalau tidak.
-  const onCard = colors.background.secondary;
-  const accentTextFallback = [colors.text.primary, colors.text.secondary];
-  const masterColor = accentOn(
-    [colors.accent.green],
-    onCard,
-    accentTextFallback,
-  );
-
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: colors.background.primary }]}
@@ -1896,8 +1883,12 @@ export default function EqualizerScreen() {
               kecil yang disengaja demi satu pola header. Tombol reset
               pindah ke slot `actions`; perilakunya tidak berubah. */}
           <ScreenHeader
-            title="Audio Mode"
-            subtitle={`MODE ${modeLabel} · ${engineLabel}`}
+            title={audioMode === "dsp" ? "Equalizer" : "Audio Mode"}
+            subtitle={
+              audioMode === "dsp"
+                ? `Pemrosesan DSP · MODE ${modeLabel} · ${engineLabel}`
+                : `MODE ${modeLabel} · ${engineLabel}`
+            }
             style={{ paddingHorizontal: spacing.md, paddingVertical: 16 }}
             actions={<EqResetButton onPress={handleReset} />}
           />
@@ -1911,7 +1902,9 @@ export default function EqualizerScreen() {
           <View style={[styles.modeWrap, { marginHorizontal: spacing.md }]}>
             {modes.map((m) => {
               const isActive = audioMode === m.id;
-              const bg = isActive ? masterColor : colors.background.tertiary;
+              const bg = isActive
+                ? colors.accent.primary
+                : (colors.background.elevated ?? colors.background.tertiary);
               return (
                 <TouchableOpacity
                   key={m.id}
@@ -1921,7 +1914,7 @@ export default function EqualizerScreen() {
                     {
                       backgroundColor: bg,
                       borderColor: isActive
-                        ? masterColor
+                        ? colors.accent.primary
                         : colors.border.medium,
                     },
                   ]}
@@ -1934,7 +1927,12 @@ export default function EqualizerScreen() {
                       styles.modeLabel,
                       {
                         color: pickReadable(
-                          [colors.text.inverse, colors.text.primary],
+                          [
+                            colors.accent.onPrimary,
+                            colors.text.inverse,
+                            colors.background.primary,
+                            colors.text.primary,
+                          ],
                           bg,
                           AA_NORMAL,
                         ),
@@ -1949,7 +1947,12 @@ export default function EqualizerScreen() {
                       {
                         color: isActive
                           ? pickReadable(
-                              [colors.text.inverse, colors.text.secondary],
+                              [
+                                colors.accent.onPrimary,
+                                colors.text.inverse,
+                                colors.background.primary,
+                                colors.text.secondary,
+                              ],
                               bg,
                               AA_NORMAL,
                             )
@@ -2014,8 +2017,6 @@ export default function EqualizerScreen() {
               style={[
                 styles.viewControls,
                 {
-                  backgroundColor: colors.background.secondary,
-                  borderColor: colors.border.medium,
                   marginHorizontal: spacing.md,
                   marginBottom: spacing.md,
                 },
@@ -2218,7 +2219,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 44,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: BASE_RADIUS.pill,
     paddingVertical: 8,
     paddingHorizontal: 8,
     alignItems: "center",
@@ -2245,12 +2246,8 @@ const styles = StyleSheet.create({
   viewControls: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "center",
+    justifyContent: "flex-start",
     gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderRadius: BASE_RADIUS.md,
   },
   // U-P2-01: minHeight 36 lama, di bawah 44dp.
   viewBtn: {
@@ -2258,8 +2255,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: BASE_RADIUS.xl,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderRadius: BASE_RADIUS.pill,
     minHeight: 44,
   },
   viewBtnText: {
@@ -2269,7 +2267,7 @@ const styles = StyleSheet.create({
   },
   resetBtn: { alignItems: "center", justifyContent: "center" },
   card: {
-    borderRadius: BASE_RADIUS.lg,
+    borderRadius: BASE_RADIUS.xl,
     borderWidth: 1,
   },
   rowBetween: {
@@ -2327,12 +2325,12 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILY.bold,
     letterSpacing: 1.5,
     marginBottom: 4,
-    textAlign: "center",
+    paddingHorizontal: 8,
   },
   bandHint: {
     fontSize: 10,
-    textAlign: "center",
     marginBottom: 4,
+    paddingHorizontal: 8,
   },
   // Baris strip DETAIL BAND: kolom skala dB di kiri + daftar band.
   bandStripRow: {
@@ -2473,13 +2471,13 @@ const styles = StyleSheet.create({
   reverbStepBtn: {
     minWidth: 44,
     minHeight: 44,
-    borderRadius: 12,
+    borderRadius: BASE_RADIUS.pill,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
   reverbBox: {
-    borderRadius: 12,
+    borderRadius: BASE_RADIUS.lg,
     borderWidth: 1,
     flexDirection: "row",
     justifyContent: "space-between",
