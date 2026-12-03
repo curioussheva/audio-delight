@@ -453,6 +453,14 @@ export default function PlayerScreen() {
   // layar crash. Dulu pemanggilannya ada di bawah return (baris ~156).
   const bpStatus = useBitPerfectStatus();
 
+  // titleLines HARUS di atas early return !currentSong: hook sesudah
+  // return kondisional membuat jumlah hook berubah saat lagu habis/
+  // berganti ke null ("Rendered fewer hooks than expected").
+  const [titleLines, setTitleLines] = useState(2);
+  useEffect(() => {
+    setTitleLines(2);
+  }, [currentSong?.id]);
+
   // Warna tombol Play dihitung di sini (sebelum early return U-P1-20)
   // karena empty/error state juga memakai tombol primary.
   const primaryColor = colors.primary[500];
@@ -606,11 +614,6 @@ export default function PlayerScreen() {
   // 180 → 204). Default 2 (konservatif) sampai terukur; direset tiap
   // ganti lagu. Satu render ekstra per ganti lagu, bukan per frame —
   // judul tidak berubah selama satu lagu diputar.
-  const [titleLines, setTitleLines] = useState(2);
-  useEffect(() => {
-    setTitleLines(2);
-  }, [currentSong.id]);
-
   const artSize = artworkSize(
     windowWidth,
     windowHeight,

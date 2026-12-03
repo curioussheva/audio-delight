@@ -272,6 +272,16 @@ export const ArtistList = memo(function ArtistList({
     ],
   );
 
+  // Render main list
+  // LIST-9: daftar tile kini ScreenList (flash-list) — pemisah +
+  // padding kanan strip diteruskan, perilaku sama.
+  const renderArtistRow = useCallback(
+    ({ item }: { item: ArtistItem }) => (
+      <ArtistRow item={item} onPress={setSelectedArtist} colors={colors} />
+    ),
+    [colors],
+  );
+
   // Render detail view (jika artis dipilih)
   if (selectedArtist) {
     const heroImage = selectedArtist.resolvedArtwork || selectedArtist.artwork;
@@ -358,16 +368,6 @@ export const ArtistList = memo(function ArtistList({
       </View>
     );
   }
-
-  // Render main list
-  // LIST-9: daftar tile kini ScreenList (flash-list) — pemisah +
-  // padding kanan strip diteruskan, perilaku sama.
-  const renderArtistRow = useCallback(
-    ({ item }: { item: ArtistItem }) => (
-      <ArtistRow item={item} onPress={setSelectedArtist} colors={colors} />
-    ),
-    [colors],
-  );
 
   return (
     <View style={{ flex: 1 }}>

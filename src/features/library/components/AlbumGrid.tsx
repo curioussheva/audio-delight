@@ -295,6 +295,32 @@ export const AlbumGrid = memo(function AlbumGrid({
     [handleSelectAlbum, colors],
   );
 
+  // LIST-6/7: baris lagu detail kini SongRow (variant album) — onPress
+  // stabil dari hook + long-press dari induk, diteruskan langsung
+  // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
+  const renderAlbumSongItem = useCallback(
+    ({ item }: { item: MediaTrack }) => (
+      <SongRow
+        item={item}
+        variant="album"
+        isNowPlaying={item.id === currentTrackId}
+        isFavorite={isFavorite(item.id)}
+        colors={colors}
+        onPress={handleSongPress}
+        onLongPress={handleSongLongPress}
+        onToggleFavorite={onToggleFavorite}
+      />
+    ),
+    [
+      currentTrackId,
+      isFavorite,
+      colors,
+      handleSongPress,
+      handleSongLongPress,
+      onToggleFavorite,
+    ],
+  );
+
   if (!selectedAlbum) {
     return (
       <View style={{ flex: 1 }}>
@@ -338,32 +364,6 @@ export const AlbumGrid = memo(function AlbumGrid({
     !!selectedAlbum.artwork &&
     !heroImgError &&
     !isFailedArtworkUri(selectedAlbum.artwork);
-
-  // LIST-6/7: baris lagu detail kini SongRow (variant album) — onPress
-  // stabil dari hook + long-press dari induk, diteruskan langsung
-  // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
-  const renderAlbumSongItem = useCallback(
-    ({ item }: { item: MediaTrack }) => (
-      <SongRow
-        item={item}
-        variant="album"
-        isNowPlaying={item.id === currentTrackId}
-        isFavorite={isFavorite(item.id)}
-        colors={colors}
-        onPress={handleSongPress}
-        onLongPress={handleSongLongPress}
-        onToggleFavorite={onToggleFavorite}
-      />
-    ),
-    [
-      currentTrackId,
-      isFavorite,
-      colors,
-      handleSongPress,
-      handleSongLongPress,
-      onToggleFavorite,
-    ],
-  );
 
   return (
     <View
