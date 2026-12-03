@@ -197,7 +197,11 @@ describe("builtinIrPresets", () => {
       ids.add(p.id);
       expect(p.name.trim().length).toBeGreaterThan(0);
       expect(p.description.trim().length).toBeGreaterThan(0);
-      if (p.category === "room") {
+      if (p.id === "builtin-ir-dfx-chamber-music") {
+        // Chamber soft sintetis (pengganti kernel DFX spike 186 ms).
+        expect(p.source).toBe("scripts/gen-soft-chamber-ir.mjs");
+        expect(p.sourceName).toBe("synthetic-chamber-soft.wav");
+      } else if (p.category === "room") {
         expect(p.source).toMatch(/^https:\/\/raw\.githubusercontent\.com\//);
         expect(p.sourceName.endsWith(".irs")).toBe(true);
       } else {
@@ -248,6 +252,20 @@ describe("builtinIrPresets", () => {
       expect(info.peakMs).toBeLessThan(1);
       expect(info.latePeak).toBeLessThan(0.01);
     }
+  });
+
+  it("Chamber soft: peak di awal, tanpa spike gema telat", () => {
+    const chamber = getBuiltinIrPreset("builtin-ir-dfx-chamber-music")!;
+    const info = parseWavMirror(
+      Buffer.from(chamber.base64, "base64"),
+      chamber.id,
+    );
+    expect(chamber.durationMs).toBe(250);
+    expect(chamber.taps48k).toBe(12000);
+    expect(info.peak).toBeLessThanOrEqual(0.1);
+    expect(info.peakMs).toBeLessThan(1);
+    // Kernel lama: spike -0,88 di 186 ms. Yang baru harus jauh di bawah.
+    expect(info.latePeak).toBeLessThan(0.01);
   });
 
   it("lookup: by id + by path (preset aktif vs file custom)", () => {

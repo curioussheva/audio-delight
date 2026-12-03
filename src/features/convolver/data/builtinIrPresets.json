@@ -1,12 +1,12 @@
 [
   {
     "category": "room",
-    "description": "Ruang kecil yang hangat, ala musik kamar.",
-    "file": "ir/dfx-chamber-music.wav",
+    "description": "Ruang kamar hangat yang soft — refleksi awal kecil, tanpa gema telat. IR sintetis 250 ms.",
+    "file": "ir/synthetic-chamber-soft.wav",
     "id": "builtin-ir-dfx-chamber-music",
     "name": "Chamber — Musik Kamar",
-    "source": "https://raw.githubusercontent.com/eedeidk/PulseAudio-IRSs/master/IRS/DFX%20Classic%20Chamber%20Music.irs",
-    "sourceName": "DFX Classic Chamber Music.irs"
+    "source": "scripts/gen-soft-chamber-ir.mjs",
+    "sourceName": "synthetic-chamber-soft.wav"
   },
   {
     "category": "room",
