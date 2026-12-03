@@ -19,6 +19,7 @@ import { LibraryScanner } from "@/features/library/api/scanner";
 import { formatTime } from "@/shared/utils/time";
 import type { Song } from "@/shared/types/audio";
 import { safeGoBack } from "@/shared/utils/navigation";
+import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 
 export default function SearchScreen() {
   const { theme } = useTheme();
@@ -135,8 +136,6 @@ export default function SearchScreen() {
             paddingHorizontal: spacing.md,
             paddingBottom: spacing.md,
             paddingTop: insets.top + spacing.md,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.background.tertiary,
           },
         ]}
       >
@@ -150,8 +149,14 @@ export default function SearchScreen() {
         >
           <TouchableOpacity
             onPress={handleBack}
-            // U-P2-01: ikon 24 + hitSlop 8 lama = 40dp. hitSlop 12 → 48dp.
-            hitSlop={12}
+            // U-P2-01: target sentuh 44dp penuh (tombol lingkaran Penpot).
+            style={[
+              styles.backBtn,
+              {
+                backgroundColor: colors.background.secondary,
+                borderColor: colors.border.light,
+              },
+            ]}
             accessibilityLabel="Kembali"
             accessibilityRole="button"
           >
@@ -162,12 +167,10 @@ export default function SearchScreen() {
             />
           </TouchableOpacity>
           <Text
-            style={{
-              fontSize: 18,
-              fontWeight: "700",
-              color: colors.text.primary,
-              marginLeft: spacing.xs,
-            }}
+            style={[
+              styles.screenTitle,
+              { color: colors.text.primary, marginLeft: spacing.sm },
+            ]}
           >
             Cari
           </Text>
@@ -179,7 +182,10 @@ export default function SearchScreen() {
               flexDirection: "row",
               alignItems: "center",
               backgroundColor: colors.background.secondary,
-              borderRadius: 8,
+              borderRadius: BASE_RADIUS.pill,
+              borderWidth: 1,
+              borderColor: colors.border.light,
+              minHeight: 52,
               paddingHorizontal: spacing.md,
             },
           ]}
@@ -193,6 +199,8 @@ export default function SearchScreen() {
                 paddingVertical: spacing.sm,
                 marginLeft: spacing.sm,
                 color: colors.text.primary,
+                fontFamily: FONT_FAMILY.regular,
+                fontSize: 16,
               },
             ]}
             placeholder="Cari lagu, artis, album..."
@@ -237,7 +245,12 @@ export default function SearchScreen() {
                 {
                   paddingHorizontal: spacing.md,
                   paddingVertical: spacing.xs,
-                  borderRadius: 16,
+                  borderRadius: BASE_RADIUS.pill,
+                  borderWidth: 1,
+                  borderColor:
+                    filterBy === filter
+                      ? colors.accent.primary
+                      : colors.border.light,
                   // U-P2-01: chip ±28px lama, di bawah 44dp. minHeight 44
                   // (hitSlop saja tidak cukup: 28 + 2×8 = 44 pas-pasan dan
                   // rapuh terhadap perubahan font) + konten di tengah.
@@ -246,25 +259,41 @@ export default function SearchScreen() {
                   alignItems: "center",
                   backgroundColor:
                     filterBy === filter
-                      ? colors.primary[500]
+                      ? colors.accent.primary
                       : colors.background.secondary,
                 },
               ]}
               onPress={() => setFilterBy(filter)}
               accessibilityRole="button"
-              accessibilityLabel={`Filter ${filter === "all" ? "semua" : filter}`}
+              accessibilityLabel={`Filter ${
+                filter === "all"
+                  ? "semua"
+                  : filter === "title"
+                    ? "lagu"
+                    : filter === "artist"
+                      ? "artis"
+                      : "album"
+              }`}
               accessibilityState={{ selected: filterBy === filter }}
             >
               <Text
                 style={{
                   color:
                     filterBy === filter
-                      ? colors.background.primary
+                      ? colors.accent.onPrimary
                       : colors.text.secondary,
-                  fontSize: 12,
+                  fontSize: 14,
+                  lineHeight: 20,
+                  fontFamily: FONT_FAMILY.semiBold,
                 }}
               >
-                {filter === "all" ? "Semua" : filter}
+                {filter === "all"
+                  ? "Semua"
+                  : filter === "title"
+                    ? "Lagu"
+                    : filter === "artist"
+                      ? "Artis"
+                      : "Album"}
               </Text>
             </TouchableOpacity>
           ))}
@@ -275,6 +304,29 @@ export default function SearchScreen() {
           (jalur FlashList: daftar vertikal panjang, bukan bersarang). */}
       <ScreenList
         data={results}
+        contentContainerStyle={styles.resultsContent}
+        ListHeaderComponent={
+          results.length > 0 ? (
+            <View style={styles.sectionHeader}>
+              <Text
+                style={[
+                  styles.sectionLabel,
+                  { color: colors.text.secondary },
+                ]}
+              >
+                HASIL TERATAS
+              </Text>
+              <Text
+                style={[
+                  styles.sectionCount,
+                  { color: colors.text.tertiary },
+                ]}
+              >
+                {results.length} hasil
+              </Text>
+            </View>
+          ) : null
+        }
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
           <SearchResultRow
@@ -395,19 +447,23 @@ const SearchResultRow = memo(
           styles.resultItem,
           {
             padding: spacing.md,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.background.tertiary,
+            backgroundColor: colors.background.secondary,
+            borderColor: colors.border.light,
           },
         ]}
         onPress={() => onPress(item)}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.title} oleh ${item.artist}`}
       >
         <View style={{ flex: 1 }}>
           <Text
+            numberOfLines={1}
             style={[styles.resultTitle, { color: colors.text.primary }]}
           >
             {item.title}
           </Text>
           <Text
+            numberOfLines={1}
             style={[styles.resultSub, { color: colors.text.secondary }]}
           >
             {item.artist} • {item.album}
@@ -450,26 +506,76 @@ const styles = StyleSheet.create({
     flexDirection: "row",
   },
   filterChip: {
-    borderRadius: 16,
+    borderRadius: BASE_RADIUS.pill,
+  },
+  backBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: BASE_RADIUS.pill,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  screenTitle: {
+    fontSize: 24,
+    lineHeight: 32,
+    fontFamily: FONT_FAMILY.displayBold,
+  },
+  resultsContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+    gap: 8,
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingTop: 4,
+    paddingBottom: 4,
+  },
+  sectionLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILY.semiBold,
+    letterSpacing: 1.2,
+  },
+  sectionCount: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILY.regular,
   },
   resultItem: {
-    // style di-inline
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: BASE_RADIUS.lg,
+    borderWidth: 1,
+    minHeight: 72,
   },
   resultTitle: {
     fontSize: 16,
-    fontWeight: "500",
+    lineHeight: 24,
+    fontFamily: FONT_FAMILY.semiBold,
   },
   resultSub: {
     fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILY.regular,
+    marginTop: 2,
   },
   resultDuration: {
     fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILY.regular,
+    marginLeft: 12,
   },
   emptyContainer: {
     alignItems: "center",
   },
   emptyText: {
     fontSize: 16,
+    lineHeight: 24,
+    fontFamily: FONT_FAMILY.semiBold,
+    marginTop: 12,
   },
   emptySub: {
     fontSize: 13,
@@ -478,13 +584,14 @@ const styles = StyleSheet.create({
   },
   retryBtn: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: BASE_RADIUS.pill,
     paddingHorizontal: 16,
     paddingVertical: 10,
     marginTop: 16,
   },
   retryBtnText: {
     fontSize: 14,
-    fontWeight: "700",
+    lineHeight: 20,
+    fontFamily: FONT_FAMILY.semiBold,
   },
 });
