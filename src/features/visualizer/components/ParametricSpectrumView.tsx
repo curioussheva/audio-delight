@@ -181,17 +181,6 @@ export const ParametricSpectrumView: React.FC<
   // U-P2-27: kegagalan polling FFT native (VisualizerService.setOnError)
   const [fftError, setFftError] = useState(false);
 
-  // VS-1: visualizer di-suspend engine saat bit-perfect — katakan jujur
-  // di overlay, jangan tampilkan bar basi seolah live. Nilai awal dari
-  // getStatus() supaya mount saat sudah suspended langsung benar.
-  const [visualizerSuspended, setVisualizerSuspended] = useState(
-    () => visualizerService.getStatus().isSuspended,
-  );
-
-  useEffect(() => {
-    return visualizerService.setOnSuspendChange(setVisualizerSuspended);
-  }, []);
-
   // Item 2 (log #29): tahan Canvas sampai service benar-benar Started.
   // Onset gagal #29 di detik mount, SEBELUM service start — satu frame
   // sesudah fokus (F2) tidak cukup. Nilai awal dari getStatus() supaya
@@ -650,14 +639,12 @@ export const ParametricSpectrumView: React.FC<
 
       {/* U-P1-29: lagu diputar tapi FFT belum/tidak mengembalikan data —
           katakan jujur, jangan animasikan bar palsu. */}
-      {isPlaying && (!hasRealDataState || visualizerSuspended) && (
+      {isPlaying && !hasRealDataState && (
         <View style={styles.waitingOverlay} pointerEvents="none">
           <Text style={styles.waitingText}>
-            {visualizerSuspended
-              ? "Visualizer tidak tersedia di bit-perfect."
-              : fftError
-                ? "Gagal membaca data visualizer — coba restart lagu."
-                : "Menunggu data audio…"}
+            {fftError
+              ? "Gagal membaca data visualizer — coba restart lagu."
+              : "Menunggu data audio…"}
           </Text>
         </View>
       )}

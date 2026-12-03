@@ -534,9 +534,10 @@ private:
     // Apakah Oboe berjalan saat pindah ke USB (dibaca usbDirectStop
     // untuk memutuskan reopen). Ditulis/dibaca di bawah mMutex.
     bool mUsbDirectWasRunning = false;
-    // Laju saat device USB dibuka (ditulis usbDirectOpen di bawah
-    // mMutex, dibaca usbDirectStart) — laju render USB.
-    int32_t mUsbDirectRate = 0;
+    // Laju saat device USB dibuka — laju render USB. Atomic karena
+    // actualSampleRate() membacanya dari thread JNI/visualizer tanpa
+    // mMutex saat backend USB aktif.
+    std::atomic<int32_t> mUsbDirectRate{0};
 };
 
 } // namespace pristine 

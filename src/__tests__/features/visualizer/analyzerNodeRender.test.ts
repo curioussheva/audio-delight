@@ -144,7 +144,7 @@ describe("analyzer node render", () => {
   test("Started gate (log #29, item 2): Canvas tahan sampai service Started", () => {
     // Onset gagal #29 di detik mount, sebelum service start — satu
     // frame sesudah fokus tidak cukup. Komponen melanggan kanal
-    // setOnStartedChange service (pola sama dengan setOnSuspendChange).
+    // setOnStartedChange service.
     const parametric = read(
       "../../../features/visualizer/components/ParametricSpectrumView.tsx",
     );
@@ -222,5 +222,32 @@ describe("analyzer node render", () => {
     expect(analyzer).toContain(
       "<View style={{ width: contentWidth, height: barsHeight }}>",
     );
+  });
+
+  test("bit-perfect: visualizer tidak di-gate mode/exclusive", () => {
+    // Tap FFT native hanya menyalin PCM final ke ring buffer dan
+    // tidak mengubah output, jadi engine tidak boleh men-suspend
+    // service saat exclusive/bit-perfect dan UI tidak boleh
+    // menampilkan overlay "tidak tersedia di bit-perfect".
+    const engine = read("../../../features/player/api/engine.ts");
+    expect(engine).not.toContain("visualizerService.suspend");
+    expect(engine).not.toContain("visualizerService.resume");
+    const service = read(
+      "../../../features/visualizer/services/VisualizerService.ts",
+    );
+    expect(service).not.toContain("setOnSuspendChange");
+    expect(service).not.toContain("isSuspended");
+    for (const rel of [
+      "../../../features/visualizer/components/AnalyzerSpectrum.tsx",
+      "../../../features/visualizer/components/ParametricSpectrumView.tsx",
+    ]) {
+      const src = read(rel);
+      expect(src).not.toContain("Visualizer tidak tersedia di bit-perfect");
+      expect(src).not.toContain("visualizerSuspended");
+      // Gate anti-RNSkia tetap: fokus + foreground + service Started.
+      expect(src).toContain(
+        "if (!isFocused || !appActive || !serviceStarted) {",
+      );
+    }
   });
 });

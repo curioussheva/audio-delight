@@ -271,17 +271,6 @@ export const AnalyzerSpectrum: React.FC<AnalyzerSpectrumProps> = ({
   // U-P2-27: kegagalan polling FFT native (VisualizerService.setOnError)
   const [fftError, setFftError] = useState(false);
 
-  // VS-1: visualizer di-suspend engine saat bit-perfect — katakan jujur
-  // di overlay, jangan tampilkan bar basi seolah live. Nilai awal dari
-  // getStatus() supaya mount saat sudah suspended langsung benar.
-  const [visualizerSuspended, setVisualizerSuspended] = useState(
-    () => visualizerService.getStatus().isSuspended,
-  );
-
-  useEffect(() => {
-    return visualizerService.setOnSuspendChange(setVisualizerSuspended);
-  }, []);
-
   // F2b (log #31, 2026-12-02): cermin AppState di JS thread — dipakai
   // gate readyToDraw (Canvas lepas saat background, bukan hanya saat
   // tidak fokus). appActiveRef tetap dipakai isSuspendedSV; state ini
@@ -979,14 +968,12 @@ export const AnalyzerSpectrum: React.FC<AnalyzerSpectrumProps> = ({
       )}
 
       {/* U-P1-29: lagu diputar tapi FFT belum/tidak mengembalikan data —\n          katakan jujur, jangan animasikan bar palsu. */}
-      {isPlaying && (!hasRealDataState || visualizerSuspended) && (
+      {isPlaying && !hasRealDataState && (
         <View style={styles.waitingOverlay} pointerEvents="none">
           <Text style={styles.waitingText}>
-            {visualizerSuspended
-              ? "Visualizer tidak tersedia di bit-perfect."
-              : fftError
-                ? "Gagal membaca data visualizer — coba restart lagu."
-                : "Menunggu data audio…"}
+            {fftError
+              ? "Gagal membaca data visualizer — coba restart lagu."
+              : "Menunggu data audio…"}
           </Text>
         </View>
       )}

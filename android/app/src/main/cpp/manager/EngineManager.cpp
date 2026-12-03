@@ -1789,7 +1789,7 @@ bool EngineManager::usbDirectOpen(
         error = err[0] != '\0' ? err : "open USB Direct gagal (tanpa pesan)";
         return false;
     }
-    mUsbDirectRate = rate;
+    mUsbDirectRate.store(rate, std::memory_order_release);
     return true;
 }
 
@@ -1808,7 +1808,9 @@ bool EngineManager::usbDirectStart() {
     // Laju render DULU: decoder me-resample ke laju ini (bukan laju
     // stream Oboe lama). setStreamSampleRate = target decoder;
     // setRenderSampleRate = laju yang diterima render().
-    const int32_t usbRate = mUsbDirectRate > 0 ? mUsbDirectRate : 48000;
+    const int32_t openedRate =
+        mUsbDirectRate.load(std::memory_order_acquire);
+    const int32_t usbRate = openedRate > 0 ? openedRate : 48000;
     mEngine.setRenderSampleRate(usbRate);
     mPlayback.setStreamSampleRate(static_cast<uint32_t>(usbRate));
 
@@ -1934,6 +1936,17 @@ std::string EngineManager::usbDirectStatsJson() const {
 }
 
 int32_t EngineManager::actualSampleRate() const {
+    // Backend USB Direct me-render pada laju device USB, bukan laju
+    // stream Oboe yang sedang ditutup/ditinggalkan. FFT visualizer dan
+    // label Nyquist membaca fungsi ini, jadi kembalikan laju USB saat
+    // backend itu aktif (mis. file/stream 96 kHz -> Nyquist 48 kHz).
+    if (mUsbDirectActive.load(std::memory_order_acquire)) {
+        const int32_t usbRate =
+            mUsbDirectRate.load(std::memory_order_acquire);
+        if (usbRate > 0) {
+            return usbRate;
+        }
+    }
     return mEngine.actualSampleRate();
 }
 

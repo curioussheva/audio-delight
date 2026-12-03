@@ -1,5 +1,4 @@
 import NativeDSPModule from "@/features/equalizer/api/nativeInterface";
-import { visualizerService } from "@/features/visualizer/services/VisualizerService";
 import NativePlaybackService from "@/specs/NativePlaybackService";
 import { ProcessingModeValue as NativeDSPModuleValue } from "@/specs/NativeDSPModule";
 import { setDspSessionId } from "@/features/equalizer/api/dspSession";
@@ -120,21 +119,12 @@ export class AudioEngine {
       console.warn("[AudioEngine] baca status stream gagal:", e);
     }
 
-    if (enabled) {
-      // VS-1/EQ-9: visualizer tidak bisa membaca data saat exclusive —
-      // hentikan LEWAT SERVICE (suspend), bukan lewat bridge dari
-      // engine. Dulu: releaseAllFX() + stopVisualizer() bridge di
-      // belakang service — service tetap mengira native jalan
-      // (isStarted=true, polling 20 Hz terus), dan start(sesiSama)
-      // sesudahnya no-op sehingga visualizer mati sampai ganti sesi
-      // (V-3). Keluar bit-perfect = resume otomatis via service.
-      // releaseAllFX native (no-op) TIDAK lagi dipanggil dari JS;
-      // penghapusannya di Kotlin dicatat sebagai siklus native
-      // terpisah (bukan batch ini).
-      visualizerService.suspend();
-    } else {
-      await visualizerService.resume();
-    }
+    // Visualizer tetap jalan di bit-perfect/exclusive: tap native
+    // hanya menyalin PCM final ke ring buffer FFT dan tidak mengubah
+    // buffer output. Jangan suspend service di sini — gate lama
+    // (VS-1) keliru menganggap exclusive tidak bisa dibaca, padahal
+    // data tidak datang dari android.media.audiofx.Visualizer,
+    // melainkan dari AudioCallback engine sendiri.
   }
 
   private async refreshSessionId(): Promise<number | null> {
