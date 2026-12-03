@@ -103,6 +103,19 @@ describe("buildInsertParams — cermin insertNewSong", () => {
     expect(params![12]).toBe("content://artwork/7");
   });
 
+  it("teknis 0 (belum diketahui) tidak menimpa nilai lama", () => {
+    const stmt = buildUpdateStatement(
+      song({ sampleRate: 0, bitDepth: 0, bitrate: 0 }),
+      undefined,
+    );
+    const [sql] = stmt!;
+    expect(sql).toContain(
+      "sampleRate = COALESCE(NULLIF(?, 0), sampleRate)",
+    );
+    expect(sql).toContain("bitDepth = COALESCE(NULLIF(?, 0), bitDepth)");
+    expect(sql).toContain("bitrate = COALESCE(NULLIF(?, 0), bitrate)");
+  });
+
   it("null bila tanpa id", () => {
     expect(buildInsertParams({ title: "x" } as any)).toBeNull();
     expect(buildInsertParams({} as any)).toBeNull();
@@ -191,6 +204,19 @@ describe("buildUpdateStatement — cermin updateExistingSong", () => {
     const [sql, params] = stmt!;
     expect(sql).toBe("UPDATE songs SET lastSeenAt = ? WHERE id = ?");
     expect(params.length).toBe(2);
+  });
+
+  it("teknis 0 (belum diketahui) tidak menimpa nilai lama", () => {
+    const stmt = buildUpdateStatement(
+      song({ sampleRate: 0, bitDepth: 0, bitrate: 0 }),
+      undefined,
+    );
+    const [sql] = stmt!;
+    expect(sql).toContain(
+      "sampleRate = COALESCE(NULLIF(?, 0), sampleRate)",
+    );
+    expect(sql).toContain("bitDepth = COALESCE(NULLIF(?, 0), bitDepth)");
+    expect(sql).toContain("bitrate = COALESCE(NULLIF(?, 0), bitrate)");
   });
 
   it("null bila tanpa id", () => {

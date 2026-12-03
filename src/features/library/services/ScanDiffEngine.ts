@@ -75,8 +75,17 @@ export type QuickDiffResult = {
    ============================================= */
 
 async function getNativeSongs(): Promise<NativeSong[]> {
+  const startedAt = Date.now();
   const songs = await MediaStore.queryAudioFiles();
-  return songs.filter((song): song is NativeSong => Boolean(song && song.id));
+  const filtered = songs.filter((song): song is NativeSong =>
+    Boolean(song && song.id),
+  );
+  // Instrumentasi tahap scan: query native kini kolom MediaStore saja
+  // (tanpa retriever per lagu) — angka ini buktinya di log berikut.
+  console.warn(
+    `[ScanDiffEngine] nativeQuery ${Date.now() - startedAt} ms (${filtered.length} lagu)`,
+  );
+  return filtered;
 }
 
 /**
@@ -449,6 +458,10 @@ async function processQuickDiff(
   // dipanggil di dalam transaksi luar — lihat scanBatchWriter.ts.
   // Gagal/abort sebelum batch = tidak ada yang tertulis, sama seperti
   // rollback sebelumnya.
+  console.warn(
+    `[ScanDiffEngine] diff ${newSongs.length} baru, ${updatedSongs.length} update, ` +
+      `${finalDeleted.length} hapus (dari ${nativeSongs.length} ter-scan)`,
+  );
   const toWrite = [...newSongs, ...updatedSongs];
   // SEL-2: lagu lama yang albumId-nya masih NULL ikut ditulis (backfill)
   // — tanpa menunggu file berubah. Tidak dihitung sebagai `updated`
@@ -461,9 +474,13 @@ async function processQuickDiff(
   );
   if (toWrite.length > 0) {
     throwIfAborted(signal);
+    const tWrite = Date.now();
     await LibraryScanner.saveSongsBatched(buildBasicSongInfos(toWrite), {
       abortCheck: () => throwIfAborted(signal),
     });
+    console.warn(
+      `[ScanDiffEngine] batchWrite ${toWrite.length} lagu ${Date.now() - tWrite} ms`,
+    );
   }
 
   // N16: hapus gagal SESUDAH tulis commit — jangan buang hasil diff.

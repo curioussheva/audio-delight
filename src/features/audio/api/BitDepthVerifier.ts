@@ -29,6 +29,16 @@ export interface BitDepthAnalysis {
    * boleh tampil dalam keadaan ini (U-P0-2).
    */
   metadataFailed?: boolean;
+  /**
+   * Format terbaca dari file (analyzer) — dipakai enrichment mengisi
+   * sampleRate/bitDepth/bitrate yang belum diketahui dari scan
+   * (kolom MediaStore null / API lama). Hanya boleh dipercaya bila
+   * `metadataFailed` tidak true: analyzer memakai default 44100/16
+   * bila metadata gagal dibaca.
+   */
+  sampleRate?: number;
+  bitDepth?: number;
+  bitrateKbps?: number;
 }
 
 /**
@@ -124,6 +134,9 @@ export const analyzeBitDepth = async (
         : null,
       spectralVerdict,
       metadataFailed: analysis.metadataFailed ?? false,
+      sampleRate: analysis.format?.sampleRate || undefined,
+      bitDepth: analysis.format?.bitDepth || undefined,
+      bitrateKbps: analysis.detectedBitrateKbps || undefined,
     };
   } catch (error) {
     console.error("[BitDepthVerifier] Analysis failed:", error);

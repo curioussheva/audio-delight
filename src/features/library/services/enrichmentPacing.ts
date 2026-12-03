@@ -42,3 +42,28 @@ export async function waitWhilePlaying(
     if (signal?.aborted) return;
   }
 }
+
+/**
+ * Jeda antar batch/chunk enrichment (commit per 5 di enrichBatch,
+ * chunk worker ±20): napas lebih panjang dari yield per item supaya
+ * render/playback tick sempat jalan di antara dua batch tulis.
+ * Log 2026-12-03: enrichment manual 1.000 lagu di tengah playback
+ * memicu JSLag 542–2.162 ms; konkurensi tetap serial (1 item),
+ * jeda ini yang menurunkan tekanan ke thread JS.
+ */
+export const ENRICHMENT_INTER_BATCH_YIELD_MS = 50;
+
+/** Baris per executeBatch saat mengantre (queueSongs/ScanQueue.add). */
+export const ENRICHMENT_QUEUE_ADD_CHUNK_SIZE = 250;
+
+/**
+ * Yield ke event loop. `signal` dibatalkan -> kembali segera sesudah
+ * timer (pemanggil tetap mengecek signal sendiri sebelum lanjut).
+ */
+export async function yieldToEventLoop(
+  ms: number = ENRICHMENT_INTER_ITEM_YIELD_MS,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) return;
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}

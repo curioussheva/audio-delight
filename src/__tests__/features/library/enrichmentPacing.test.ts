@@ -7,9 +7,12 @@
  * berubah diam-diam.
  */
 import {
+  ENRICHMENT_INTER_BATCH_YIELD_MS,
   ENRICHMENT_INTER_ITEM_YIELD_MS,
   ENRICHMENT_PLAYBACK_POLL_MS,
+  ENRICHMENT_QUEUE_ADD_CHUNK_SIZE,
   waitWhilePlaying,
+  yieldToEventLoop,
 } from "../../../features/library/services/enrichmentPacing";
 
 describe("angka throttle (dikunci)", () => {
@@ -23,6 +26,11 @@ describe("angka throttle (dikunci)", () => {
 
   it("poll playback 2000ms", () => {
     expect(ENRICHMENT_PLAYBACK_POLL_MS).toBe(2000);
+  });
+
+  it("jeda antar batch 50ms + chunk antre 250 baris", () => {
+    expect(ENRICHMENT_INTER_BATCH_YIELD_MS).toBe(50);
+    expect(ENRICHMENT_QUEUE_ADD_CHUNK_SIZE).toBe(250);
   });
 });
 
@@ -78,5 +86,35 @@ describe("waitWhilePlaying", () => {
     await jest.advanceTimersByTimeAsync(500);
     await expect(promise).resolves.toBeUndefined();
     expect(calls).toBe(3);
+  });
+});
+
+describe("yieldToEventLoop", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("menunggu durasi yield lalu kembali", async () => {
+    let done = false;
+    const promise = yieldToEventLoop(50).then(() => {
+      done = true;
+    });
+    await jest.advanceTimersByTimeAsync(49);
+    expect(done).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await promise;
+    expect(done).toBe(true);
+  });
+
+  it("signal sudah abort -> langsung kembali tanpa timer", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      yieldToEventLoop(50, controller.signal),
+    ).resolves.toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
   });
 });

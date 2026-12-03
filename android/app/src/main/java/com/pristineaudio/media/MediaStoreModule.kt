@@ -5,7 +5,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.media.MediaMetadataRetriever
+import android.util.Log
 import android.os.Process
 import com.facebook.react.bridge.*
 import com.pristineaudio.app.NativeMediaStoreModuleSpec
@@ -52,9 +52,8 @@ import java.util.concurrent.Executors
 class MediaStoreModule(private val reactContext: ReactApplicationContext) :
     NativeMediaStoreModuleSpec(reactContext) {
 
-    // F2: query + MediaMetadataRetriever per lagu adalah kerja berat dan
-    // sinkron — jalan di executor latar sendiri (pola yang sama dengan
-    // NativeAnalyzerModule), bukan di thread bridge, supaya pause/seek/
+    // F2: query MediaStore adalah kerja berat dan sinkron — jalan di
+    // executor latar sendiri (pola yang sama dengan NativeAnalyzerModule), bukan di thread bridge, supaya pause/seek/
     // getPosition tidak antre di belakang scan ratusan lagu. Single-thread:
     // dua scan berurutan tidak saling berebut; promise tetap diselesaikan
     // sekali per panggilan (aman dari thread mana pun).
@@ -65,45 +64,12 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
         }, "MediaStoreScan")
     }
 
-    private fun getAudioTechnicalInfo(uriString: String): WritableMap {
-    val info = Arguments.createMap()
-    val retriever = MediaMetadataRetriever()
-    try {
-        retriever.setDataSource(reactContext, Uri.parse(uriString))
-        
-        // 1. Bitrate (dalam bps, kita konversi ke kbps)
-        val bitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
-        info.putInt("bitrate", (bitrate?.toInt() ?: 0) / 1000)
-
-        // 2. Samplerate & Bitdepth (Hanya tersedia di API 31+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val sr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)
-            val bd = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE)
-            info.putInt("sampleRate", sr?.toInt() ?: 44100)
-            info.putInt("bitDepth", bd?.toInt() ?: 16)
-        } else {
-            // Untuk API di bawah 31, kita beri nilai default atau 0
-            // karena MediaMetadataRetriever standar tidak mendukungnya secara native
-            info.putInt("sampleRate", 0) 
-            info.putInt("bitDepth", 0)
-        }
-    } catch (e: Exception) {
-        // Fallback jika gagal baca
-        info.putInt("bitrate", 0)
-        info.putInt("sampleRate", 0)
-        info.putInt("bitDepth", 0)
-    } finally {
-        retriever.release()
-    }
-    return info
-}
-
-
     override fun queryAudioFiles(promise: Promise) {
         scanExecutor.execute { queryAudioFilesInternal(promise) }
     }
 
     private fun queryAudioFilesInternal(promise: Promise) {
+        val startedAt = System.currentTimeMillis()
         try {
             val projection = mutableListOf(
                 MediaStore.Audio.Media._ID,
@@ -132,6 +98,17 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                 // albumArtist dibiarkan null di bawah.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     add(MediaStore.Audio.Media.ALBUM_ARTIST)
+                    // BITRATE: nilai terindeks MediaStore (bps) — dibaca
+                    // dari cursor, BUKAN MediaMetadataRetriever per lagu.
+                    add(MediaStore.Audio.Media.BITRATE)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // SAMPLERATE / BITS_PER_SAMPLE: kolom terindeks
+                    // API 31+. Di bawah itu / bila null, field teknis
+                    // dikirim 0 = belum diketahui dan diisi enrichment
+                    // (analisis file per lagu, ter-pacing), bukan scan.
+                    add(MediaStore.Audio.Media.SAMPLERATE)
+                    add(MediaStore.Audio.Media.BITS_PER_SAMPLE)
                 }
             }.toTypedArray()
 
@@ -187,6 +164,12 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                     c.getColumnIndex(MediaStore.Audio.Media.GENRE) else -1
                 val albumArtistCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
                     c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
+                val bitrateCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                    c.getColumnIndex(MediaStore.Audio.Media.BITRATE) else -1
+                val sampleRateCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                    c.getColumnIndex(MediaStore.Audio.Media.SAMPLERATE) else -1
+                val bitsPerSampleCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                    c.getColumnIndex(MediaStore.Audio.Media.BITS_PER_SAMPLE) else -1
 
                 while (c.moveToNext()) {
                     val id      = c.getLong(idCol)
@@ -196,8 +179,6 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id
                     ).toString()
                     
-                    val techInfo = getAudioTechnicalInfo(contentUri)
-
                     val artworkUri = ContentUris.withAppendedId(
                         Uri.parse("content://media/external/audio/albumart"), albumId
                     ).toString()
@@ -278,15 +259,30 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                         putInt("year",          c.getInt(yearCol))
                         putInt("trackNumber",   c.getInt(trackCol) % 1000)
                         putInt("discNumber",    c.getInt(trackCol) / 1000)
-                        putInt("bitrate", techInfo.getInt("bitrate"))
-                        putInt("sampleRate", techInfo.getInt("sampleRate"))
-                        putInt("bitDepth", techInfo.getInt("bitDepth"))
+                        // Teknis dari kolom terindeks saja. BITRATE
+                        // MediaStore dalam bps -> kbps seperti dulu.
+                        // Null / kolom tak ada -> 0 (belum diketahui,
+                        // BUKAN nilai palsu 44100/16): enrichment
+                        // mengisinya per lagu bila perlu, dan penulis
+                        // DB tidak menimpa nilai lama yang sudah tahu
+                        // dengan 0 (lihat scanBatchWriter/scanner).
+                        putInt("bitrate", if (bitrateCol >= 0 && !c.isNull(bitrateCol))
+                            c.getInt(bitrateCol) / 1000 else 0)
+                        putInt("sampleRate", if (sampleRateCol >= 0 && !c.isNull(sampleRateCol))
+                            c.getInt(sampleRateCol) else 0)
+                        putInt("bitDepth", if (bitsPerSampleCol >= 0 && !c.isNull(bitsPerSampleCol))
+                            c.getInt(bitsPerSampleCol) else 0)
                     }
 
                     result.pushMap(song)
                 }
             }
 
+            Log.i(
+                "MediaStoreModule",
+                "queryAudioFiles: ${result.size()} lagu " +
+                    "${System.currentTimeMillis() - startedAt} ms (tanpa retriever per lagu)",
+            )
             promise.resolve(result)
         } catch (e: Exception) {
             promise.reject("MEDIASTORE_ERROR", e.message, e)

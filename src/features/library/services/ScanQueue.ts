@@ -43,6 +43,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { db } from "@/shared/lib/sqlite";
 import { QueueItem } from "../types/scan";
+import {
+  ENRICHMENT_INTER_ITEM_YIELD_MS,
+  ENRICHMENT_QUEUE_ADD_CHUNK_SIZE,
+  yieldToEventLoop,
+} from "./enrichmentPacing";
 
 const QUEUE_KEY = "@pristine/scan_queue_v1";
 const MAX_RETRIES = 3;
@@ -106,8 +111,16 @@ export class ScanQueue {
           i.addedAt || Date.now(),
           i.retryCount || 0,
         ]);
-      if (rows.length > 0) {
-        db.executeBatch([[INSERT_SQL, rows]]);
+      // Chunk + yield: antrean lama bisa ribuan baris; satu
+      // executeBatch raksasa menahan thread JS (log 2026-12-03:
+      // queueSongs 1.915 baris = 2.455 ms sinkron).
+      for (let i = 0; i < rows.length; i += ENRICHMENT_QUEUE_ADD_CHUNK_SIZE) {
+        db.executeBatch([
+          [INSERT_SQL, rows.slice(i, i + ENRICHMENT_QUEUE_ADD_CHUNK_SIZE)],
+        ]);
+        if (i + ENRICHMENT_QUEUE_ADD_CHUNK_SIZE < rows.length) {
+          await yieldToEventLoop(ENRICHMENT_INTER_ITEM_YIELD_MS);
+        }
       }
       await AsyncStorage.removeItem(QUEUE_KEY);
       console.log(`[ScanQueue] Migrated ${rows.length} legacy queue items to SQLite`);
@@ -158,9 +171,20 @@ export class ScanQueue {
         now,
         0,
       ]);
-      // Satu batch = satu transaksi native (executeBatch membuka
-      // transaksinya sendiri — lihat scanBatchWriter.ts).
-      db.executeBatch([[INSERT_SQL, rows]]);
+      // Chunk per 250 + yield antar chunk: executeBatch sinkron
+      // 1.915 baris menahan JS 2,5 dtk (log 2026-12-03). Tiap chunk
+      // tetap satu transaksi native; dedupe PRIMARY KEY membuat
+      // chunk yang sudah masuk aman bila proses mati di tengah —
+      // sisa antrean dibangun lagi diff berikutnya (INSERT OR
+      // IGNORE), tidak ada baris ganda.
+      for (let i = 0; i < rows.length; i += ENRICHMENT_QUEUE_ADD_CHUNK_SIZE) {
+        db.executeBatch([
+          [INSERT_SQL, rows.slice(i, i + ENRICHMENT_QUEUE_ADD_CHUNK_SIZE)],
+        ]);
+        if (i + ENRICHMENT_QUEUE_ADD_CHUNK_SIZE < rows.length) {
+          await yieldToEventLoop(ENRICHMENT_INTER_ITEM_YIELD_MS);
+        }
+      }
       const added = countRows() - before;
       if (added === 0) {
         console.log("[ScanQueue] All items already in queue");

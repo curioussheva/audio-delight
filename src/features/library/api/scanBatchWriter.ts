@@ -175,7 +175,16 @@ export function buildUpdateStatement(
 
   const edited = new Set(editedFields ?? []);
   const kept = UPDATE_ASSIGNMENTS.filter(([field]) => !edited.has(field));
-  const setClauses = kept.map(([field]) => `${field} = ?`);
+  // Field teknis 0 = "belum diketahui" (scan tanpa retriever per
+  // lagu: kolom MediaStore bisa null / API lama). Nilai tak diketahui
+  // TIDAK BOLEH menimpa nilai lama yang sudah diketahui — COALESCE
+  // mempertahankan kolom lama, enrichment mengisi yang masih 0.
+  const UNKNOWN_TECHNICAL = new Set(["sampleRate", "bitDepth", "bitrate"]);
+  const setClauses = kept.map(([field]) =>
+    UNKNOWN_TECHNICAL.has(field)
+      ? `${field} = COALESCE(NULLIF(?, 0), ${field})`
+      : `${field} = ?`,
+  );
   setClauses.push("lastSeenAt = ?");
 
   const now = Date.now();

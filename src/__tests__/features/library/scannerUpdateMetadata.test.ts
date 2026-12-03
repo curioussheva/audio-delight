@@ -117,3 +117,42 @@ describe("L1 — updateMetadata menyimpan lyrics & lyrics_synced", () => {
     expect(song.lyricsSynced).toBe("[00:01.00]sync");
   });
 });
+
+describe("teknis belum diketahui (scan tanpa retriever per lagu)", () => {
+  beforeEach(() => {
+    executeMock.mockClear();
+    executeMock.mockImplementation(() => ({ rows: { _array: [] } }));
+  });
+
+  it("sampleRate/bitDepth/bitrate 0 tidak ditulis jalur otomatis", async () => {
+    await LibraryScanner.updateMetadata("1", {
+      title: "Baru",
+      sampleRate: 0,
+      bitDepth: 0,
+      bitrate: 0,
+    });
+    const updateCall = executeMock.mock.calls.find(([sql]: [string]) =>
+      sql.startsWith("UPDATE songs SET"),
+    );
+    const [sql] = updateCall as [string, any[]];
+    expect(sql).toContain("title = ?");
+    expect(sql).not.toContain("sampleRate = ?");
+    expect(sql).not.toContain("bitDepth = ?");
+    expect(sql).not.toContain("bitrate = ?");
+  });
+
+  it("teknis diketahui tetap ditulis", async () => {
+    await LibraryScanner.updateMetadata("1", {
+      sampleRate: 96000,
+      bitDepth: 24,
+      bitrate: 3000,
+    });
+    const updateCall = executeMock.mock.calls.find(([sql]: [string]) =>
+      sql.startsWith("UPDATE songs SET"),
+    );
+    const [sql, params] = updateCall as [string, any[]];
+    expect(sql).toContain("sampleRate = ?");
+    expect(params).toContain(96000);
+    expect(params).toContain(24);
+  });
+});

@@ -66,6 +66,7 @@ import { LibraryScanner } from "@/features/library/api/scanner";
 import { MediaStore } from "@/features/library/native/MediaStoreModule";
 import { useLibraryStore } from "@/features/library/store/libraryStore";
 import OnlineMetadataService from "@/features/library/services/OnlineMetadataService";
+import { analyzeBitDepth } from "@/features/audio/api/BitDepthVerifier";
 import * as FileSystem from "expo-file-system/legacy";
 import * as MediaLibrary from "expo-media-library";
 
@@ -84,6 +85,7 @@ const getNativeSongsFromDbMock =
 const queryAudioFilesMock = MediaStore.queryAudioFiles as jest.Mock;
 const getArtistEnrichmentMock =
   OnlineMetadataService.getArtistEnrichment as jest.Mock;
+const analyzeBitDepthMock = analyzeBitDepth as jest.Mock;
 
 describe("I2-revisi (a) — enrichment lokal saja", () => {
   beforeEach(() => {
@@ -190,6 +192,46 @@ describe("I2-revisi (a) — enrichment lokal saja", () => {
     // Satu-satunya query MediaStore di run ini adalah fallback warm
     // awal (DB kosong); refresh-nya DB-only.
     expect(queryAudioFilesMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("teknis tertunda: FLAC sampleRate/bitDepth 0 diisi analisis enrichment", async () => {
+    // Scan tanpa retriever per lagu: kolom MediaStore null -> 0.
+    // Enrichment menganalisis file lossless itu dan mengisi teknisnya,
+    // bukan membiarkannya 0 permanen.
+    extractMock.mockResolvedValue({
+      artist: "Artis Nyata",
+      title: "Lagu",
+      duration: 200,
+      codec: "FLAC",
+      sampleRate: 0,
+      bitDepth: 0,
+      bitrate: 0,
+    });
+    analyzeBitDepthMock.mockResolvedValue({
+      isFake: false,
+      realDepth: 24,
+      metadataFailed: false,
+      sampleRate: 96000,
+      bitDepth: 24,
+      bitrateKbps: 3000,
+    });
+
+    await MetadataEnricher.startBackgroundWorker();
+
+    expect(analyzeBitDepthMock).toHaveBeenCalledTimes(1);
+    expect(updateMetadataBatchMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          songId: "1",
+          metadata: expect.objectContaining({
+            sampleRate: 96000,
+            bitDepth: 24,
+            bitrate: 3000,
+            isHiRes: true,
+          }),
+        }),
+      ]),
+    );
   });
 
   it("L1: .lrc berdampingan masuk ke lyrics_synced (tanpa online)", async () => {

@@ -137,6 +137,17 @@ export function buildUpdateMetadataStatement(
     ) {
       continue;
     }
+    // Teknis 0/null = belum diketahui (scan tanpa retriever per
+    // lagu) — jalur otomatis tidak menimpa nilai lama yang sudah
+    // diketahui dengan "tidak tahu". Edit manual user tetap menulis
+    // apa yang dikirim.
+    if (
+      !options?.markEdited &&
+      (field === "sampleRate" || field === "bitDepth" || field === "bitrate") &&
+      !(Number(metadata[field as keyof Song]) > 0)
+    ) {
+      continue;
+    }
     const column = columnByField[field] ?? field;
     fields.push(`${column} = ?`);
     params.push(metadata[field as keyof Song]);
@@ -632,10 +643,9 @@ export class LibraryScanner {
   /**
    * B2 (follow-up logcat-4): NativeSong dari SQLite, bukan dari MediaStore.
    *
-   * Scan sudah menulis sampleRate/bitDepth/bitrate ke tabel songs
-   * (saveBasicSongInfo → saveToDatabase), jadi warm cache enrichment
-   * tidak perlu mengulang query MediaStore + MediaMetadataRetriever
-   * per-baris (≈89 ms/file × 289 = 25,7 dtk). Satu SELECT lokal,
+   * Scan menulis sampleRate/bitDepth/bitrate dari kolom terindeks
+   * MediaStore ke tabel songs, jadi warm cache enrichment tidak
+   * perlu query MediaStore ulang. Satu SELECT lokal,
    * milidetik. Semua baris dimasukkan — termasuk yang field teknisnya 0
    * (retriever gagal saat scan, mis. 12 file yang ditolak MediaProvider):
    * mengeluarkannya justru memicu fallback extract(uri) per lagu, yaitu

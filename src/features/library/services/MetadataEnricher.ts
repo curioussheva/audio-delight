@@ -16,14 +16,16 @@ import { readSidecarLrc } from "./lyricsSource";
 // L2: jangan hidupkan lagi lirik yang diatur manual user (penanda I3).
 import { isLyricsManuallySet } from "../utils/lyricsEdit";
 import {
+  ENRICHMENT_INTER_BATCH_YIELD_MS,
   ENRICHMENT_INTER_ITEM_YIELD_MS,
   ENRICHMENT_PLAYBACK_POLL_MS,
   waitWhilePlaying,
+  yieldToEventLoop,
 } from "./enrichmentPacing";
 import type { QueueItem, EnrichmentLevel } from "../types/scan";
 import { buildNativeSongMap } from "./nativeSongCache";
 import { Song } from "@/shared/types/audio";
-import { isHiRes } from "@/shared/utils/audioQuality";
+import { isHiRes, isLosslessCodec } from "@/shared/utils/audioQuality";
 
 export class MetadataEnricher {
   private static isRunning = false;
@@ -130,9 +132,8 @@ export class MetadataEnricher {
    * hanya tanpa hemat query.
    *
    * B2 (follow-up logcat-4): cache dibangun dari SQLite, bukan dari
-   * MediaStore. Scan sudah menulis sampleRate/bitDepth/bitrate ke tabel
-   * songs, jadi query MediaStore + MediaMetadataRetriever per-baris
-   * (≈89 ms/file × 289 = 25,7 dtk) tidak perlu diulang — satu SELECT
+   * MediaStore. Scan menulis sampleRate/bitDepth/bitrate dari kolom
+   * terindeks MediaStore ke tabel songs — satu SELECT
    * lokal, milidetik. Fallback ke query native HANYA bila DB kosong
    * (scan belum pernah jalan); perilaku lama dipertahankan persis.
    */
@@ -355,9 +356,7 @@ export class MetadataEnricher {
           }
           // Yield singkat antar item supaya thread JS sempat bernapas
           // (pengganti jeda 1 dtk/item — lihat header metode).
-          await new Promise((r) =>
-            setTimeout(r, ENRICHMENT_INTER_ITEM_YIELD_MS),
-          );
+          await yieldToEventLoop(ENRICHMENT_INTER_ITEM_YIELD_MS);
         }
 
         // LIB-25: SATU commit untuk seluruh chunk — dulu tulis DB +
@@ -401,6 +400,11 @@ export class MetadataEnricher {
         const remaining = await ScanQueue.getSize();
         onProgress?.(this.processedCount, remaining, lastSongId);
         store.setEnrichmentQueueSize(remaining);
+        // Jeda antar chunk: commit + render daftar sempat jalan
+        // sebelum chunk berikut membebani JS lagi.
+        if (remaining > 0) {
+          await yieldToEventLoop(ENRICHMENT_INTER_BATCH_YIELD_MS);
+        }
       }
     } finally {
       this.nativeSongCache = null;
@@ -536,16 +540,38 @@ export class MetadataEnricher {
       }
 
       if (metadata) {
-        // === LEVEL 3: Deep Verification (Pristine Engine) ===
-        // Hanya verifikasi jika file mengklaim kualitas Hi-Res
-        // (standar U-P1-01: lossless DAN melebihi CD — AAC 96 kHz
-        // tidak lagi memicu verifikasi sia-sia, dan tidak lagi bisa
-        // lolos sebagai Hi-Res bila analisis bilang "bukan palsu").
-        const isHighResClaimed = isHiRes(metadata);
+        // Teknis belum diketahui dari scan (0: kolom MediaStore null /
+        // API lama, scan tanpa retriever per lagu) — ambil dulu dari
+        // track yang sudah ada bila diketahui, supaya tidak hilang.
+        if (!metadata.sampleRate && existingTrack?.sampleRate) {
+          metadata.sampleRate = existingTrack.sampleRate;
+        }
+        if (!metadata.bitDepth && existingTrack?.bitDepth) {
+          metadata.bitDepth = existingTrack.bitDepth;
+        }
+        if (!metadata.bitrate && existingTrack?.bitrate) {
+          metadata.bitrate = existingTrack.bitrate;
+        }
 
-        if (isHighResClaimed) {
+        // === LEVEL 3: Deep Verification (Pristine Engine) ===
+        // Verifikasi jika file mengklaim Hi-Res (standar U-P1-01:
+        // lossless DAN melebihi CD), ATAU lagu lossless yang teknisnya
+        // belum diketahui — analisis file di sinilah yang mengisi
+        // sampleRate/bitDepth tertunda dari scan (per lagu, serial,
+        // ter-pacing), bukan retriever untuk semua lagu saat scan.
+        const isHighResClaimed = isHiRes(metadata);
+        const needsTechnical =
+          isLosslessCodec(metadata.codec) &&
+          (!metadata.sampleRate || !metadata.bitDepth);
+
+        if (isHighResClaimed || needsTechnical) {
+          // Napas sebelum pekerjaan berat (parse metadata + FFT):
+          // playback tick / render sempat jalan. Konkurensi tetap
+          // serial — satu analisis dalam satu waktu.
+          await yieldToEventLoop(ENRICHMENT_INTER_ITEM_YIELD_MS);
           const tAnalysis = Date.now();
           const analysis = await analyzeBitDepth(metadata as Song);
+          await yieldToEventLoop(ENRICHMENT_INTER_ITEM_YIELD_MS);
           const dtAnalysis = Date.now() - tAnalysis;
           if (dtAnalysis > 500) {
             console.warn(
@@ -553,8 +579,24 @@ export class MetadataEnricher {
             );
           }
 
+          // Isi teknis tertunda dari format terbaca file — hanya
+          // bila metadata benar-benar terbaca (analyzer memakai
+          // default 44100/16 saat gagal; itu bukan data).
+          if (!analysis.metadataFailed) {
+            if (!metadata.sampleRate && analysis.sampleRate) {
+              metadata.sampleRate = analysis.sampleRate;
+            }
+            if (!metadata.bitDepth && analysis.bitDepth) {
+              metadata.bitDepth = analysis.bitDepth;
+            }
+            if (!metadata.bitrate && analysis.bitrateKbps) {
+              metadata.bitrate = analysis.bitrateKbps;
+            }
+          }
+
           // Set ulang flag Hi-Res berdasarkan data verifikasi asli
-          metadata.isHiRes = !analysis.isFake && isHighResClaimed;
+          // (termasuk teknis yang baru terisi di atas).
+          metadata.isHiRes = !analysis.isFake && isHiRes(metadata);
 
           if (analysis.isFake) {
             console.log(
@@ -571,8 +613,10 @@ export class MetadataEnricher {
         // tanpa lirik, bukan error. Embedded USLT belum tersedia (lihat
         // lyricsSource.ts) — kolom `lyrics` tetap kosong dari jalur ini.
         if (!existingTrack?.lyricsSynced && !isLyricsManuallySet(existingTrack ?? {})) {
+          await yieldToEventLoop(ENRICHMENT_INTER_ITEM_YIELD_MS);
           const tLrc = Date.now();
           const lrcText = await readSidecarLrc(uri);
+          await yieldToEventLoop(ENRICHMENT_INTER_ITEM_YIELD_MS);
           const dtLrc = Date.now() - tLrc;
           if (dtLrc > 500) {
             console.warn(
@@ -714,8 +758,16 @@ export class MetadataEnricher {
           // hanya tidak ada yang di-commit.
           if (res) pending.push(res);
           else success++;
-          // LIB-25: commit per 5 item (dulu flush store per 5).
-          if (pending.length >= 5) await commitPending();
+          // LIB-25: commit per 5 item (dulu flush store per 5),
+          // lalu jeda antar batch supaya batch manual besar tidak
+          // menahan playback/render (log 2026-12-03).
+          if (pending.length >= 5) {
+            await commitPending();
+            await yieldToEventLoop(
+              ENRICHMENT_INTER_BATCH_YIELD_MS,
+              signal,
+            );
+          }
           onProgress?.(i + 1, songIds.length, {
             title: song.title,
             artist: song.artist,
@@ -725,8 +777,10 @@ export class MetadataEnricher {
           console.warn(`[MetadataEnricher] Batch failed ${songId}:`, error);
         }
 
-        // Delay minimal saat batch manual agar UI tidak membeku (freeze)
-        if (i % 5 === 0) await new Promise((r) => setTimeout(r, 10));
+        // Yield tiap item (bukan tiap 5): pekerjaan berat per lagu
+        // (sidecar LRC / analisis bit-depth) tidak menahan JS
+        // beruntun; cancel tetap dihormati di awal loop berikut.
+        await yieldToEventLoop(ENRICHMENT_INTER_ITEM_YIELD_MS, signal);
       }
 
       this.nativeSongCache = null;

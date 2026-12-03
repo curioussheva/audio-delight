@@ -145,6 +145,16 @@ describe("ScanQueue (SQLite, LIB-25/LIB-11)", () => {
     expect(fakeDb.executeBatch).toHaveBeenCalledTimes(2);
   });
 
+  it("add besar di-chunk per 250 executeBatch (bukan satu batch raksasa)", async () => {
+    const items = Array.from({ length: 600 }, (_, i) =>
+      item({ songId: String(i) }),
+    );
+    expect(await ScanQueue.add(items)).toBe(600);
+    // 600 = 250 + 250 + 100, yield antar chunk.
+    expect(fakeDb.executeBatch).toHaveBeenCalledTimes(3);
+    expect(await ScanQueue.getSize()).toBe(600);
+  });
+
   it("urutan: priority DESC lalu addedAt ASC", async () => {
     await ScanQueue.add([
       item({ songId: "low", priority: 0 }),
