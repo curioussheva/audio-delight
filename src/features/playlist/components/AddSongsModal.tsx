@@ -106,7 +106,15 @@ export const AddSongsModal: React.FC<AddSongsModalProps> = memo(({
           style={{
             borderRadius: theme.radius.lg,
             gap: theme.spacing.md,
+            // Tinggi TERIKAT (bukan hanya maxHeight): dengan maxHeight
+            // saja kartu auto-height mengikuti isi, FlashList di dalam
+            // mengukur seluruh daftar, lalu barisnya meluber keluar
+            // kartu (overflow visible) menimpa screen di belakang —
+            // bug screenshot 2026-12-03. height 85% + overflow hidden
+            // memaksa list scroll di dalam kartu; Selesai tetap terlihat.
+            height: "85%",
             maxHeight: "85%",
+            overflow: "hidden",
           }}
         >
           <Text style={dialogStyles.title}>Tambah Lagu</Text>
@@ -150,10 +158,13 @@ export const AddSongsModal: React.FC<AddSongsModalProps> = memo(({
 });
 
 const styles = StyleSheet.create({
-  // Daftar mengisi sisa kartu (min. 320 supaya ~6 lagu terlihat);
-  // kartu dibatasi maxHeight 85% overlay, jadi daftar men-scroll
-  // bila library panjang.
+  // Daftar mengisi sisa kartu yang tingginya terikat 85% overlay dan
+  // men-scroll di dalamnya. minHeight 0 (bukan 320) supaya wrapper
+  // boleh menyusut di layar pendek; overflow hidden memotong baris
+  // yang sedang di-recycle FlashList agar tidak tembus keluar kartu.
   listWrap: {
     flex: 1,
-    minHeight: 320,
-  },});
+    minHeight: 0,
+    overflow: "hidden",
+  },
+});
