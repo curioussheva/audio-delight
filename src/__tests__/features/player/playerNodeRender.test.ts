@@ -144,3 +144,42 @@ describe("player node render", () => {
     expect(timer).not.toMatch(/usePlayerStore\(\);/);
   });
 });
+
+describe("player Penpot mapping", () => {
+  test("urutan Penpot: artwork, panel judul, chip, visualizer, preview lirik", () => {
+    const src = read("../../../app/player/index.tsx");
+    const art = src.indexOf("ARTWORK SECTION");
+    const song = src.indexOf("styles.songInfoContainer");
+    const chips = src.indexOf("styles.playbackChips");
+    const viz = src.indexOf("PARAMETRIC SPECTRUM VIEW");
+    const preview = src.indexOf("<LyricsPreview");
+    expect(art).toBeGreaterThan(-1);
+    expect(song).toBeGreaterThan(art);
+    expect(chips).toBeGreaterThan(song);
+    expect(viz).toBeGreaterThan(chips);
+    expect(preview).toBeGreaterThan(viz);
+  });
+
+  test("chip dari state nyata: speed aktual + codec lagu, tuning bila non-default", () => {
+    const src = read("../../../app/player/index.tsx");
+    expect(src).toContain("playbackSpeed.toFixed(2)");
+    expect(src).toContain("currentSong.codec.toUpperCase()");
+    expect(src).toContain("{tuningChip && (");
+  });
+
+  test("LyricsPreview memo + langganan lyrics/position sendiri", () => {
+    const src = read("../../../app/player/index.tsx");
+    expect(src).toContain("const LyricsPreview = memo(function LyricsPreview");
+    const body = src.slice(src.indexOf("const LyricsPreview = memo"));
+    expect(body).toContain("usePlayerStore((state) => state.lyrics)");
+    expect(body).toContain("usePlayerStore((state) => state.position)");
+  });
+
+  test("seek di atas transport, play 64dp", () => {
+    const src = read("../../../app/player/index.tsx");
+    expect(src.indexOf("<PlayerSeekBar")).toBeLessThan(
+      src.indexOf("styles.controlsRow"),
+    );
+    expect(src).toContain("width: 64,\n    height: 64,\n    borderRadius: 32");
+  });
+});

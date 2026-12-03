@@ -38,11 +38,16 @@ import { useSafePadding } from "@/shared/hooks/useSafePadding";
 // SpectogramView (waterfall) di main player sejak 2026-11-17.
 // BUKAN SpectrumAnalyzer (dead code, jangan dipakai).
 import { ParametricSpectrumView } from "@/features/visualizer/components/ParametricSpectrumView";
-import { accentOn, pickReadable, parseHex, AA_NORMAL } from "@/shared/utils/contrast";
+import {
+  accentOn,
+  pickReadable,
+  parseHex,
+  AA_NORMAL,
+} from "@/shared/utils/contrast";
 import { safeGoBack } from "@/shared/utils/navigation";
+import { findActiveLyricIndex } from "@/shared/utils/LrcParser";
 import {
   sleepRemainingMinutes,
-  formatSpeedChip,
   formatTuningChip,
 } from "@/features/player/utils/playbackStatus";
 import {
@@ -185,12 +190,14 @@ const SleepTimerButton = memo(function SleepTimerButton({
   iconColorDefault,
   textSecondary,
   playIconColor,
+  discColor,
 }: {
   onPress: () => void;
   primaryColor: string;
   iconColorDefault: string;
   textSecondary: string;
   playIconColor: string;
+  discColor: string;
 }) {
   const sleepTimerEnd = usePlayerStore((state) => state.sleepTimerEnd);
   // A4: jam untuk indikator sleep timer — detak tiap detik hanya saat
@@ -209,7 +216,11 @@ const SleepTimerButton = memo(function SleepTimerButton({
   return (
     <TouchableOpacity
       onPress={onPress}
-      style={[styles.utilityBtn, styles.sleepBtn]}
+      style={[
+        styles.utilityBtn,
+        styles.sleepBtn,
+        { backgroundColor: discColor },
+      ]}
       accessibilityRole="button"
       accessibilityLabel={
         sleepActive
@@ -218,30 +229,14 @@ const SleepTimerButton = memo(function SleepTimerButton({
       }
       accessibilityState={{ selected: sleepActive }}
     >
-      <Clock
-        size={20}
-        color={sleepActive ? primaryColor : iconColorDefault}
-      />
+      <Clock size={20} color={sleepActive ? primaryColor : iconColorDefault} />
       {sleepActive && (
         <>
           <View
-            style={[
-              styles.repeatOneDot,
-              { backgroundColor: primaryColor },
-            ]}
+            style={[styles.repeatOneDot, { backgroundColor: primaryColor }]}
           />
-          <View
-            style={[
-              styles.sleepBadge,
-              { backgroundColor: primaryColor },
-            ]}
-          >
-            <Text
-              style={[
-                styles.sleepBadgeText,
-                { color: playIconColor },
-              ]}
-            >
+          <View style={[styles.sleepBadge, { backgroundColor: primaryColor }]}>
+            <Text style={[styles.sleepBadgeText, { color: playIconColor }]}>
               {`${sleepRemainingMin} mnt`}
             </Text>
           </View>
@@ -257,6 +252,48 @@ const SleepTimerButton = memo(function SleepTimerButton({
         numberOfLines={1}
       >
         Timer Tidur
+      </Text>
+    </TouchableOpacity>
+  );
+});
+
+// ─── LyricsPreview ───────────────────────────────────────────────────────
+// Baris preview lirik ala desain Penpot: label "Lirik" + baris aktif.
+// Memo + langganan lyrics/position sendiri — tick posisi hanya
+// me-render ulang baris ini, bukan layar. Ketuk membuka lirik penuh.
+const LyricsPreview = memo(function LyricsPreview({
+  onPress,
+  textPrimary,
+  textSecondary,
+}: {
+  onPress: () => void;
+  textPrimary: string;
+  textSecondary: string;
+}) {
+  const lyrics = usePlayerStore((state) => state.lyrics);
+  const position = usePlayerStore((state) => state.position);
+  const activeIndex = findActiveLyricIndex(lyrics, position);
+  const line =
+    activeIndex >= 0
+      ? lyrics[activeIndex]?.text
+      : lyrics.length
+        ? lyrics[0]?.text
+        : "Lirik tidak tersedia";
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      style={styles.lyricsPreview}
+      accessibilityRole="button"
+      accessibilityLabel="Buka lirik"
+    >
+      <Text style={[styles.lyricsPreviewLabel, { color: textPrimary }]}>
+        Lirik
+      </Text>
+      <Text
+        style={[styles.lyricsPreviewLine, { color: textSecondary }]}
+        numberOfLines={1}
+      >
+        {line}
       </Text>
     </TouchableOpacity>
   );
@@ -293,8 +330,7 @@ export default function PlayerScreen() {
   // P2-7: dimensi REAKTIF terhadap rotasi (dulu `Dimensions.get("window")`
   // di level modul — dibekukan saat import). Hook HARUS di atas return
   // kondisional, jangan dipindah ke bawah (U-P0-4: Rules of Hooks).
-  const { width: windowWidth, height: windowHeight } =
-    useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   // LAYOUT-V3: artSize dihitung dari anggaran vertikal (playerLayout.ts)
   // — didefinisikan di bawah, sesudah speedChip/tuningChip, karena
   // ukurannya ikut mengecil bila chip tampil.
@@ -425,8 +461,7 @@ export default function PlayerScreen() {
   // : "#FFF": di 8/20 tema ikon tidak terbaca (tema gelap + primary gelap
   // → hitam di atas gelap).
   const playIconColor =
-    pickReadable(["#FFFFFF", "#000000"], primaryColor, AA_NORMAL) ??
-    "#FFFFFF";
+    pickReadable(["#FFFFFF", "#000000"], primaryColor, AA_NORMAL) ?? "#FFFFFF";
 
   // ON/OFF Shuffle/Repeat — SATU mekanisme untuk kedua ikon (request
   // terakhir csheva 18:09): ON = ikon primary + disc tint 15% + stroke
@@ -486,9 +521,7 @@ export default function PlayerScreen() {
               { color: colors.text.primary, fontFamily: displayFont },
             ]}
           >
-            {isError
-              ? "Lagu gagal diputar"
-              : "Tidak ada lagu yang diputar"}
+            {isError ? "Lagu gagal diputar" : "Tidak ada lagu yang diputar"}
           </Text>
           <Text
             style={[styles.emptySubtitle, { color: colors.text.secondary }]}
@@ -523,7 +556,11 @@ export default function PlayerScreen() {
   const isLiked = isFavorite(currentSong.id);
 
   // Helper warna dinamis
-  const goldColor = accentOn([colors.accent.primary], colors.background.primary, [colors.text.primary]);
+  const goldColor = accentOn(
+    [colors.accent.primary],
+    colors.background.primary,
+    [colors.text.primary],
+  );
   const textPrimary = colors.text.primary;
   const textSecondary = colors.text.secondary;
   const textTertiary = colors.text.tertiary;
@@ -543,7 +580,6 @@ export default function PlayerScreen() {
 
   // P2: chip status speed/tuning — hanya tampil bila bukan default
   // (tampilan saja, tidak mengubah perilaku).
-  const speedChip = formatSpeedChip(playbackSpeed);
   const tuningChip = formatTuningChip(tuningCents);
 
   // LAYOUT-V3: info file menyatu ke blok judul (dulu panel terpisah di
@@ -597,9 +633,7 @@ export default function PlayerScreen() {
           tergeser keluar layar di layar kecil. Posisi/jarak sama seperti
           sebelumnya: paddingTop safe-area + margin header seperti saat
           masih di dalam ScrollView. */}
-      <View
-        style={[styles.fixedTop, { paddingTop: safePadding.paddingTop }]}
-      >
+      <View style={[styles.fixedTop, { paddingTop: safePadding.paddingTop }]}>
         {/* HEADER — A3: panel solid (background.primary) di belakang
             ikon/teks. Warna token dirancang untuk latar solid ini, bukan
             untuk gradien — terukur lolos WCAG di Noir/Ember/Porcelain
@@ -624,7 +658,12 @@ export default function PlayerScreen() {
           </TouchableOpacity>
 
           <View style={styles.headerTitle}>
-            <Text style={[styles.nowPlayingText, { color: textTertiary }]}>
+            <Text
+              style={[
+                styles.nowPlayingText,
+                { color: textPrimary, fontFamily: displayFont },
+              ]}
+            >
               SEDANG DIPUTAR
             </Text>
             <View style={styles.audioModeBadge}>
@@ -665,6 +704,9 @@ export default function PlayerScreen() {
                       ? "DSP"
                       : "STANDARD"}
               </Text>
+              <Text style={[styles.headerFileInfo, { color: textTertiary }]}>
+                {` · ${fileInfoText}`}
+              </Text>
             </View>
           </View>
 
@@ -699,9 +741,7 @@ export default function PlayerScreen() {
               onPress={() => void playSong(currentSong)}
               hitSlop={8}
             >
-              <Text
-                style={[styles.errorBannerRetry, { color: primaryColor }]}
-              >
+              <Text style={[styles.errorBannerRetry, { color: primaryColor }]}>
                 Coba lagi
               </Text>
             </TouchableOpacity>
@@ -725,66 +765,6 @@ export default function PlayerScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* LAYOUT-V2 (1): info lagu PINDAH ke atas artwork supaya judul
-            selalu terlihat tanpa scroll. Dulu di bawah artwork (di tepi
-            bawah viewport tengah). Panel solid + Like ikut pindah.
-            LAYOUT-V3: judul diperkecil (20px) + info file menyatu di sini
-            (satu baris kecil di bawah artis; dulu panel terpisah di fixed
-            bottom). Urutan style dibalik — panel dulu, songInfoContainer
-            sesudahnya — supaya padding 8 judul menang atas padding 12
-            panel. */}
-        <View
-          style={[
-            styles.panel,
-            styles.songInfoContainer,
-            { backgroundColor: panelTranslucent },
-          ]}
-        >
-          <View style={styles.songTextWrapper}>
-            <Text
-              style={[
-                styles.songTitle,
-                { color: textPrimary, fontFamily: displayFont },
-              ]}
-              numberOfLines={2}
-              onTextLayout={(e) => {
-                // 2026-11-30 (rapatkan gap): ukur baris judul aktual —
-                // sampul menyerap slack 24dp saat judul 1 baris.
-                // setState nilai sama di-bail-out React, tidak ada loop.
-                const lines = e.nativeEvent.lines.length;
-                if (lines >= 1 && lines <= 2) setTitleLines(lines);
-              }}
-            >
-              {currentSong.title}
-            </Text>
-            <Text
-              style={[styles.artistName, { color: textSecondary }]}
-              numberOfLines={1}
-            >
-              {currentSong.artist}
-            </Text>
-            <Text
-              style={[styles.songFileInfo, { color: textTertiary }]}
-              numberOfLines={1}
-            >
-              {fileInfoText}
-            </Text>
-          </View>
-          <TouchableOpacity
-            onPress={handleLike}
-            style={styles.likeBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Suka"
-            accessibilityState={{ selected: isLiked }}
-          >
-            <Heart
-              size={28}
-              color={isLiked ? errorColor : textTertiary}
-              fill={isLiked ? errorColor : "transparent"}
-            />
-          </TouchableOpacity>
-        </View>
-
         {/* ARTWORK SECTION — ketuk artwork / tombol lirik untuk beralih
             ke tampilan lirik (FullLyricsView). Sebelumnya showLyrics hanya
             mengubah warna ikon Mic — lirik tidak pernah dirender. */}
@@ -792,10 +772,7 @@ export default function PlayerScreen() {
           // Kotak lirik sama besar dengan artwork (artSize) supaya layout
           // tidak lompat saat beralih (FullLyricsView flex:1 mengisinya).
           <View
-            style={[
-              styles.artworkSection,
-              { width: artSize, height: artSize },
-            ]}
+            style={[styles.artworkSection, { width: artSize, height: artSize }]}
           >
             <FullLyricsView />
             {/* LAYOUT-V4 (#2): tombol tutup lirik — masuk lewat ketuk
@@ -886,6 +863,107 @@ export default function PlayerScreen() {
           </View>
         )}
 
+        {/* PENPOT: panel judul/artis di bawah artwork, teks tengah,
+            Like absolut kanan. Info file pindah ke sub header. */}
+        <View
+          style={[
+            styles.panel,
+            styles.songInfoContainer,
+            { backgroundColor: panelTranslucent },
+          ]}
+        >
+          <View style={styles.songTextWrapper}>
+            <Text
+              style={[
+                styles.songTitle,
+                { color: textPrimary, fontFamily: displayFont },
+              ]}
+              numberOfLines={2}
+              onTextLayout={(e) => {
+                // 2026-11-30 (rapatkan gap): ukur baris judul aktual —
+                // sampul menyerap slack 24dp saat judul 1 baris.
+                // setState nilai sama di-bail-out React, tidak ada loop.
+                const lines = e.nativeEvent.lines.length;
+                if (lines >= 1 && lines <= 2) setTitleLines(lines);
+              }}
+            >
+              {currentSong.title}
+            </Text>
+            <Text
+              style={[styles.artistName, { color: textSecondary }]}
+              numberOfLines={1}
+            >
+              {currentSong.artist}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={handleLike}
+            style={styles.likeBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Suka"
+            accessibilityState={{ selected: isLiked }}
+          >
+            <Heart
+              size={28}
+              color={isLiked ? errorColor : textTertiary}
+              fill={isLiked ? errorColor : "transparent"}
+            />
+          </TouchableOpacity>
+        </View>
+
+        {/* P2: chip status speed/tuning — LAYOUT-V4 (#8): SELALU dirender
+          (kosong saat default) supaya sampul tidak lompat; lihat
+          playbackChips minHeight. */}
+        <View style={styles.playbackChips}>
+          {
+            <View
+              style={[
+                styles.playbackChip,
+                { backgroundColor: colors.background.tertiary },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.playbackChipText,
+                  { color: colors.text.secondary },
+                ]}
+              >
+                {`${playbackSpeed.toFixed(2)}×`}
+              </Text>
+            </View>
+          }
+          {tuningChip && (
+            <View
+              style={[
+                styles.playbackChip,
+                { backgroundColor: colors.background.tertiary },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.playbackChipText,
+                  { color: colors.text.secondary },
+                ]}
+              >
+                {tuningChip}
+              </Text>
+            </View>
+          )}
+          {currentSong.codec ? (
+            <View
+              style={[
+                styles.playbackChip,
+                styles.playbackChipActive,
+                { backgroundColor: primaryColor },
+              ]}
+            >
+              <Text style={[styles.playbackChipText, { color: playIconColor }]}>
+                {currentSong.codec.toUpperCase()}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
         {/* ✅ PARAMETRIC SPECTRUM VIEW (bar ramp hangat mengikuti dB) —
             ganti SpectogramView (waterfall) sejak 2026-11-17.
             Single-channel (mono FFT); dual-channel L/R butuh FFT native
@@ -907,9 +985,7 @@ export default function PlayerScreen() {
             >
               0
             </Text>
-            <Text
-              style={[styles.visualizerScaleUnit, { color: textTertiary }]}
-            >
+            <Text style={[styles.visualizerScaleUnit, { color: textTertiary }]}>
               dBFS
             </Text>
             <Text
@@ -928,6 +1004,11 @@ export default function PlayerScreen() {
           />
         </View>
 
+        <LyricsPreview
+          onPress={() => setShowLyrics(true)}
+          textPrimary={textPrimary}
+          textSecondary={textSecondary}
+        />
       </ScrollView>
 
       {/* P2-7: kontrol utama + bar utilitas FIXED di bawah (bukan bagian
@@ -941,10 +1022,7 @@ export default function PlayerScreen() {
           FloatingPlayer, jadi +110 itu dead space + mencuri 110dp dari
           viewport tengah (follow-up P2-7). */}
       <View
-        style={[
-          styles.fixedBottom,
-          { paddingBottom: playerBottomPadding },
-        ]}
+        style={[styles.fixedBottom, { paddingBottom: playerBottomPadding }]}
       >
         {/* PANEL GABUNGAN kontrol + utilitas (2026-11-30, go csheva):
             dulu dua panel terpisah (controlsSection translusen +
@@ -967,6 +1045,16 @@ export default function PlayerScreen() {
             { backgroundColor: backgroundSecondary, paddingTop: 8 },
           ]}
         >
+          {/* Seek bar memo (PlayerSeekBar di bawah): tick posisi +
+              drag slider hanya me-render ulang node ini, bukan layar. */}
+          <PlayerSeekBar
+            songId={currentSong.id}
+            seek={seek}
+            primaryColor={primaryColor}
+            borderColor={borderColor}
+            textTertiary={textTertiary}
+          />
+
           {/* LAYOUT-V2 (3): baris tombol — slider ada di bawah baris ini,
               di dalam panel yang sama. */}
           <View style={styles.controlsRow}>
@@ -990,7 +1078,11 @@ export default function PlayerScreen() {
 
           <TouchableOpacity
             onPress={() => handleSkip(playPrevious)}
-            style={styles.controlBtn}
+              style={[
+                styles.controlBtn,
+                styles.transportDisc,
+                { backgroundColor: colors.background.tertiary },
+              ]}
             accessibilityRole="button"
             accessibilityLabel="Lagu sebelumnya"
           >
@@ -1004,11 +1096,7 @@ export default function PlayerScreen() {
             accessibilityLabel={isPlaying ? "Jeda" : "Putar"}
           >
             {isPlaying ? (
-              <Pause
-                size={28}
-                color={playIconColor}
-                strokeWidth={2.5}
-              />
+                <Pause size={28} color={playIconColor} strokeWidth={2.5} />
             ) : (
               <Play
                 size={28}
@@ -1021,7 +1109,11 @@ export default function PlayerScreen() {
 
           <TouchableOpacity
             onPress={() => handleSkip(playNext)}
-            style={styles.controlBtn}
+              style={[
+                styles.controlBtn,
+                styles.transportDisc,
+                { backgroundColor: colors.background.tertiary },
+              ]}
             accessibilityRole="button"
             accessibilityLabel="Lagu berikutnya"
           >
@@ -1081,56 +1173,6 @@ export default function PlayerScreen() {
           </TouchableOpacity>
           </View>
 
-          {/* Seek bar memo (PlayerSeekBar di bawah): tick posisi +
-              drag slider hanya me-render ulang node ini, bukan layar. */}
-          <PlayerSeekBar
-            songId={currentSong.id}
-            seek={seek}
-            primaryColor={primaryColor}
-            borderColor={borderColor}
-            textTertiary={textTertiary}
-          />
-
-        {/* P2: chip status speed/tuning — LAYOUT-V4 (#8): SELALU dirender
-            (kosong saat default) supaya sampul tidak lompat; lihat
-            playbackChips minHeight. */}
-          <View style={styles.playbackChips}>
-            {speedChip && (
-              <View
-                style={[
-                  styles.playbackChip,
-                  { backgroundColor: colors.background.tertiary },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.playbackChipText,
-                    { color: colors.text.secondary },
-                  ]}
-                >
-                  {speedChip}
-                </Text>
-              </View>
-            )}
-            {tuningChip && (
-              <View
-                style={[
-                  styles.playbackChip,
-                  { backgroundColor: colors.background.tertiary },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.playbackChipText,
-                    { color: colors.text.secondary },
-                  ]}
-                >
-                  {tuningChip}
-                </Text>
-              </View>
-            )}
-          </View>
-
           {/* Divider pemisah kontrol vs utilitas di dalam panel gabungan —
               warna border token yang sudah ada (borderColor), tanpa warna
               baru. */}
@@ -1148,11 +1190,15 @@ export default function PlayerScreen() {
               iconColorDefault={iconColorDefault}
               textSecondary={textSecondary}
               playIconColor={playIconColor}
+              discColor={colors.background.tertiary}
             />
 
             <TouchableOpacity
               onPress={() => setShowLyrics(!showLyrics)}
-              style={styles.utilityBtn}
+              style={[
+                styles.utilityBtn,
+                { backgroundColor: colors.background.tertiary },
+              ]}
               accessibilityRole="button"
               accessibilityLabel="Lirik"
               accessibilityState={{ selected: showLyrics }}
@@ -1176,7 +1222,10 @@ export default function PlayerScreen() {
             {/* A5: antrean — lihat + ketuk untuk lompat (tanpa reorder/hapus). */}
             <TouchableOpacity
               onPress={() => setIsQueueVisible(true)}
-              style={styles.utilityBtn}
+              style={[
+                styles.utilityBtn,
+                { backgroundColor: colors.background.tertiary },
+              ]}
               accessibilityRole="button"
               accessibilityLabel="Antrean"
             >
@@ -1192,7 +1241,10 @@ export default function PlayerScreen() {
 
             <TouchableOpacity
               onPress={() => router.push("/(drawer)/analyzer")}
-              style={styles.utilityBtn}
+              style={[
+                styles.utilityBtn,
+                { backgroundColor: colors.background.tertiary },
+              ]}
               accessibilityRole="button"
               accessibilityLabel="Buka analyzer"
             >
@@ -1270,7 +1322,7 @@ const styles = StyleSheet.create({
   // (lihat player-fix-report.md). Pola yang sama dengan panel solid
   // FullLyricsView.
   panel: {
-    borderRadius: 16,
+    borderRadius: 20,
     padding: 12,
   },
   header: {
@@ -1285,6 +1337,7 @@ const styles = StyleSheet.create({
     // 2026-11-30 (rapatkan gap): paddingTop 8 → 4 — header 80 → 76.
     marginBottom: 4,
     paddingTop: 4,
+    paddingBottom: 4,
   },
   headerBtn: {
     width: 44,
@@ -1296,9 +1349,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   nowPlayingText: {
+    fontSize: 17,
+    lineHeight: 22,
+    letterSpacing: 1,
+  },
+  headerFileInfo: {
     fontSize: 10,
-    letterSpacing: 3,
-    fontWeight: "800",
+    fontWeight: "600",
+    letterSpacing: 0.5,
   },
   audioModeBadge: {
     flexDirection: "row",
@@ -1323,10 +1381,10 @@ const styles = StyleSheet.create({
     // 2026-11-20 (rapatkan): 12 → 8 (spacing.sm) — chrome 586 → 552.
     // 2026-11-30 (layout padat): 8 → 4 — chrome 600 → 538.
     marginTop: 0,
-    marginBottom: 4,
+    marginBottom: 8,
   },
   artworkContainer: {
-    borderRadius: 16,
+    borderRadius: 20,
     overflow: "hidden",
   },
   artwork: {
@@ -1377,9 +1435,9 @@ const styles = StyleSheet.create({
   visualizerPanel: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 16,
-    padding: 12,
-    marginBottom: 0,
+    borderRadius: 20,
+    padding: 8,
+    marginBottom: 8,
   },
   visualizerScale: {
     width: 28,
@@ -1426,6 +1484,31 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
+  playbackChipActive: {
+    borderWidth: 0,
+  },
+  lyricsPreview: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    height: 24,
+    paddingHorizontal: 4,
+  },
+  lyricsPreviewLabel: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  lyricsPreviewLine: {
+    flex: 1,
+    fontSize: 13,
+  },
+  transportDisc: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: "center",
+    alignItems: "center",
+  },
   // LAYOUT-V3: judul 24 → 20 (tetap maks 2 baris), artis 16 → 14,
   // + baris info file 11px di bawah artis (dulu panel terpisah di fixed
   // bottom). Warna textTertiary di atas background.primary sudah dikunci
@@ -1440,13 +1523,15 @@ const styles = StyleSheet.create({
   // 2026-11-30 (layout padat): judul 20 → 17, lineHeight 28 → 24,
   // marginBottom 6 → 4 — blok judul 128 → 110.
   songTitle: {
-    fontSize: 17,
-    lineHeight: 24,
-    marginBottom: 4,
+    fontSize: 20,
+    lineHeight: 26,
+    marginBottom: 2,
+    textAlign: "center",
   },
   artistName: {
     fontSize: 14,
     fontWeight: "500",
+    textAlign: "center",
   },
   songFileInfo: {
     fontSize: 11,
@@ -1540,9 +1625,9 @@ const styles = StyleSheet.create({
   // 2026-11-30 (layout padat): 56 → 48, ikon Play/Pause 32 → 28 —
   // baris tombol 56 → 48; hit area 48 tetap di atas 44.
   playBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1566,15 +1651,19 @@ const styles = StyleSheet.create({
     // (2 baris 56 → 48) — total blok 128 → 110; chrome 600 → 538.
     // 2026-11-30 (rapatkan gap): marginTop 4 → 0 — blok judul 110 → 106.
     marginTop: 0,
-    marginBottom: 4,
+    marginBottom: 8,
     padding: 8,
     width: "100%",
+    position: "relative",
   },
   songTextWrapper: {
     flex: 1,
-    paddingRight: 20,
+    alignItems: "center",
+    paddingHorizontal: 44,
   },
   likeBtn: {
+    position: "absolute",
+    right: 4,
     padding: 10,
   },
   // 2026-11-30 (panel gabungan, go csheva): bottomUtilities (panel
@@ -1602,7 +1691,10 @@ const styles = StyleSheet.create({
   // center supaya label rata tengah di bawah ikon.
   // LAYOUT-V3: padding 12 → 10 — bagian dari anggaran vertikal.
   utilityBtn: {
-    padding: 10,
+    width: 72,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRadius: 16,
     alignItems: "center",
   },
   // LAYOUT-V2 (2): label teks 4 item bar utilitas. Warna textSecondary

@@ -24,6 +24,14 @@
 export const VISUALIZER_CANVAS_HEIGHT = 108;
 
 /**
+ * PENPOT (2026-12-03): chrome 519 → 528 (+9). Pemetaan desain Penpot
+ * Berkas Baru 1: header ramping Playfair + sub mode/file (−20), artwork
+ * di atas panel judul tengah tanpa baris file (−11), chip speed/codec/
+ * tuning di bawah panel judul (reservasi PLAYER_CHIPS_DP tetap), panel
+ * visualizer padding 8 + mb 8 (net 0, kanvas tetap 108), preview lirik
+ * 24, seek di atas transport, play 64 (+16), utilitas disc (−4).
+ * Sampul 360×800 judul 1 baris: 204 → 195.
+ *
  * LAYOUT-V3 — chrome vertikal tetap layar Player (dp, TANPA insets dan
  * TANPA sampul), dijumlah dari style `src/app/player/index.tsx`. Bila
  * style berubah, ubah konstanta ini juga — kalau tidak, anggaran
@@ -97,7 +105,7 @@ export const VISUALIZER_CANVAS_HEIGHT = 108;
  * memakai gesture nav (insets.bottom ~16–20), selisihnya jadi ruang
  * ekstra untuk sampul (artworkSize membesar sendiri).
  */
-export const PLAYER_CHROME_DP = 519;
+export const PLAYER_CHROME_DP = 528;
 
 /** Tinggi bar chip speed/tuning (isi 21 + marginBottom 8). LAYOUT-V4:
 // ruang ini SELALU direservasi (baris chip selalu dirender, kosong saat

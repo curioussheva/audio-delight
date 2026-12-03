@@ -192,7 +192,7 @@ describe("analyzer node render", () => {
       "../../../features/player/utils/playerLayout.ts",
     );
     expect(layout).toContain("VISUALIZER_CANVAS_HEIGHT = 108");
-    expect(layout).toContain("PLAYER_CHROME_DP = 519");
+    expect(layout).toContain("PLAYER_CHROME_DP = 528");
   });
 
   test("F2b Analyzer (log #31): Canvas Analyzer juga ter-gate readyToDraw", () => {
