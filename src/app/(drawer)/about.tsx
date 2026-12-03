@@ -100,7 +100,11 @@ export default function AboutScreen() {
       {/* Header Section */}
       <View style={[styles.header, { marginTop: spacing.lg }]}>
         <Image
-          source={require("../../../assets/images/dev-logo.png")}
+          source={
+            theme.isDark
+              ? require("../../../assets/images/dev-logo-transparent-light.png")
+              : require("../../../assets/images/dev-logo-transparent-dark.png")
+          }
           style={styles.logo}
           contentFit="contain"
         />
