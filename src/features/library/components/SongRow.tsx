@@ -48,6 +48,7 @@ import {
 import { formatTime } from "@/shared/utils/time";
 import { DURATION_FONT_FAMILY } from "@/shared/utils/typography";
 import QualityBadge from "@/shared/components/ui/QualityBadge";
+import { getSongFormat } from "@/features/library/services/songFileFilter";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import {
@@ -480,7 +481,11 @@ export const SongRow = memo(
               <QualityBadge
                 sampleRate={item.sampleRate}
                 bitDepth={item.bitDepth}
-                codec={item.codec}
+                // Format efektif (ekstensi dulu, codec fallback) —
+                // definisi yang sama dengan filter Lossless/Hi-Res.
+                codec={
+                  getSongFormat(item.filename, item.codec) ?? item.codec
+                }
               />
             )}
           </View>

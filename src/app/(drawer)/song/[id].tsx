@@ -55,6 +55,7 @@ import { LibraryScanner } from "@/features/library/api/scanner";
 import OnlineMetadataService from "@/features/library/services/OnlineMetadataService";
 import { MetadataSyncModal } from "@/features/library/components/MetadataSyncModal";
 import QualityBadge from "@/shared/components/ui/QualityBadge";
+import { getSongFormat } from "@/features/library/services/songFileFilter";
 import { Song, formatDuration, formatFileSize } from "@/shared/types/audio";
 import {
   missingMetadataFields,
@@ -1157,7 +1158,7 @@ export default function SongDetailScreen() {
             <QualityBadge
               sampleRate={song.sampleRate}
               bitDepth={song.bitDepth}
-              codec={song.codec}
+              codec={getSongFormat(song.filename, song.codec) ?? song.codec}
             />
           </View>
         </View>
