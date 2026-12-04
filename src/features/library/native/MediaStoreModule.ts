@@ -1,4 +1,5 @@
 import MediaStoreModule from "../../../specs/NativeMediaStoreModule";
+import { filterSongFiles } from "../services/songFileFilter";
 
 
 export interface NativeSong {
@@ -52,8 +53,16 @@ export const MediaStore = {
    */
   queryAudioFiles: async (): Promise<NativeSong[]> => {
     try {
-      const result = await MediaStoreModule.queryAudioFiles();
-      return result as NativeSong[];
+      const result = (await MediaStoreModule.queryAudioFiles()) as NativeSong[];
+      // Penjaga kedua (APK lama / ROM longgar): file non-lagu seperti
+      // .irs tidak boleh masuk library walau native meloloskannya.
+      const { songs, filteredCount } = filterSongFiles(result);
+      if (filteredCount > 0) {
+        console.warn(
+          `[MediaStore] ${filteredCount} file non-lagu tersaring dari scan`,
+        );
+      }
+      return songs;
     } catch (error: any) {
       console.error("[MediaStore] Query failed:", error?.message || error);
       throw error;
@@ -78,7 +87,7 @@ export const MediaStore = {
    */
   getSongInfo: async (uri: string): Promise<NativeSong | null> => {
     try {
-      const songs = (await MediaStoreModule.queryAudioFiles()) as NativeSong[];
+      const songs = await MediaStore.queryAudioFiles();
       return songs.find((song) => song.uri === uri) ?? null;
     } catch (error) {
       console.error("[MediaStore] Get song info failed:", error);

@@ -12,6 +12,7 @@ import {
   UNCERTAIN_CODECS_SQL_LIST,
 } from "@/shared/utils/audioQuality";
 import { NativeSong } from "@/features/library/native/MediaStoreModule";
+import { isSongFilename } from "../services/songFileFilter";
 
 /**
  * I3 (G2): field yang DITIMPA proses otomatis DAN bisa diedit user di
@@ -636,6 +637,28 @@ export class LibraryScanner {
       return new Set(rows.map((r: any) => r.uri));
     } catch (error) {
       console.error("[LibraryScanner] Get existing URIs failed:", error);
+      return new Set();
+    }
+  }
+
+  /**
+   * URI baris DB yang bukan file lagu (mis. .irs yang terlanjur masuk
+   * saat filter scan terlalu longgar). ScanDiffEngine menghapusnya di
+   * diff berikutnya; playlist_songs ikut bersih via ON DELETE CASCADE,
+   * lagu sah tidak tersentuh.
+   */
+  static getNonSongUris(): Set<string> {
+    try {
+      const result = db.execute(
+        "SELECT uri, filename FROM songs WHERE uri IS NOT NULL AND uri != ''",
+      );
+      const uris = new Set<string>();
+      for (const r of result.rows?._array ?? []) {
+        if (r?.uri && !isSongFilename(r.filename)) uris.add(r.uri);
+      }
+      return uris;
+    } catch (error) {
+      console.error("[LibraryScanner] Get non-song URIs failed:", error);
       return new Set();
     }
   }

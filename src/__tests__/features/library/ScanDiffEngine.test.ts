@@ -14,6 +14,7 @@ jest.mock("@/features/library/api/scanner", () => ({
     saveSongsBatched: jest.fn(),
     // SEL-2: backfill album info — default: tidak ada yang kurang.
     getIdsMissingAlbumInfo: jest.fn(() => new Set()),
+    getNonSongUris: jest.fn(() => new Set()),
   },
 }));
 jest.mock("@/features/library/api/metadata", () => ({}));
@@ -36,6 +37,7 @@ import {
   computeDiff,
   getMediaVolume,
   isDeletionPlausible,
+  partitionDeletedUris,
   ScanAbortedError,
   ScanDiffEngine,
   SAFE_DELETE_RATIO,
@@ -665,5 +667,16 @@ describe("LIB-30: pratinjau + purge lagu hilang", () => {
       expect(await ScanDiffEngine.purgeMissingSongs(["a"])).toBe(0);
       expect(deleteSongsByUris).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("partitionDeletedUris — cleanup .irs", () => {
+  it("baris non-lagu selalu dibersihkan, lagu sah terpisah untuk pengaman", () => {
+    const { nonSongDeleted, songDeleted } = partitionDeletedUris(
+      ["ir1", "lagu1", "ir2"],
+      new Set(["ir1", "ir2"]),
+    );
+    expect(nonSongDeleted).toEqual(["ir1", "ir2"]);
+    expect(songDeleted).toEqual(["lagu1"]);
   });
 });

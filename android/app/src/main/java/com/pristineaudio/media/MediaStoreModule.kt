@@ -117,8 +117,21 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
             // MediaStore (DURATION 0/NULL, mis. sebagian FLAC/DSD)
             // adalah lagu sah — filter DURATION > 10000 dulu membuangnya
             // diam-diam, jadi folder berisi 18 file hanya menampilkan
-            // 14. IS_MUSIC tetap penjaga ringtone/notifikasi/alarm.
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+            // 14. IS_MUSIC penjaga ringtone/notifikasi/alarm, tapi TIDAK
+            // cukup: file .irs (impulse response convolver) ikut
+            // IS_MUSIC dan membengkakkan scan jadi 14.441 file
+            // (log 2026-12-04). Allowlist ekstensi audio yang didukung
+            // decoder adalah penjaga kedua — cermin songFileFilter.ts.
+            val songExtensions = listOf(
+                "mp3", "flac", "wav", "m4a", "mp4", "aac", "ogg", "opus",
+                "alac", "aiff", "aif", "dsd", "dsf", "dff", "wma", "ape",
+                "mka",
+            )
+            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND (" +
+                songExtensions.joinToString(" OR ") {
+                    "${MediaStore.Audio.Media.DISPLAY_NAME} LIKE ?"
+                } + ")"
+            val selectionArgs = songExtensions.map { "%.$it" }.toTypedArray()
 
             val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 
@@ -126,7 +139,7 @@ class MediaStoreModule(private val reactContext: ReactApplicationContext) :
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 projection,
                 selection,
-                null,
+                selectionArgs,
                 sortOrder
             )
 

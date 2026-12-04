@@ -154,6 +154,24 @@ export function isDeletionPlausible(
  * Tidak menyentuh database maupun file - hanya menghitung.
  * Diekspor untuk pengujian.
  */
+/**
+ * Pisahkan daftar hapus: baris non-lagu (.irs dll. yang terlanjur masuk
+ * DB) SELALU dibersihkan — pengaman hapus massal tidak boleh menahannya
+ * (jumlahnya bisa >50% library). Lagu sah yang hilang tetap melewati
+ * isDeletionPlausible. Diekspor untuk pengujian.
+ */
+export function partitionDeletedUris(
+  deletedUris: string[],
+  nonSongUris: Set<string>,
+): { nonSongDeleted: string[]; songDeleted: string[] } {
+  const nonSongDeleted: string[] = [];
+  const songDeleted: string[] = [];
+  for (const uri of deletedUris) {
+    (nonSongUris.has(uri) ? nonSongDeleted : songDeleted).push(uri);
+  }
+  return { nonSongDeleted, songDeleted };
+}
+
 export function computeDiff(
   nativeSongs: NativeSong[],
   existingUris: Set<string>,
@@ -436,20 +454,28 @@ async function processQuickDiff(
     (uri) => fileSizeByUri.get(uri),
   );
 
-  // Pengaman: jangan pernah percaya buta pada daftar hapus.
+  // Baris non-lagu (.irs) selalu dibersihkan; pengaman hanya untuk lagu.
+  const nonSongUris = LibraryScanner.getNonSongUris();
+  const { nonSongDeleted, songDeleted } = partitionDeletedUris(
+    deletedUris,
+    nonSongUris,
+  );
   const bolehHapus = isDeletionPlausible(
-    existingUris.size,
-    deletedUris.length,
+    existingUris.size - nonSongUris.size,
+    songDeleted.length,
     currentUris.size,
   );
   if (!bolehHapus) {
     console.warn(
-      `[ScanDiffEngine] Tahan penghapusan: ${deletedUris.length} dari ` +
-        `${existingUris.size} lagu ingin dihapus, tapi MediaStore hanya ` +
+      `[ScanDiffEngine] Tahan penghapusan: ${songDeleted.length} dari ` +
+        `${existingUris.size - nonSongUris.size} lagu ingin dihapus, tapi MediaStore hanya ` +
         `melaporkan ${currentUris.size} file. Kemungkinan query tidak lengkap.`,
     );
   }
-  const finalDeleted = bolehHapus ? deletedUris : [];
+  const finalDeleted = [
+    ...nonSongDeleted,
+    ...(bolehHapus ? songDeleted : []),
+  ];
 
   // Tulis lagu baru — SATU panggilan executeBatch (satu transaksi
   // native, all-or-nothing). Dulunya loop saveToDatabase per lagu di
@@ -624,18 +650,26 @@ export const ScanDiffEngine = {
 
       // Pengaman yang sama seperti quickDiff - jalur ini juga menghapus,
       // dan sebelumnya tanpa penjagaan apa pun.
+      const nonSongUris = LibraryScanner.getNonSongUris();
+      const { nonSongDeleted, songDeleted } = partitionDeletedUris(
+        deletedUris,
+        nonSongUris,
+      );
       const bolehHapus = isDeletionPlausible(
-        existingUris.size,
-        deletedUris.length,
+        existingUris.size - nonSongUris.size,
+        songDeleted.length,
         currentCount,
       );
       if (!bolehHapus) {
         console.warn(
-          `[ScanDiffEngine] Tahan penghapusan (full diff): ${deletedUris.length} ` +
-            `dari ${existingUris.size} lagu, MediaStore melaporkan ${currentCount}.`,
+          `[ScanDiffEngine] Tahan penghapusan (full diff): ${songDeleted.length} ` +
+            `dari ${existingUris.size - nonSongUris.size} lagu, MediaStore melaporkan ${currentCount}.`,
         );
       }
-      const finalDeleted = bolehHapus ? deletedUris : [];
+      const finalDeleted = [
+        ...nonSongDeleted,
+        ...(bolehHapus ? songDeleted : []),
+      ];
 
       const allChanges = [...newSongs, ...updatedSongs];
       // SEL-2: backfill lagu lama (albumId NULL) — sama seperti jalur

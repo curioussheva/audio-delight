@@ -16,9 +16,14 @@ const kt = fs.readFileSync(
 );
 
 describe("MediaStoreModule queryAudioFiles selection", () => {
-  it("menyaring IS_MUSIC saja, tanpa filter durasi", () => {
+  it("menyaring IS_MUSIC + allowlist ekstensi, tanpa filter durasi", () => {
     expect(kt).toContain("IS_MUSIC} != 0");
     expect(kt).not.toMatch(/DURATION\}\s*>/);
+    // .irs ikut IS_MUSIC (log 2026-12-04: 14.441 file) — allowlist
+    // ekstensi DISPLAY_NAME adalah penjaganya, .irs tidak di daftar.
+    expect(kt).toContain("DISPLAY_NAME} LIKE ?");
+    expect(kt).toContain('"mp3", "flac", "wav"');
+    expect(kt).not.toContain('"irs"');
   });
 
   it("tanpa MediaMetadataRetriever per lagu — teknis dari kolom terindeks", () => {
