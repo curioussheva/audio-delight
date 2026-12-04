@@ -132,7 +132,7 @@ describe("PlaylistService smart playlist — SQL live", () => {
     if (sql.includes("ORDER BY dateAdded DESC")) {
       return { rows: { _array: [songRow("new1")] } };
     }
-    if (sql.includes("UPPER(codec) IN")) {
+    if (sql.includes("IN ('FLAC', 'ALAC'")) {
       return { rows: { _array: [songRow("fl1"), songRow("fl2")] } };
     }
     if (sql.includes("playCount IS NULL OR playCount = 0")) {
@@ -159,17 +159,17 @@ describe("PlaylistService smart playlist — SQL live", () => {
     expect(call![1]).toEqual([50]);
   });
 
-  it("getLosslessSongs: filter codec lossless (daftar kanonik) + urut judul", async () => {
+  it("getLosslessSongs: filter format efektif lossless + urut judul", async () => {
     const songs = await PlaylistService.getLosslessSongs();
     expect(songs).toHaveLength(2);
 
     const call = mockedExecute.mock.calls.find(([sql]: [string]) =>
-      sql.includes("UPPER(codec) IN"),
+      sql.includes("IN ('FLAC', 'ALAC'"),
     );
     expect(call).toBeDefined();
     expect(call![0]).toContain("'FLAC'");
     expect(call![0]).toContain("'ALAC'");
-    expect(call![0]).toContain("ORDER BY title ASC");
+    expect(call![0]).toContain("ORDER BY title COLLATE NOCASE ASC");
   });
 
   it("getNeverPlayedSongs: playCount 0 / NULL, terbaru dulu", async () => {
@@ -196,7 +196,7 @@ describe("PlaylistService smart playlist — SQL live", () => {
   it("getSmartPlaylistSummaries: 4 ringkasan; recent/most-played dibatasi limit tampil", async () => {
     mockedExecute.mockImplementation((sql: string) => {
       if (sql.startsWith("SELECT COUNT(*)")) {
-        if (sql.includes("UPPER(codec)")) return { rows: { _array: [{ count: 5 }] } };
+        if (sql.includes("IN ('FLAC', 'ALAC'")) return { rows: { _array: [{ count: 5 }] } };
         if (sql.includes("WHERE playCount > 0")) return { rows: { _array: [{ count: 30 }] } };
         if (sql.includes("playCount IS NULL")) return { rows: { _array: [{ count: 25 }] } };
         return { rows: { _array: [{ count: 60 }] } };

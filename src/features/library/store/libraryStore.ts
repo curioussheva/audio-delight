@@ -73,6 +73,11 @@ type LibraryState = ScanStoreState &
     // tidak dipersist — dibangun ulang saat setTracks pertama sesudah
     // rehydrate).
     favoriteIdSet: Set<string>;
+    // Lagu favorit SELURUH DB (getFavoriteSongs), bukan subset
+    // halaman tracks termuat — sumber count/detail "Lagu Disukai".
+    // Diisi syncFavoritesFromDb + toggleFavorite; tidak dipersist.
+    favoriteSongs: MediaTrack[];
+    favoritesSynced: boolean;
     activeTab: LibraryTab;
     selectedTracks: string[];
     searchQuery: string;
@@ -125,6 +130,9 @@ type LibraryState = ScanStoreState &
 
     updateTrack: (trackId: string, updatedData: Partial<MediaTrack>) => void;
     toggleFavorite: (trackId: string) => void;
+    // Baca ulang favorit (id + lagu) dari DB. Gagal query = cermin
+    // lama dipertahankan (bukan dikosongkan).
+    syncFavoritesFromDb: (force?: boolean) => void;
 
     clearLibrary: () => void;
     markAsEnriched: (trackId: string, metadata?: Partial<MediaTrack>) => void;
@@ -135,16 +143,20 @@ type LibraryState = ScanStoreState &
     getUnenrichedSongs: () => MediaTrack[];
   };
 
-// FAV-1: bangun cermin Set favorit dari tracks (urutan = urutan
-// tracks). Instans lama dipakai ulang bila isi favorit sama supaya
-// subscriber Set tidak bangun sia-sia.
-function favoriteSetFromTracks(
+// Set favorit DB-wide sesudah halaman tracks baru dimuat: id di
+// halaman mengikuti flag halaman (baru dibaca dari DB), id di luar
+// halaman dipertahankan dari cermin DB sebelumnya — halaman 1000
+// pertama tidak lagi menghapus favorit di luar halaman dari Set.
+function favoriteSetAfterPageLoad(
   tracks: MediaTrack[],
-  prev?: Set<string>,
+  prev: Set<string>,
 ): Set<string> {
-  const next = new Set<string>();
-  for (const t of tracks) if (t.isFavorite) next.add(t.id);
-  if (prev && prev.size === next.size) {
+  const next = new Set(prev);
+  for (const t of tracks) {
+    if (t.isFavorite) next.add(t.id);
+    else next.delete(t.id);
+  }
+  if (next.size === prev.size) {
     let same = true;
     for (const id of next)
       if (!prev.has(id)) {
@@ -156,12 +168,28 @@ function favoriteSetFromTracks(
   return next;
 }
 
+// Satu id masuk/keluar Set (updateTrack/markEnriched/toggle) tanpa
+// membangun ulang dari halaman tracks.
+function favoriteSetWith(
+  prev: Set<string>,
+  id: string,
+  favorite: boolean,
+): Set<string> {
+  if (prev.has(id) === favorite) return prev;
+  const next = new Set(prev);
+  if (favorite) next.add(id);
+  else next.delete(id);
+  return next;
+}
+
 export const useLibraryStore = create<LibraryState>()(
   persist(
     (set, get) => ({
       // --- 1. PHYSICAL STATE ---
       tracks: [],
       favoriteIdSet: new Set(),
+      favoriteSongs: [],
+      favoritesSynced: false,
       activeTab: "song",
       selectedTracks: [],
       searchQuery: "",
@@ -214,8 +242,9 @@ export const useLibraryStore = create<LibraryState>()(
           tracks: merged.tracks,
           unenrichedCount: merged.tracks.filter((t) => !t.isEnriched)
             .length,
-          // FAV-1: cermin Set ikut dibangun ulang dari merged tracks.
-          favoriteIdSet: favoriteSetFromTracks(
+          // FAV-1: cermin Set DB-wide — halaman baru memperbarui id
+          // di halaman, favorit di luar halaman tidak hilang.
+          favoriteIdSet: favoriteSetAfterPageLoad(
             merged.tracks,
             get().favoriteIdSet,
           ),
@@ -258,9 +287,10 @@ export const useLibraryStore = create<LibraryState>()(
             // tidak bangun).
             ...(updatedData.isFavorite !== undefined
               ? {
-                  favoriteIdSet: favoriteSetFromTracks(
-                    newTracks,
+                  favoriteIdSet: favoriteSetWith(
                     state.favoriteIdSet,
+                    trackId,
+                    updatedData.isFavorite,
                   ),
                 }
               : {}),
@@ -277,20 +307,52 @@ export const useLibraryStore = create<LibraryState>()(
       toggleFavorite: (trackId) => {
         const next = LibraryScanner.toggleFavorite(trackId);
         const track = get().tracks.find((t) => t.id === trackId);
-        if (!track || track.isFavorite === next) return;
-        set((state) => {
-          // FAV-1: Set ikut dibalik dari nilai `next` (bukan dibangun
-          // ulang dari tracks — satu-satunya penulis Set di jalur ini).
-          const favoriteIdSet = new Set(state.favoriteIdSet);
-          if (next) favoriteIdSet.add(trackId);
-          else favoriteIdSet.delete(trackId);
-          return {
-            tracks: state.tracks.map((t) =>
-              t.id === trackId ? { ...t, isFavorite: next } : t,
-            ),
-            favoriteIdSet,
-          };
-        });
+        // Lagu di luar halaman termuat (detail album/artis/genre/
+        // folder/format) tetap harus membalik Set + daftar favorit
+        // DB — dulu return dini membuat hati tidak berubah walau DB
+        // sudah tertulis.
+        if (track && track.isFavorite === next && get().favoritesSynced) {
+          // DB tidak berubah (tulis gagal / status sama) — cermin
+          // sudah benar, jangan sentuh apa pun.
+          if (get().favoriteIdSet.has(trackId) === next) return;
+        }
+        set((state) => ({
+          tracks: state.tracks.map((t) =>
+            t.id === trackId ? { ...t, isFavorite: next } : t,
+          ),
+          favoriteIdSet: favoriteSetWith(state.favoriteIdSet, trackId, next),
+        }));
+        // Daftar favorit DB ikut segar (lagu bisa di luar halaman).
+        get().syncFavoritesFromDb(true);
+      },
+
+      syncFavoritesFromDb: (force = false) => {
+        // Sudah tersinkron dan tidak dipaksa: jangan query ulang
+        // tiap mount/pagination (toggle + refresh memaksa).
+        if (!force && get().favoritesSynced) return;
+        try {
+          if (typeof LibraryScanner.getFavoriteIds !== "function") return;
+          const ids = LibraryScanner.getFavoriteIds();
+          const prev = get().favoriteIdSet;
+          const same =
+            prev.size === ids.size && [...ids].every((id) => prev.has(id));
+          // Lagu favorit dibaca async (query DB yang sama); Set id
+          // diperbarui sinkron supaya hati langsung benar.
+          if (!same || !get().favoritesSynced) {
+            set({ favoriteIdSet: same ? prev : ids, favoritesSynced: true });
+          }
+          if (typeof LibraryScanner.getFavoriteSongs === "function") {
+            void LibraryScanner.getFavoriteSongs()
+              .then((songs) => {
+                set({ favoriteSongs: songs as unknown as MediaTrack[] });
+              })
+              .catch(() => {
+                // Daftar lama dipertahankan bila query gagal.
+              });
+          }
+        } catch {
+          // Cermin lama dipertahankan bila query gagal.
+        }
       },
 
       startAutoScan: () =>
@@ -366,9 +428,10 @@ export const useLibraryStore = create<LibraryState>()(
             // Set harus ikut; bila tidak, tetap pakai instans lama.
             ...(metadata.isFavorite !== undefined
               ? {
-                  favoriteIdSet: favoriteSetFromTracks(
-                    updated,
+                  favoriteIdSet: favoriteSetWith(
                     state.favoriteIdSet,
+                    trackId,
+                    metadata.isFavorite,
                   ),
                 }
               : {}),
@@ -404,29 +467,32 @@ export const useLibraryStore = create<LibraryState>()(
           // selagi enrichment jalan) = tidak ada yang berubah — jangan
           // set() supaya subscriber tidak diberitahu sia-sia.
           if (!changed) return state;
-          const touchesFavorite = updates.some(
+          const favoriteUpdates = updates.filter(
             (u) => u.metadata?.isFavorite !== undefined,
           );
+          let favoriteIdSet = state.favoriteIdSet;
+          for (const u of favoriteUpdates) {
+            favoriteIdSet = favoriteSetWith(
+              favoriteIdSet,
+              u.trackId,
+              u.metadata!.isFavorite!,
+            );
+          }
           return {
             tracks: updated,
             unenrichedCount: updated.filter((t) => !t.isEnriched).length,
             // FAV-1 (defensif, sama seperti markAsEnriched).
-            ...(touchesFavorite
-              ? {
-                  favoriteIdSet: favoriteSetFromTracks(
-                    updated,
-                    state.favoriteIdSet,
-                  ),
-                }
-              : {}),
+            ...(favoriteUpdates.length > 0 ? { favoriteIdSet } : {}),
           };
         }),
 
       clearLibrary: () =>
         set({
           tracks: [],
-          // FAV-1: Set ikut dikosongkan.
+          // FAV-1: Set + daftar favorit DB ikut dikosongkan.
           favoriteIdSet: new Set(),
+          favoriteSongs: [],
+          favoritesSynced: false,
           isAutoScanning: false,
           isManualScanning: false,
           isEnriching: false,

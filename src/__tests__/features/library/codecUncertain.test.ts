@@ -54,11 +54,11 @@ describe("LIB-51 — codec dari nama file: M4A bukan AAC (samakan Kotlin)", () =
   });
 });
 
-describe("LIB-51 — getLosslessSongs (live): daftar SQL kanonik, bukan heuristik bitrate", () => {
+describe("LIB-51 — getLosslessSongs (live): format efektif, bukan heuristik bitrate", () => {
   const service = readSource("../../../features/playlist/api/service.ts");
 
-  it("jalur live pakai LOSSLESS_CODECS_SQL_LIST (cermin isLosslessCodec)", () => {
-    expect(service).toContain("LOSSLESS_CODECS_SQL_LIST");
+  it("jalur live pakai LOSSLESS_FORMAT_SQL (definisi sama tab Library)", () => {
+    expect(service).toContain("LOSSLESS_FORMAT_SQL");
   });
 
   it("heuristik lama hilang (bitrate > 800 atau FLAC/ALAC saja)", () => {

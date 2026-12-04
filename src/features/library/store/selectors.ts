@@ -1,11 +1,12 @@
 /**
  * src/features/library/store/selectors.ts
- * Semua selector untuk Library Store - PristineAudio
- * Optimized for performance and type-safety.
+ * Selector stats Library Store — fallback header sebelum query
+ * stats seluruh DB (LibraryScanner.getLibraryStats) selesai.
  */
 
 import { MediaTrack } from "./libraryStore";
-import { isLosslessCodec } from "@/shared/utils/audioQuality";
+import { isHiRes, isLosslessCodec } from "@/shared/utils/audioQuality";
+import { getAlbumKey } from "@/features/library/utils/albumGrouping";
 import { getSongFormat } from "@/features/library/services/songFileFilter";
 
 // ─── KONSTANTA GLOBAL ───────────────────────────────────────────────────────
@@ -16,169 +17,16 @@ import { getSongFormat } from "@/features/library/services/songFileFilter";
 /**
  * Helper untuk menangani metadata yang kosong atau null
  */
+// Normalisasi yang sama dengan SQL grouping (scanner.ts): spasi tepi
+// dibuang, kosong/spasi menjadi label Unknown; kapitalisasi tidak
+// dilipat ("Rock" dan "rock" tetap grup berbeda).
 const fallback = (val: string | undefined | null, defaultVal: string) =>
-  val && val.trim() !== "" ? val : defaultVal;
+  val && val.trim() !== "" ? val.trim() : defaultVal;
 
-// ─── DATA GROUPING SELECTORS ────────────────────────────────────────────────
-
-/**
- * Mengelompokkan lagu berdasarkan Artist
- */
-export const selectArtists = (tracks: MediaTrack[]) => {
-  const map = new Map<
-    string,
-    {
-      id: string;
-      name: string;
-      trackCount: number;
-      albums: Set<string>;
-      artwork?: string;
-      duration: number;
-    }
-  >();
-
-  for (const t of tracks) {
-    const name = fallback(t.artist, "Unknown Artist");
-    let artist = map.get(name);
-
-    if (!artist) {
-      artist = {
-        id: name,
-        name,
-        trackCount: 0,
-        albums: new Set(),
-        artwork: t.artwork,
-        duration: 0,
-      };
-      map.set(name, artist);
-    }
-
-    artist.trackCount++;
-    artist.duration += t.duration || 0;
-    if (t.album) artist.albums.add(t.album);
-
-    // Prioritas artwork: isEnriched (metadata online) > local artwork
-    if ((!artist.artwork || t.isEnriched) && t.artwork) {
-      artist.artwork = t.artwork;
-    }
-  }
-
-  return Array.from(map.values())
-    .map((a) => ({
-      id: a.id,
-      name: a.name,
-      trackCount: a.trackCount,
-      albumCount: a.albums.size,
-      artwork: a.artwork,
-      duration: a.duration,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-};
-
-/**
- * Mengelompokkan berdasarkan Folder penyimpanan
- */
-export const selectFolders = (tracks: MediaTrack[]) => {
-  const map = new Map<
-    string,
-    {
-      path: string;
-      name: string;
-      count: number;
-      duration: number;
-      artwork?: string;
-    }
-  >();
-
-  for (const t of tracks) {
-    const path = t.folder || "Music";
-    const existing = map.get(path);
-
-    if (!existing) {
-      const parts = path.split(/[/\\]/);
-      map.set(path, {
-        path,
-        name: parts[parts.length - 1] || "Music",
-        count: 1,
-        duration: t.duration || 0,
-        artwork: t.artwork,
-      });
-    } else {
-      existing.count++;
-      existing.duration += t.duration || 0;
-      if (!existing.artwork && t.artwork) existing.artwork = t.artwork;
-    }
-  }
-
-  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-};
-
-/**
- * Mengelompokkan berdasarkan Genre
- */
-export const selectGenres = (tracks: MediaTrack[]) => {
-  const map = new Map<
-    string,
-    { name: string; count: number; duration: number }
-  >();
-
-  for (const t of tracks) {
-    const genre = fallback(t.genre, "Unknown Genre");
-    const existing = map.get(genre);
-
-    if (!existing) {
-      map.set(genre, { name: genre, count: 1, duration: t.duration || 0 });
-    } else {
-      existing.count++;
-      existing.duration += t.duration || 0;
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => b.count - a.count);
-};
-
-/**
- * Mengelompokkan berdasarkan tipe file / codec (Audiophile view)
- */
-export const selectFileTypes = (tracks: MediaTrack[]) => {
-  const map = new Map<
-    string,
-    {
-      codec: string;
-      count: number;
-      duration: number;
-      size: number;
-      isLossless: boolean;
-    }
-  >();
-
-  for (const t of tracks) {
-    // Format dari ekstensi filename dulu (codec bisa kosong/salah
-    // fallback); .irs/non-lagu tidak dikelompokkan.
-    const codec = getSongFormat(t.filename, t.codec);
-    if (!codec) continue;
-    const existing = map.get(codec);
-
-    if (!existing) {
-      map.set(codec, {
-        codec,
-        count: 1,
-        duration: t.duration || 0,
-        size: t.fileSize || 0,
-        isLossless: isLosslessCodec(codec),
-      });
-    } else {
-      existing.count++;
-      existing.duration += t.duration || 0;
-      existing.size += t.fileSize || 0;
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => b.count - a.count);
-};
-
-// ─── FILTER SELECTORS ───────────────────────────────────────────────────────
-
-export const selectFavorites = (tracks: MediaTrack[]) =>
-  tracks.filter((t) => t.isFavorite);
+// Grouping Albums/Artists/Genres/Folders/Formats TIDAK lagi selector
+// atas halaman tracks termuat — summary SQL seluruh DB di
+// LibraryScanner (getLibraryAlbums/Artists/Genres/Folders/Formats).
+// Selector subset lama dihapus supaya tidak ada jalur relapse.
 
 // ─── STATS SELECTOR (OPTIMIZED ONE-PASS) ───────────────────────────────────
 
@@ -199,13 +47,17 @@ export const selectLibraryStats = (tracks: MediaTrack[]) => {
     stats.totalDuration += t.duration || 0;
     stats.totalSize += t.fileSize || 0;
 
-    if (t.isHiRes) stats.hiResCount++;
+    // Kualitas dari format efektif (ekstensi dulu, codec fallback) —
+    // definisi yang sama dengan filter tab Library.
+    const format = getSongFormat(t.filename, t.codec);
+    if (isHiRes({ codec: format ?? undefined, sampleRate: t.sampleRate, bitDepth: t.bitDepth }))
+      stats.hiResCount++;
     if (t.isEnriched) stats.enrichedCount++;
-    if (t.codec && isLosslessCodec(t.codec)) stats.losslessCount++;
+    if (format && isLosslessCodec(format)) stats.losslessCount++;
 
-    if (t.artist) stats.artistsSet.add(t.artist);
-    if (t.album) stats.albumsSet.add(t.album);
-    if (t.genre) stats.genresSet.add(t.genre);
+    stats.artistsSet.add(fallback(t.artist, "Unknown Artist"));
+    stats.albumsSet.add(getAlbumKey(t));
+    stats.genresSet.add(fallback(t.genre, "Unknown Genre"));
   }
 
   return {

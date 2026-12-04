@@ -79,11 +79,12 @@ describe("PlaylistList — ListHeaderComponent jadi komponen memo", () => {
   });
 });
 
-describe("ArtistList — filteredSongs useMemo + handler stabil", () => {
-  it("filteredSongs di-useMemo di level atas, bukan inline di cabang detail", () => {
-    expect(artist).toContain("const filteredSongs = useMemo(() => {");
-    expect(artist).toContain("[tracks, selectedArtist]");
+describe("ArtistList — filteredSongs dari query SQL detail + handler stabil", () => {
+  it("filteredSongs dari getLibraryArtistSongs seluruh DB, bukan filter tracks", () => {
+    expect(artist).toContain("LibraryScanner.getLibraryArtistSongs(selectedName, {");
+    expect(artist).toContain("data: filteredSongs,");
     expect(artist).not.toContain("const filteredSongs = tracks");
+    expect(artist).not.toContain("[tracks, selectedArtist]");
   });
 
   it("handler tekan stabil via useStableQueuePress + renderItem memakainya", () => {

@@ -19,15 +19,16 @@
 //   CATATAN: PlaylistService.getMostPlayed lama mengurutkan pakai kolom
 //   `lastPlayed` yang TIDAK ADA di skema (kolomnya `lastPlayedAt`) —
 //   diperbaiki di service bersamaan dengan fitur ini.
-// - lossless: codec/sampleRate/bitDepth/bitrate diisi scanner dari
-//   MediaStore; "lossless" ditentukan codec SAJA via isLosslessCodec
-//   (audioQuality.ts — satu sumber kebenaran; JANGAN dari bitDepth,
+// - lossless: format efektif (ekstensi filename dulu, codec fallback
+//   — definisi yang sama dengan filter Lossless tab Library; codec
+//   bisa kosong/salah sebelum enrichment). JANGAN dari bitDepth:
 //   MediaStore memberi default 16 ke file yang tidak melaporkan
-//   BITS_PER_SAMPLE, bug U-P0-1).
+//   BITS_PER_SAMPLE, bug U-P0-1. M4A wadah tak pasti bukan lossless.
 //
 // Logika murni, tanpa impor react-native/expo, supaya bisa diuji Jest.
 import type { Song } from "@/shared/types/audio";
 import { isLosslessCodec } from "@/shared/utils/audioQuality";
+import { getSongFormat } from "@/features/library/services/songFileFilter";
 
 /** Id virtual smart playlist — prefix `smart:` supaya tidak pernah
  *  bentrok dengan id playlist DB (id DB = Date.now()) maupun id
@@ -86,9 +87,9 @@ export function isSmartPlaylistId(
   );
 }
 
-/** True bila lagu ini lossless — ditentukan codec saja (lihat atas). */
+/** True bila lagu ini lossless — format efektif (lihat atas). */
 export function isLosslessSong(song: Song): boolean {
-  return isLosslessCodec(song.codec);
+  return isLosslessCodec(getSongFormat(song.filename, song.codec));
 }
 
 // ── Batas isi ────────────────────────────────────────────────────────────────

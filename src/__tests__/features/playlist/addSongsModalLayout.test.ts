@@ -29,6 +29,13 @@ describe("AddSongsModal layout terikat layar", () => {
     expect(wrap).not.toContain("minHeight: 320");
   });
 
+  it("daftar dari DB search+pagination, bukan halaman tracks termuat", () => {
+    expect(src).toContain("LibraryScanner.getLibrarySongs({");
+    expect(src).toContain("onEndReached={loadMore}");
+    expect(src).not.toContain("useLibraryStore");
+    expect(src).not.toContain("filterSongsByQuery");
+  });
+
   it("search di atas list dan tombol Selesai sesudah list", () => {
     const search = src.indexOf("<SearchInput");
     const list = src.indexOf("<ScreenList");

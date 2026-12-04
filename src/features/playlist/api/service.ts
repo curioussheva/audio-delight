@@ -10,9 +10,7 @@ import {
   SMART_PLAYLIST_LIMITS,
   SmartPlaylistId,
 } from "@/features/playlist/utils/smartPlaylists";
-import {
-  LOSSLESS_CODECS_SQL_LIST,
-} from "@/shared/utils/audioQuality";
+import { LOSSLESS_FORMAT_SQL } from "@/features/library/api/scanner";
 
 class PlaylistService {
   // Cache promise inisialisasi supaya PRAGMA tidak diulang di setiap
@@ -367,13 +365,12 @@ class PlaylistService {
     return rows.map((row) => this.mapRowToSong(row));
   }
 
-  // Lossless ditentukan codec saja (LOSSLESS_CODECS_SQL_LIST — daftar
-  // yang sama dengan isLosslessCodec di audioQuality.ts). UPPER(codec)
-  // supaya codec yang tersimpan huruf kecil tetap ketemu — SQL `IN`
-  // case-sensitive, sementara helper murni menormalkan huruf besar.
+  // Lossless dari format efektif (ekstensi dulu, codec fallback) —
+  // definisi yang sama dengan filter Lossless tab Library
+  // (LOSSLESS_FORMAT_SQL dari scanner), cermin isLosslessSong.
   async getLosslessSongs(limit?: number): Promise<Song[]> {
     const sql =
-      `SELECT * FROM songs WHERE UPPER(codec) IN (${LOSSLESS_CODECS_SQL_LIST}) ORDER BY title ASC` +
+      `SELECT * FROM songs WHERE uri IS NOT NULL AND uri != '' AND ${LOSSLESS_FORMAT_SQL} ORDER BY title COLLATE NOCASE ASC, id ASC` +
       (limit !== undefined ? " LIMIT ?" : "");
     const result = db.execute(
       sql,
@@ -451,7 +448,7 @@ class PlaylistService {
       "SELECT COUNT(*) as count FROM songs WHERE playCount > 0",
     );
     const losslessTotal = count(
-      `SELECT COUNT(*) as count FROM songs WHERE UPPER(codec) IN (${LOSSLESS_CODECS_SQL_LIST})`,
+      `SELECT COUNT(*) as count FROM songs WHERE uri IS NOT NULL AND uri != '' AND ${LOSSLESS_FORMAT_SQL}`,
     );
     const neverPlayedTotal = count(
       "SELECT COUNT(*) as count FROM songs WHERE playCount IS NULL OR playCount = 0",

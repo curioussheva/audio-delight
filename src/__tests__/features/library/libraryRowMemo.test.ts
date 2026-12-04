@@ -302,7 +302,9 @@ describe("LIST-8 — default favoriteIds stabil + selectedArtist bertipe", () =>
       "../../../features/library/components/ArtistList.tsx",
     );
     expect(src).toContain("useState<ArtistItem | null>");
-    expect(src).toContain("const sortedArtists = useMemo(");
+    // Summary SQL seluruh DB, bukan turunan useMemo atas tracks.
+    expect(src).toContain("LibraryScanner.getLibraryArtists({");
+    expect(src).toContain("data: sortedArtists,");
     expect(src).not.toContain("enrichedArtists");
   });
 });

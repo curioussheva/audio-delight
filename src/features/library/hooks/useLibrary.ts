@@ -205,6 +205,10 @@ export const useLibrary = (
           setHasMore(result.length === effectiveLimit);
           setCurrentOffset(loadOffset + result.length);
 
+          // Cermin favorit seluruh DB (bukan halaman termuat);
+          // muat ulang penuh memaksa (scan bisa menghapus favorit),
+          // pagination tidak.
+          useLibraryStore.getState().syncFavoritesFromDb(!isLoadMore);
           const stats = await LibraryScanner.getLibraryStats();
           setTotal(stats.totalSongs);
           return true;

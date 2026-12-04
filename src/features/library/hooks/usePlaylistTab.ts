@@ -144,10 +144,12 @@ export function usePlaylistTab({
   // dihitung dari lagunya (selectedFull undefined untuk virtual).
   const selectedDuration = useMemo(
     () =>
-      selectedPlaylist && isSmartPlaylistId(selectedPlaylist.id)
-        ? smartSongs.reduce((sum, s) => sum + (s.duration || 0), 0)
-        : (selectedFull?.duration ?? 0),
-    [selectedPlaylist, selectedFull, smartSongs],
+      selectedPlaylist?.id === "favorites"
+        ? favoriteSongs.reduce((sum, s) => sum + (s.duration || 0), 0)
+        : selectedPlaylist && isSmartPlaylistId(selectedPlaylist.id)
+          ? smartSongs.reduce((sum, s) => sum + (s.duration || 0), 0)
+          : (selectedFull?.duration ?? 0),
+    [selectedPlaylist, selectedFull, smartSongs, favoriteSongs],
   );
 
   // Smart playlist: baca ulang hitungan saat tab playlist dibuka —

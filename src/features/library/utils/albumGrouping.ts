@@ -45,10 +45,17 @@ export interface Album {
   duration: number;
 }
 
+// Normalisasi yang sama dengan SQL grouping (scanner.ts): spasi tepi
+// dibuang, kosong/spasi menjadi label Unknown; kapitalisasi tidak
+// dilipat.
+const trimmed = (value: string | null | undefined): string =>
+  (value ?? "").trim();
+
 export function getAlbumKey(track: AlbumTrackLike): string {
-  const album = track.album || "Unknown Album";
+  const album = trimmed(track.album) || "Unknown Album";
   if (track.albumId) return `id:${track.albumId}`;
-  const owner = track.albumArtist || track.artist || "Unknown Artist";
+  const owner =
+    trimmed(track.albumArtist) || trimmed(track.artist) || "Unknown Artist";
   return `name:${album}__${owner}`;
 }
 
@@ -61,9 +68,9 @@ export function getGroupedAlbums<T extends AlbumTrackLike>(
 
   tracks.forEach((track) => {
     const key = getAlbumKey(track);
-    const name = track.album || "Unknown Album";
-    const artist = track.artist || "Unknown Artist";
-    const albumArtist = track.albumArtist || undefined;
+    const name = trimmed(track.album) || "Unknown Album";
+    const artist = trimmed(track.artist) || "Unknown Artist";
+    const albumArtist = trimmed(track.albumArtist) || undefined;
 
     const existing = map.get(key);
     if (!existing) {
@@ -81,6 +88,9 @@ export function getGroupedAlbums<T extends AlbumTrackLike>(
         artists,
       });
     } else {
+      if (existing.name === "Unknown Album" && name !== "Unknown Album") {
+        existing.name = name;
+      }
       existing.artists.add(artist);
       existing.count += 1;
       existing.duration += track.duration || 0;

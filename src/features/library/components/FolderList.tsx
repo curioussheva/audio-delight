@@ -4,7 +4,6 @@ import React, {
   useMemo,
   useCallback,
   useRef,
-  useEffect,
 } from "react";
 import {
   View,
@@ -35,7 +34,10 @@ import {
   type LibraryFolderFilter,
   type LibraryFolderSummary,
 } from "@/features/library/api/scanner";
-import { useLibraryStore } from "@/features/library/store/libraryStore";
+import {
+  useLibraryDbQuery,
+  useLibraryRefreshSource,
+} from "@/features/library/hooks/useLibraryDbQuery";
 import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { ErrorState } from "@/shared/components/ui/ErrorState";
 import {
@@ -148,85 +150,41 @@ export const FolderList = memo(function FolderList({
 
   const [selectedFolder, setSelectedFolder] =
     useState<LibraryFolderSummary | null>(null);
-  const [folders, setFolders] = useState<LibraryFolderSummary[]>([]);
-  const [foldersLoading, setFoldersLoading] = useState(true);
-  const [foldersError, setFoldersError] = useState<string | null>(null);
-  const [detailSongs, setDetailSongs] = useState<any[]>([]);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [retryTick, setRetryTick] = useState(0);
 
-  // Sinyal perubahan DB: identitas tracks berubah saat scan/enrichment
-  // menulis ulang store. Selama enrichment, query ditunda 2 dtk (pola
-  // grouping lama) supaya tick progres tidak memicu GROUP BY berulang;
-  // sesudah enrichment berhenti, nilai terakhir langsung dipakai.
-  const tracks = useLibraryStore((s) => s.tracks);
-  const isEnriching = useLibraryStore((s) => s.isEnriching);
-  const [refreshSource, setRefreshSource] = useState(tracks);
-  useEffect(() => {
-    if (!isEnriching) {
-      setRefreshSource(tracks);
-      return;
-    }
-    const t = setTimeout(() => setRefreshSource(tracks), 2000);
-    return () => clearTimeout(t);
-  }, [tracks, isEnriching]);
-
-  // Daftar folder via SQL GROUP BY atas seluruh DB. Guard cancelled:
-  // hasil query lama (ganti search/filter cepat) tidak menimpa yang baru.
-  useEffect(() => {
-    let cancelled = false;
-    setFoldersLoading(true);
-    LibraryScanner.getLibraryFolders({
-      searchQuery,
-      filterBy: filterType,
-    })
-      .then((rows) => {
-        if (cancelled) return;
-        setFolders(rows);
-        setFoldersError(null);
-        setFoldersLoading(false);
-      })
-      .catch((e: any) => {
-        if (cancelled) return;
-        setFoldersError(e?.message ?? "Gagal memuat folder");
-        setFoldersLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [searchQuery, filterType, refreshSource, retryTick]);
-
-  // Detail folder via query per folder (tanpa LIMIT pagination).
+  // Daftar + detail folder via SQL GROUP BY atas seluruh DB;
+  // refresh ter-debounce selama enrichment (useLibraryDbQuery).
+  const refreshSource = useLibraryRefreshSource();
+  const {
+    data: folders,
+    loading: foldersLoading,
+    error: foldersError,
+    retry: retryFolders,
+  } = useLibraryDbQuery(
+    () =>
+      LibraryScanner.getLibraryFolders({
+        searchQuery,
+        filterBy: filterType,
+      }),
+    [searchQuery, filterType, refreshSource],
+    [] as LibraryFolderSummary[],
+  );
   const selectedPath = selectedFolder?.path;
-  useEffect(() => {
-    if (!selectedPath) {
-      setDetailSongs([]);
-      setDetailLoading(false);
-      setDetailError(null);
-      return;
-    }
-    let cancelled = false;
-    setDetailLoading(true);
-    LibraryScanner.getLibraryFolderSongs(selectedPath, {
-      searchQuery,
-      filterBy: filterType,
-    })
-      .then((rows) => {
-        if (cancelled) return;
-        setDetailSongs(rows);
-        setDetailError(null);
-        setDetailLoading(false);
-      })
-      .catch((e: any) => {
-        if (cancelled) return;
-        setDetailError(e?.message ?? "Gagal memuat lagu folder");
-        setDetailLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedPath, searchQuery, filterType, refreshSource, retryTick]);
+  const {
+    data: detailSongs,
+    loading: detailLoading,
+    error: detailError,
+    retry: retryDetail,
+  } = useLibraryDbQuery(
+    selectedPath
+      ? () =>
+          LibraryScanner.getLibraryFolderSongs(selectedPath, {
+            searchQuery,
+            filterBy: filterType,
+          })
+      : null,
+    [selectedPath, searchQuery, filterType, refreshSource],
+    [] as any[],
+  );
 
   const filteredSongs = detailSongs;
 
@@ -317,7 +275,7 @@ export const FolderList = memo(function FolderList({
           title="Gagal memuat folder"
           message={foldersError}
           actionLabel="Coba lagi"
-          onActionPress={() => setRetryTick((v) => v + 1)}
+          onActionPress={retryFolders}
         />
       );
     }
@@ -459,7 +417,7 @@ export const FolderList = memo(function FolderList({
           title="Gagal memuat lagu folder"
           message={detailError}
           actionLabel="Coba lagi"
-          onActionPress={() => setRetryTick((v) => v + 1)}
+          onActionPress={retryDetail}
         />
       ) : !detailLoading && filteredSongs.length === 0 ? (
         <EmptyState

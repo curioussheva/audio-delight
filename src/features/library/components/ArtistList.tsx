@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -14,7 +15,7 @@ import { ChevronLeft, Play, User, ChevronRight } from "lucide-react-native";
 import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
-import type { MediaTrack } from "../store/libraryStore";
+import type { Song } from "@/shared/types/audio";
 import { AlphabetSlider } from "@/features/library/components/AlphabetSlider";
 import { scrollToIndexWithFallback } from "@/features/library/utils/scrollToIndexFallback";
 import { SongRow } from "@/features/library/components/SongRow";
@@ -28,6 +29,17 @@ import {
   buildAlphabetIndex,
   resolveLetterTarget,
 } from "@/features/library/utils/alphabetIndex";
+import {
+  LibraryScanner,
+  type LibraryArtistSummary,
+  type LibraryGroupFilter,
+} from "@/features/library/api/scanner";
+import {
+  useLibraryDbQuery,
+  useLibraryRefreshSource,
+} from "@/features/library/hooks/useLibraryDbQuery";
+import { EmptyState } from "@/shared/components/ui/EmptyState";
+import { ErrorState } from "@/shared/components/ui/ErrorState";
 
 // ── Artist Row ───────────────────────────────────────────────────
 // I2-revisi: TIDAK ada fetch online di sini lagi — foto artis hanya dari
@@ -80,16 +92,9 @@ const ArtistRow = memo(({ item, onPress, colors }: any) => {
   );
 });
 
-// LIST-8: item artis bertipe (bukan `any`) — `id`/`duration` hanya
-// ada bila prop `artists` dari pemanggil; turunan internal tidak
-// punya keduanya. `resolvedArtwork` diisi ArtistRow saat dipilih.
-interface ArtistItem {
-  id?: string;
-  name: string;
-  trackCount: number;
-  albumCount: number;
-  artwork?: string | null;
-  duration?: number;
+// Item artis = ringkasan SQL seluruh DB; `resolvedArtwork` diisi
+// ArtistRow saat dipilih.
+interface ArtistItem extends LibraryArtistSummary {
   resolvedArtwork?: string | null;
 }
 
@@ -99,18 +104,15 @@ interface ArtistItem {
 const EMPTY_FAVORITE_IDS: Set<string> = new Set();
 
 // ── Main ArtistList ──────────────────────────────────────────────────────────
-// U-P1-18 (bonus): prop `artists` yang dikirim library.tsx dipakai bila
-// diberikan (artists = hasil selectArtists, bentuknya sama dengan turunan
-// internal), dengan fallback ke turunan dari tracks bila tidak diberikan.
-// I2-revisi: prop `enableOnlineArtistImage` + header "Scan Artist
-// Metadata" DIHAPUS — tidak ada fetch online di tab ini lagi; online
-// hanya di [id].tsx.
+// Grouping/count/detail SQL seluruh DB (pola Folder/Formats), bukan
+// selector atas halaman tracks termuat. I2-revisi: tidak ada fetch
+// online di tab ini; online hanya di [id].tsx.
 interface ArtistListProps {
-  tracks: MediaTrack[];
-  artists?: ArtistItem[];
+  searchQuery?: string;
+  filterType?: LibraryGroupFilter;
   currentTrackId?: string;
   favoriteIds?: Set<string>;
-  onSongPress: (track: MediaTrack, queue: MediaTrack[]) => void;
+  onSongPress: (track: Song, queue: Song[]) => void;
   onToggleFavorite?: (songId: string) => void | Promise<boolean>;
 }
 
@@ -121,8 +123,8 @@ interface ArtistListProps {
 // daftar + menghitung ulang turunan (`sortedArtists`, `filteredSongs`
 // detail — lihat juga P3).
 export const ArtistList = memo(function ArtistList({
-  tracks,
-  artists,
+  searchQuery = "",
+  filterType = "all",
   currentTrackId,
   favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
@@ -140,54 +142,46 @@ export const ArtistList = memo(function ArtistList({
   const [selectedArtist, setSelectedArtist] =
     useState<ArtistItem | null>(null);
 
-  // LIST-8: `enrichedArtists` salah nama — tidak ada enrichment di sini
-  // sejak I2-revisi; ini sekadar daftar terurut nama.
-  const sortedArtists = useMemo(() => {
-    const unknownLast = (a: { name: string }, b: { name: string }) => {
-      if (a.name === "Unknown Artist") return 1;
-      if (b.name === "Unknown Artist") return -1;
-      return a.name.localeCompare(b.name);
-    };
-
-    // U-P1-18 (bonus): pakai `artists` dari pemanggil bila ada — bentuknya
-    // sama dengan turunan internal (sudah ada albumCount). Urutan
-    // dipertahankan sama (Unknown Artist terakhir).
-    if (artists) return [...artists].sort(unknownLast);
-
-    const map = new Map<
-      string,
-      {
-        name: string;
-        trackCount: number;
-        albums: Set<string>;
-        artwork?: string | null;
-      }
-    >();
-    tracks.forEach((track: MediaTrack) => {
-      const name = track.artist || "Unknown Artist";
-      if (!map.has(name)) {
-        map.set(name, {
-          name,
-          trackCount: 0,
-          albums: new Set(),
-          artwork: track.artwork,
-        });
-      }
-      const entry = map.get(name);
-      entry.trackCount += 1;
-      if (track.album) entry.albums.add(track.album);
-    });
-
-    return Array.from(map.values())
-      .map((a) => ({ ...a, albumCount: a.albums.size }))
-      .sort(unknownLast);
-  }, [artists, tracks]);
+  // Summary + detail SQL seluruh DB: search/filter ikut query, tanpa
+  // cap halaman/search 200; count daftar dan detail dari query yang
+  // sama (tidak lagi tertinggal debounce enrichment satu sama lain).
+  const refreshSource = useLibraryRefreshSource();
+  const {
+    data: sortedArtists,
+    loading: artistsLoading,
+    error: artistsError,
+    retry: retryArtists,
+  } = useLibraryDbQuery(
+    () =>
+      LibraryScanner.getLibraryArtists({
+        searchQuery,
+        filterBy: filterType,
+      }),
+    [searchQuery, filterType, refreshSource],
+    [] as LibraryArtistSummary[],
+  );
+  const selectedName = selectedArtist?.name;
+  const {
+    data: filteredSongs,
+    loading: detailLoading,
+    error: detailError,
+    retry: retryDetail,
+  } = useLibraryDbQuery(
+    selectedName
+      ? () =>
+          LibraryScanner.getLibraryArtistSongs(selectedName, {
+            searchQuery,
+            filterBy: filterType,
+          })
+      : null,
+    [selectedName, searchQuery, filterType, refreshSource],
+    [] as Song[],
+  );
 
   // ── AlphabetSlider (2026-11-30) ──────────────────────────────────────
-  // Artis diurutkan nama ASC (unknownLast — "Unknown Artist" terakhir),
-  // jadi slider alfabetis valid. Tanpa loadMore: artis dihitung dari
-  // halaman termuat; huruf yang belum ada di situ langsung clamp ke
-  // huruf terdekat (tidak pernah lompat ke artis yang salah).
+  // Artis diurutkan nama ASC dari summary SQL seluruh DB ("Unknown
+  // Artist" terakhir), jadi indeks slider mencakup semua artis.
+  // Huruf yang memang tidak ada clamp ke huruf terdekat.
   const artistsListRef = useRef<ScrollableListHandle | null>(null);
   const artistsIndex = useMemo(
     () => buildAlphabetIndex(sortedArtists, (a) => a.name ?? ""),
@@ -208,25 +202,6 @@ export const ArtistList = memo(function ArtistList({
     [artistsIndex],
   );
 
-  // Detail view: lagu artis terpilih — dulu dihitung INLINE di dalam
-  // cabang `if (selectedArtist)` di bawah (filter + sort seluruh
-  // `tracks` tiap render, termasuk saat ganti lagu). Sekarang useMemo
-  // di level atas (input hanya `tracks` + `selectedArtist`) + handler
-  // tekan stabil (LIST-7) + SongRow memo (LIST-6).
-  const filteredSongs = useMemo(() => {
-    if (!selectedArtist) return [];
-    return tracks
-      .filter(
-        (t: MediaTrack) =>
-          (t.artist || "Unknown Artist") === selectedArtist.name,
-      )
-      .sort((a: any, b: any) =>
-        a.album === b.album
-          ? (a.trackNumber || 0) - (b.trackNumber || 0)
-          : (a.album || "").localeCompare(b.album || ""),
-      );
-  }, [tracks, selectedArtist]);
-
   // LIST-7: onPress stabil via ref (useStableQueuePress) — pola lama
   // `useCallback((t) => onSongPress(t, filteredSongs),
   // [onSongPress, filteredSongs])` + arrow renderItem menutup antrean
@@ -239,7 +214,7 @@ export const ArtistList = memo(function ArtistList({
   // induk, diteruskan ke SongRow.
   const router = useRouter();
   const handleSongLongPress = useCallback(
-    (track: MediaTrack) => {
+    (track: Song) => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.push({ pathname: "/song/[id]", params: { id: track.id } });
     },
@@ -250,7 +225,7 @@ export const ArtistList = memo(function ArtistList({
   // stabil dari hook + long-press dari induk, diteruskan langsung
   // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
   const renderArtistSongItem = useCallback(
-    ({ item }: { item: MediaTrack }) => (
+    ({ item }: { item: Song }) => (
       <SongRow
         item={item}
         variant="artist"
@@ -311,6 +286,26 @@ export const ArtistList = memo(function ArtistList({
             </Text>
           </TouchableOpacity>
         </View>
+        {detailLoading && filteredSongs.length === 0 ? (
+          <View style={styles.stateCenter}>
+            <ActivityIndicator size="large" color={colors.primary[500]} />
+            <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+              Memuat lagu…
+            </Text>
+          </View>
+        ) : detailError && filteredSongs.length === 0 ? (
+          <ErrorState
+            title="Gagal memuat lagu artis"
+            message={detailError}
+            actionLabel="Coba lagi"
+            onActionPress={retryDetail}
+          />
+        ) : !detailLoading && filteredSongs.length === 0 ? (
+          <EmptyState
+            title="Tidak ada lagu"
+            message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+          />
+        ) : (
         <ScreenList
           data={filteredSongs}
           keyExtractor={(item) => item.id}
@@ -365,7 +360,40 @@ export const ArtistList = memo(function ArtistList({
           extraData={currentTrackId}
           contentContainerStyle={{ paddingBottom: 100 }}
         />
+        )}
       </View>
+    );
+  }
+
+  if (artistsLoading && sortedArtists.length === 0) {
+    return (
+      <View style={styles.stateCenter}>
+        <ActivityIndicator size="large" color={colors.primary[500]} />
+        <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+          Memuat artis…
+        </Text>
+      </View>
+    );
+  }
+  if (artistsError && sortedArtists.length === 0) {
+    return (
+      <ErrorState
+        title="Gagal memuat artis"
+        message={artistsError}
+        actionLabel="Coba lagi"
+        onActionPress={retryArtists}
+      />
+    );
+  }
+  if (!artistsLoading && sortedArtists.length === 0) {
+    return (
+      <EmptyState
+        title="Tidak ada artis"
+        message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+        icon={
+          <User size={60} color={colors.text.disabled} strokeWidth={1.5} />
+        }
+      />
     );
   }
 
@@ -404,6 +432,14 @@ export const ArtistList = memo(function ArtistList({
 });
 
 const styles = StyleSheet.create({
+  stateCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: 24,
+  },
+  stateText: { fontSize: 14, fontFamily: FONT_FAMILY.regular },
   listContent: { paddingHorizontal: 16, paddingBottom: 100 },
   artistRow: {
     flexDirection: "row",

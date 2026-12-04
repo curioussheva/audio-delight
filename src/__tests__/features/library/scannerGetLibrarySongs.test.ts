@@ -94,33 +94,45 @@ describe("LIB-37 — searchField diterjemahkan ke SQL (chip filter Search)", () 
     expect(params).toContain("%beat%");
   });
 
-  it("searchField artist -> hanya artist LIKE ?", async () => {
+  it("searchField artist -> hanya nama artis ternormalisasi LIKE ?", async () => {
     await LibraryScanner.getLibrarySongs({
       searchQuery: "beat",
       searchField: "artist",
     });
-    const { sql } = lastCall();
-    expect(sql).toContain("artist LIKE ?");
+    const { sql, params } = lastCall();
+    // Ekspresi ternormalisasi: kosong/spasi terbaca "Unknown Artist".
+    expect(sql).toContain("'Unknown Artist'");
+    expect(sql).toContain("LIKE ?");
     expect(sql).not.toContain("title LIKE ?");
-    expect(sql).not.toContain("album LIKE ?");
+    expect(params.filter((x) => x === "%beat%")).toHaveLength(1);
   });
 
-  it("searchField album -> hanya album LIKE ?", async () => {
+  it("searchField album -> hanya nama album ternormalisasi LIKE ?", async () => {
     await LibraryScanner.getLibrarySongs({
       searchQuery: "beat",
       searchField: "album",
     });
-    const { sql } = lastCall();
-    expect(sql).toContain("album LIKE ?");
+    const { sql, params } = lastCall();
+    expect(sql).toContain("'Unknown Album'");
+    expect(sql).toContain("LIKE ?");
     expect(sql).not.toContain("title LIKE ?");
-    expect(sql).not.toContain("artist LIKE ?");
+    expect(params.filter((x) => x === "%beat%")).toHaveLength(1);
   });
 
-  it("default (all) -> title OR artist OR album, 3 param", async () => {
+  it("default (all) -> multi-field satu definisi semua tab, 9 param per term", async () => {
     await LibraryScanner.getLibrarySongs({ searchQuery: "beat" });
     const { sql, params } = lastCall();
-    expect(sql).toContain("(title LIKE ? OR artist LIKE ? OR album LIKE ?)");
-    expect(params.filter((p) => p === "%beat%")).toHaveLength(3);
+    expect(sql).toContain("title LIKE ?");
+    expect(sql).toContain("filename LIKE ?");
+    expect(sql).toContain("'Unknown Genre'");
+    expect(params.filter((p) => p === "%beat%")).toHaveLength(9);
+  });
+
+  it("search multi-term: tiap term grup OR sendiri (AND antar-term)", async () => {
+    await LibraryScanner.getLibrarySongs({ searchQuery: "jembatan manis" });
+    const { params } = lastCall();
+    expect(params.filter((p) => p === "%jembatan%")).toHaveLength(9);
+    expect(params.filter((p) => p === "%manis%")).toHaveLength(9);
   });
 });
 
@@ -135,17 +147,18 @@ describe("LIB-51 — filter lossy mengecualikan M4A/MP4 (kelas tak pasti)", () =
     return sql;
   };
 
-  it("lossy: komplemen lossless MINUS wadah tak pasti", async () => {
+  it("lossy: format efektif bukan lossless DAN bukan wadah tak pasti", async () => {
     await LibraryScanner.getLibrarySongs({ filterBy: "lossy" });
     const sql = lastCall();
-    expect(sql).toContain("codec NOT IN (");
-    expect(sql).toContain("UPPER(codec) NOT IN ('M4A', 'MP4')");
+    expect(sql).toContain("NOT IN ('FLAC', 'ALAC'");
+    expect(sql).toContain("NOT IN ('M4A', 'MP4')");
   });
 
-  it("lossless: hanya IN daftar lossless — M4A tidak masuk", async () => {
+  it("lossless: format efektif IN daftar lossless (M4A tidak di daftar)", async () => {
     await LibraryScanner.getLibrarySongs({ filterBy: "lossless" });
     const sql = lastCall();
-    expect(sql).toContain("codec IN ('FLAC'");
-    expect(sql).not.toContain("M4A");
+    expect(sql).toContain(
+      "IN ('FLAC', 'ALAC', 'WAV', 'AIFF', 'APE', 'WAVPACK', 'TTA', 'DSD', 'DSF', 'DFF')",
+    );
   });
 });

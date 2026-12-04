@@ -129,7 +129,10 @@ describe("LIST-9 — ScreenList: satu pembungkus daftar", () => {
     expect(library).toContain("listRef={songsListRef}");
     expect(library).toContain("drawDistance={LIBRARY_DRAW_DISTANCE_DP}");
     expect(library).toContain("refreshControl={songsRefreshControl}");
-    expect(library).toContain("onEndReached={loadMore}");
+    // Search aktif: halaman hasil search berikutnya; tanpa search:
+    // halaman Songs berikutnya.
+    expect(library).toContain("debouncedSearchQuery || filterType !== \"all\"");
+    expect(library).toContain("? loadMoreSearch");
     expect(library).toContain("onEndReachedThreshold={0.5}");
     expect(library).toContain("scrollToIndexWithFallback(songsListRef.current");
   });

@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -13,24 +14,34 @@ import * as Haptics from "expo-haptics";
 import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
-import type { MediaTrack } from "../store/libraryStore";
+import type { Song } from "@/shared/types/audio";
 import { SongRow } from "@/features/library/components/SongRow";
 import { useStableQueuePress } from "@/features/library/hooks/useStableQueuePress";
 import { ScreenList } from "@/shared/components/ui/ScreenList";
 import { formatTime } from "@/shared/utils/time";
+import {
+  LibraryScanner,
+  type LibraryGenreSummary,
+  type LibraryGroupFilter,
+} from "@/features/library/api/scanner";
+import {
+  useLibraryDbQuery,
+  useLibraryRefreshSource,
+} from "@/features/library/hooks/useLibraryDbQuery";
+import { EmptyState } from "@/shared/components/ui/EmptyState";
+import { ErrorState } from "@/shared/components/ui/ErrorState";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
-interface GenreItem {
-  name: string;
-  count: number;
-}
+// Item genre = ringkasan SQL seluruh DB (nama ternormalisasi:
+// kosong/spasi = "Unknown Genre", literal "Unknown" grup terpisah).
+type GenreItem = LibraryGenreSummary;
 
 interface GenreListProps {
-  genres: GenreItem[];
-  tracks: MediaTrack[];
+  searchQuery?: string;
+  filterType?: LibraryGroupFilter;
   currentTrackId?: string;
   favoriteIds?: Set<string>;
-  onSongPress: (track: MediaTrack, queue: MediaTrack[]) => void;
+  onSongPress: (track: Song, queue: Song[]) => void;
   onToggleFavorite?: (id: string) => void;
 }
 
@@ -221,8 +232,8 @@ const GenreDetailHeader = memo(
 // (SongRow) — memo ini melindungi komponen utamanya saat ganti
 // lagu. Tanpa memo, tiap ganti lagu ikut me-render ulang daftar.
 export const GenreList = memo(function GenreList({
-  genres,
-  tracks,
+  searchQuery = "",
+  filterType = "all",
   currentTrackId,
   favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
@@ -233,12 +244,42 @@ export const GenreList = memo(function GenreList({
 
   const [selectedGenre, setSelectedGenre] = useState<GenreItem | null>(null);
 
-  const filteredSongs = useMemo(() => {
-    if (!selectedGenre) return [];
-    return (tracks ?? []).filter(
-      (t) => (t.genre || "Unknown") === selectedGenre.name,
-    );
-  }, [tracks, selectedGenre]);
+  // Summary + detail SQL seluruh DB (pola Folder/Formats) dengan
+  // ekspresi nama yang sama persis — detail "Unknown Genre" berisi
+  // lagu genre kosong/spasi (dulu detail mencari "Unknown" sehingga
+  // kosong), dan count daftar sama dengan isi detail.
+  const refreshSource = useLibraryRefreshSource();
+  const {
+    data: genres,
+    loading: genresLoading,
+    error: genresError,
+    retry: retryGenres,
+  } = useLibraryDbQuery(
+    () =>
+      LibraryScanner.getLibraryGenres({
+        searchQuery,
+        filterBy: filterType,
+      }),
+    [searchQuery, filterType, refreshSource],
+    [] as GenreItem[],
+  );
+  const selectedName = selectedGenre?.name;
+  const {
+    data: filteredSongs,
+    loading: detailLoading,
+    error: detailError,
+    retry: retryDetail,
+  } = useLibraryDbQuery(
+    selectedName
+      ? () =>
+          LibraryScanner.getLibraryGenreSongs(selectedName, {
+            searchQuery,
+            filterBy: filterType,
+          })
+      : null,
+    [selectedName, searchQuery, filterType, refreshSource],
+    [] as Song[],
+  );
 
   const totalDuration = useMemo(
     () => filteredSongs.reduce((acc, t) => acc + (t.duration || 0), 0),
@@ -270,7 +311,7 @@ export const GenreList = memo(function GenreList({
   // induk, diteruskan ke SongRow.
   const router = useRouter();
   const handleSongLongPress = useCallback(
-    (track: MediaTrack) => {
+    (track: Song) => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.push({ pathname: "/song/[id]", params: { id: track.id } });
     },
@@ -281,7 +322,7 @@ export const GenreList = memo(function GenreList({
   // stabil dari hook + long-press dari induk, diteruskan langsung
   // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
   const renderGenreSongItem = useCallback(
-    ({ item }: { item: MediaTrack }) => (
+    ({ item }: { item: Song }) => (
       <SongRow
         item={item}
         variant="genre"
@@ -317,23 +358,39 @@ export const GenreList = memo(function GenreList({
 
   // ── Genre list ────────────────────────────────────────────────────────────────
   if (!selectedGenre) {
-    if (!genres.length) {
+    if (genresLoading && genres.length === 0) {
       return (
-        <View
-          style={[styles.empty, { backgroundColor: colors.background.primary }]}
-        >
-          <Ionicons
-            name="grid-outline"
-            size={52}
-            color={colors.text.disabled}
-          />
-          <Text style={[styles.emptyText, { color: colors.text.secondary }]}>
-            Belum ada genre
-          </Text>
-          <Text style={[styles.emptySubText, { color: colors.text.disabled }]}>
-            Scan library terlebih dahulu
+        <View style={styles.stateCenter}>
+          <ActivityIndicator size="large" color={colors.primary[500]} />
+          <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+            Memuat genre…
           </Text>
         </View>
+      );
+    }
+    if (genresError && genres.length === 0) {
+      return (
+        <ErrorState
+          title="Gagal memuat genre"
+          message={genresError}
+          actionLabel="Coba lagi"
+          onActionPress={retryGenres}
+        />
+      );
+    }
+    if (!genresLoading && genres.length === 0) {
+      return (
+        <EmptyState
+          title="Tidak ada genre"
+          message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+          icon={
+            <Ionicons
+              name="grid-outline"
+              size={52}
+              color={colors.text.disabled}
+            />
+          }
+        />
       );
     }
 
@@ -365,6 +422,59 @@ export const GenreList = memo(function GenreList({
   // FlatList-only initialNumToRender/maxToRenderPerBatch/windowSize/
   // removeClippedSubviews dibuang; FlashList v2 mengatur windowing
   // sendiri (tidak ada estimatedItemSize).
+  // Header detail (termasuk tombol kembali) tetap tampil selama
+  // loading/galat/kosong — user tidak terjebak di detail.
+  const detailBackRow = (
+    <TouchableOpacity
+      onPress={handleBack}
+      style={[
+        styles.backRow,
+        { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+      ]}
+    >
+      <Ionicons name="chevron-back" size={18} color={colors.primary[500]} />
+      <Text style={[styles.backLabel, { color: colors.primary[500] }]}>
+        Genres
+      </Text>
+    </TouchableOpacity>
+  );
+  if (detailLoading && filteredSongs.length === 0) {
+    return (
+      <View style={{ flex: 1 }}>
+        {detailBackRow}
+        <View style={styles.stateCenter}>
+        <ActivityIndicator size="large" color={colors.primary[500]} />
+          <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+            Memuat lagu…
+          </Text>
+        </View>
+      </View>
+    );
+  }
+  if (detailError && filteredSongs.length === 0) {
+    return (
+      <View style={{ flex: 1 }}>
+        {detailBackRow}
+        <ErrorState
+          title="Gagal memuat lagu genre"
+          message={detailError}
+          actionLabel="Coba lagi"
+          onActionPress={retryDetail}
+        />
+      </View>
+    );
+  }
+  if (!detailLoading && filteredSongs.length === 0) {
+    return (
+      <View style={{ flex: 1 }}>
+        {detailBackRow}
+        <EmptyState
+          title="Tidak ada lagu"
+          message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+        />
+      </View>
+    );
+  }
   return (
     <ScreenList
       key="genre-detail"
@@ -405,9 +515,14 @@ const styles = StyleSheet.create({
   name: { fontSize: 15, fontFamily: FONT_FAMILY.semiBold, marginBottom: 2 },
   meta: { fontSize: 12, fontFamily: FONT_FAMILY.regular },
   separator: { height: StyleSheet.hairlineWidth },
-  empty: { flex: 1, justifyContent: "center", alignItems: "center", gap: 8 },
-  emptyText: { fontSize: 16, fontFamily: FONT_FAMILY.semiBold },
-  emptySubText: { fontSize: 13, fontFamily: FONT_FAMILY.regular },
+  stateCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: 24,
+  },
+  stateText: { fontSize: 14, fontFamily: FONT_FAMILY.regular },
   backRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   backLabel: { fontSize: 14, fontFamily: FONT_FAMILY.semiBold },
   detailHeader: { flexDirection: "row", gap: 16, alignItems: "center" },

@@ -110,7 +110,15 @@ describe("selectMostPlayed", () => {
 });
 
 describe("isLosslessSong / selectLossless", () => {
-  it("lossless ditentukan codec saja: FLAC/ALAC/WAV/DSD lolos, MP3/AAC/M4A tidak", () => {
+  it("lossless dari format efektif: FLAC/ALAC/WAV/DSD lolos, MP3/AAC/M4A tidak", () => {
+    // Ekstensi menang atas codec: .flac codec kosong lolos, .mp3
+    // codec FLAC tidak.
+    expect(
+      isLosslessSong(song({ id: "x", filename: "x.flac", codec: "" })),
+    ).toBe(true);
+    expect(
+      isLosslessSong(song({ id: "y", filename: "y.mp3", codec: "FLAC" })),
+    ).toBe(false);
     expect(isLosslessSong(song({ id: "a", codec: "FLAC" }))).toBe(true);
     expect(isLosslessSong(song({ id: "b", codec: "flac" }))).toBe(true);
     expect(isLosslessSong(song({ id: "c", codec: "ALAC" }))).toBe(true);

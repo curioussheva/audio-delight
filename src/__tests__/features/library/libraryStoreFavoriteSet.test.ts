@@ -1,5 +1,6 @@
 // FAV-1 — `favoriteIdSet: Set<string>` di store adalah cermin O(1)
-// dari tracks.isFavorite (satu sumber kebenaran tetap tracks).
+// favorit DB seluruhnya (syncFavoritesFromDb + toggleFavorite;
+// halaman tracks baru tidak mengecilkan Set).
 // Sinkronisasi WAJIB di semua penulis isFavorite: setTracks,
 // toggleFavorite, updateTrack, clearLibrary (+ defensif di
 // markAsEnriched/markTracksEnriched). Bila Set drift dari tracks,
@@ -59,7 +60,8 @@ const track = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-// Invarian: Set == id lagu yang isFavorite di tracks (urutan bebas).
+// Invarian halaman: Set == id isFavorite di tracks bila semua
+// favorit ada di halaman (test DB-wide di bawah mengecualikannya).
 function expectSetInSync(store: any) {
   const state = store.getState();
   const fromTracks = state.tracks
@@ -173,6 +175,48 @@ describe("libraryStore.favoriteIdSet — FAV-1", () => {
     store.getState().clearLibrary();
     expect(store.getState().favoriteIdSet.size).toBe(0);
     expectSetInSync(store);
+  });
+
+  it("setTracks halaman baru tidak menghapus favorit di luar halaman", async () => {
+    const store = await loadStore();
+    // Cermin DB: favorit "ekor" di luar halaman termuat.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { LibraryScanner } = require("@/features/library/api/scanner");
+    LibraryScanner.getFavoriteIds = jest.fn(() => new Set(["ekor", "1"]));
+    LibraryScanner.getFavoriteSongs = jest.fn(async () => [
+      track({ id: "ekor", isFavorite: true }),
+      track({ id: "1", isFavorite: true }),
+    ]);
+    store.getState().syncFavoritesFromDb();
+    expect([...store.getState().favoriteIdSet].sort()).toEqual(["1", "ekor"]);
+    // Halaman pertama hanya memuat lagu 1 (favorit) + 2 (bukan).
+    store
+      .getState()
+      .setTracks([
+        track({ id: "1", isFavorite: true }),
+        track({ id: "2", isFavorite: false }),
+      ]);
+    expect([...store.getState().favoriteIdSet].sort()).toEqual(["1", "ekor"]);
+    // Lagu favorit DB ikut tersimpan untuk count/detail Lagu Disukai.
+    await Promise.resolve();
+    expect(store.getState().favoriteSongs.map((t: any) => t.id)).toEqual([
+      "ekor",
+      "1",
+    ]);
+  });
+
+  it("toggleFavorite lagu di luar halaman membalik Set", async () => {
+    const store = await loadStore();
+    store.getState().setTracks([track({ id: "1", isFavorite: false })]);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { LibraryScanner } = require("@/features/library/api/scanner");
+    LibraryScanner.toggleFavorite = jest.fn(() => true);
+    LibraryScanner.getFavoriteIds = jest.fn(() => new Set(["ekor"]));
+    LibraryScanner.getFavoriteSongs = jest.fn(async () => [
+      track({ id: "ekor", isFavorite: true }),
+    ]);
+    store.getState().toggleFavorite("ekor");
+    expect(store.getState().favoriteIdSet.has("ekor")).toBe(true);
   });
 
   it("favoriteIdSet TIDAK dipersist (Set bukan JSON)", async () => {

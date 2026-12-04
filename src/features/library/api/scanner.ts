@@ -13,7 +13,11 @@ import {
   UNCERTAIN_CODECS_SQL_LIST,
 } from "@/shared/utils/audioQuality";
 import { NativeSong } from "@/features/library/native/MediaStoreModule";
-import { isSongFilename } from "../services/songFileFilter";
+import {
+  getSongFormat,
+  isSongFilename,
+} from "../services/songFileFilter";
+import type { Album } from "@/features/library/utils/albumGrouping";
 
 /**
  * I3 (G2): field yang DITIMPA proses otomatis DAN bisa diedit user di
@@ -183,12 +187,16 @@ export function buildUpdateMetadataStatement(
   };
 }
 
-export type LibraryFolderFilter = "all" | "lossless" | "hi-res";
+export type LibraryGroupFilter = "all" | "lossless" | "hi-res";
+/** Nama lama dipertahankan untuk pemanggil Folder/Formats. */
+export type LibraryFolderFilter = LibraryGroupFilter;
 
-export interface LibraryFolderQuery {
+export interface LibraryGroupQuery {
   searchQuery?: string;
-  filterBy?: LibraryFolderFilter;
+  filterBy?: LibraryGroupFilter;
 }
+/** Nama lama dipertahankan untuk pemanggil Folder/Formats. */
+export type LibraryFolderQuery = LibraryGroupQuery;
 
 export interface LibraryFolderSummary {
   path: string;
@@ -206,71 +214,78 @@ export interface LibraryFormatSummary {
   isLossless: boolean;
 }
 
+/** Ringkasan album seluruh DB — bentuk sama dengan Album (albumGrouping). */
+export type LibraryAlbumSummary = Album;
+
+export interface LibraryArtistSummary {
+  id: string;
+  name: string;
+  trackCount: number;
+  albumCount: number;
+  artwork?: string;
+  duration: number;
+}
+
+export interface LibraryGenreSummary {
+  name: string;
+  count: number;
+  duration: number;
+}
+
+// ── Normalisasi identitas grup (SATU definisi untuk summary + detail) ──
+// Kosong/null/hanya-spasi (termasuk tab/newline) menjadi label Unknown;
+// spasi tepi dibuang. Kapitalisasi SENGAJA tidak dilipat: "Rock" dan
+// "rock" tetap grup berbeda — melipat kapitalisasi bisa menggabung
+// nama yang memang berbeda makna/stilisasi, dan keputusan produk itu
+// belum diambil. Summary dan detail memakai ekspresi yang sama persis,
+// jadi count daftar selalu sama dengan isi detail (bug Unknown Genre
+// lama: label daftar "Unknown Genre", detail mencari "Unknown").
+const sqlTrim = (column: string): string =>
+  `TRIM(COALESCE(${column}, ''), char(9) || char(10) || char(13) || ' ')`;
+
+const normalizedNameSql = (column: string, fallback: string): string =>
+  `CASE WHEN ${sqlTrim(column)} = '' THEN '${fallback}' ELSE ${sqlTrim(column)} END`;
+
+const ARTIST_NAME_SQL = normalizedNameSql("artist", "Unknown Artist");
+const ALBUM_NAME_SQL = normalizedNameSql("album", "Unknown Album");
+const GENRE_NAME_SQL = normalizedNameSql("genre", "Unknown Genre");
+const ALBUM_ARTIST_SQL = sqlTrim("albumArtist");
+// Pemilik album untuk kunci nama: albumArtist -> artist -> Unknown
+// (cermin getAlbumKey di albumGrouping.ts).
+const ALBUM_OWNER_SQL =
+  `CASE WHEN ${ALBUM_ARTIST_SQL} != '' THEN ${ALBUM_ARTIST_SQL} ` +
+  `ELSE ${ARTIST_NAME_SQL} END`;
+// Kunci album: albumId bila ada, kalau tidak nama+owner (cermin
+// getAlbumKey — kompilasi Various Artists tidak pecah per artis).
+const ALBUM_KEY_SQL =
+  `CASE WHEN COALESCE(albumId, 0) != 0 THEN 'id:' || albumId ` +
+  `ELSE 'name:' || ${ALBUM_NAME_SQL} || '__' || ${ALBUM_OWNER_SQL} END`;
+
 // Identitas folder existing: basename tersimpan di kolom folder;
-// kosong/null dikelompokkan sebagai "Music" (cermin selectFolders lama).
-const FOLDER_PATH_SQL =
-  "CASE WHEN folder IS NULL OR folder = '' THEN 'Music' ELSE folder END";
+// kosong/null/spasi dikelompokkan sebagai "Music".
+const FOLDER_PATH_SQL = normalizedNameSql("folder", "Music");
 
 function escapeLikeTerm(term: string): string {
   return term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-/**
- * Kondisi WHERE bersama daftar + detail folder.
- *
- * Search meniru filter klien filteredSource: query dipecah per spasi,
- * SEMUA term harus cocok, dan satu term boleh cocok di title/artist/
- * album/folder/codec/genre. Ini sengaja lebih lengkap daripada jalur
- * SQL Songs lama (title/artist/album, cap 200) supaya tab Folder tidak
- * ikut terpotong. Batas jujur: LIKE SQLite hanya case-insensitive
- * untuk ASCII, sedangkan includes() JS Unicode — term non-ASCII yang
- * beda kapitalisasi bisa berbeda hasil.
- *
- * Kualitas meniru isLosslessCodec/isHiRes: codec di-trim + uppercase
- * sebelum dicocokkan ke daftar lossless.
- */
-function buildFolderWhere(options: LibraryFolderQuery): {
-  sql: string;
-  params: any[];
-} {
-  const conditions = ["uri IS NOT NULL AND uri != ''"];
-  const params: any[] = [];
-
-  const terms = (options.searchQuery ?? "")
-    .trim()
-    .toLowerCase()
-    .split(" ")
-    .filter(Boolean);
-  for (const term of terms) {
-    const pattern = `%${escapeLikeTerm(term)}%`;
-    conditions.push(
-      "(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR " +
-        "album LIKE ? ESCAPE '\\' OR folder LIKE ? ESCAPE '\\' OR " +
-        "codec LIKE ? ESCAPE '\\' OR genre LIKE ? ESCAPE '\\')",
-    );
-    params.push(pattern, pattern, pattern, pattern, pattern, pattern);
-  }
-
-  if (options.filterBy === "lossless") {
-    conditions.push(
-      `UPPER(TRIM(COALESCE(codec, ''))) IN (${LOSSLESS_CODECS_SQL_LIST})`,
-    );
-  } else if (options.filterBy === "hi-res") {
-    conditions.push(
-      `(UPPER(TRIM(COALESCE(codec, ''))) IN (${LOSSLESS_CODECS_SQL_LIST}) ` +
-        "AND (sampleRate > 48000 OR bitDepth > 16))",
-    );
-  }
-
-  return { sql: conditions.join(" AND "), params };
+function splitSearchTerms(searchQuery?: string): string[] {
+  return (searchQuery ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
 }
 
 /**
- * Format tab Formats diturunkan dari ekstensi filename (cermin
+ * Format efektif satu lagu diturunkan dari ekstensi filename (cermin
  * getSongFormat di songFileFilter.ts), bukan codec saja: codec bisa
  * kosong sebelum enrichment atau fallback native yang salah. Filename
- * berekstensi non-lagu (.irs dll) menghasilkan NULL dan tidak tampil;
- * filename hilang/tanpa ekstensi baru memakai codec yang dikenal.
+ * berekstensi non-lagu (.irs dll) menghasilkan NULL; filename
+ * hilang/tanpa ekstensi baru memakai codec yang dikenal.
+ *
+ * Ini SATU definisi kualitas untuk semua tab Library: Lossless =
+ * format efektif masuk daftar lossless; Hi-Res = lossless DAN
+ * (rate > 48 kHz ATAU depth > 16). Dulu Folder/Songs memakai codec
+ * mentah sedangkan Formats memakai ekstensi, jadi file .flac dengan
+ * codec kosong tampil di Formats FLAC + filter Lossless di sana,
+ * tetapi hilang dari filter Lossless tab lain.
  */
 const SONG_FORMAT_SQL = `CASE
   WHEN LOWER(COALESCE(filename, '')) LIKE '%.mp3' THEN 'MP3'
@@ -300,50 +315,77 @@ const SONG_FORMAT_SQL = `CASE
   ELSE NULL
 END`;
 
-const LOSSLESS_FORMAT_SQL = `(${SONG_FORMAT_SQL}) IN (${LOSSLESS_CODECS_SQL_LIST})`;
+/** Kondisi SQL lossless format efektif — dipakai juga smart playlist. */
+export const LOSSLESS_FORMAT_SQL = `(${SONG_FORMAT_SQL}) IN (${LOSSLESS_CODECS_SQL_LIST})`;
 
-function buildFormatWhere(options: LibraryFolderQuery): {
-  sql: string;
-  params: any[];
-} {
-  const conditions = [
-    "uri IS NOT NULL AND uri != ''",
-    `(${SONG_FORMAT_SQL}) IS NOT NULL`,
-  ];
+/** Kondisi kualitas bersama; null = tanpa filter kualitas. */
+function qualityCondition(
+  filterBy?: LibraryGroupFilter | "lossy",
+): string | null {
+  if (filterBy === "lossless") return LOSSLESS_FORMAT_SQL;
+  if (filterBy === "hi-res") {
+    return `(${LOSSLESS_FORMAT_SQL} AND (sampleRate > 48000 OR bitDepth > 16))`;
+  }
+  if (filterBy === "lossy") {
+    // LIB-51: lossy bukan komplemen mentah lossless — wadah tak pasti
+    // (M4A/MP4) bukan lossy; format tak dikenal (NULL) juga bukan.
+    return (
+      `((${SONG_FORMAT_SQL}) IS NOT NULL ` +
+      `AND (${SONG_FORMAT_SQL}) NOT IN (${LOSSLESS_CODECS_SQL_LIST}) ` +
+      `AND (${SONG_FORMAT_SQL}) NOT IN (${UNCERTAIN_CODECS_SQL_LIST}))`
+    );
+  }
+  return null;
+}
+
+/**
+ * Kondisi WHERE bersama SEMUA tab Library (Songs search, Albums,
+ * Artists, Genres, Folders, Formats) — satu definisi search + filter.
+ *
+ * Search multi-term: query dipecah per spasi, SEMUA term harus cocok,
+ * satu term boleh cocok di title / artist ternormalisasi / album
+ * ternormalisasi / albumArtist / folder / codec / genre
+ * ternormalisasi / filename / format efektif. Nama ternormalisasi
+ * membuat "unknown artist" / "unknown album" / "unknown genre"
+ * menemukan grup kosongnya. Batas jujur: LIKE SQLite hanya
+ * case-insensitive untuk ASCII, sedangkan includes() JS Unicode —
+ * term non-ASCII yang beda kapitalisasi bisa berbeda hasil.
+ */
+function buildLibraryWhere(
+  options: {
+    searchQuery?: string;
+    filterBy?: LibraryGroupFilter | "lossy";
+  },
+  opts?: { requireFormat?: boolean },
+): { sql: string; params: any[] } {
+  const conditions = ["uri IS NOT NULL AND uri != ''"];
   const params: any[] = [];
 
-  const terms = (options.searchQuery ?? "")
-    .trim()
-    .toLowerCase()
-    .split(" ")
-    .filter(Boolean);
-  for (const term of terms) {
-    const pattern = `%${escapeLikeTerm(term)}%`;
-    conditions.push(
-      "(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR " +
-        "album LIKE ? ESCAPE '\\' OR folder LIKE ? ESCAPE '\\' OR " +
-        "codec LIKE ? ESCAPE '\\' OR genre LIKE ? ESCAPE '\\' OR " +
-        `filename LIKE ? ESCAPE '\\' OR (${SONG_FORMAT_SQL}) LIKE ? ESCAPE '\\')`,
-    );
-    params.push(
-      pattern,
-      pattern,
-      pattern,
-      pattern,
-      pattern,
-      pattern,
-      pattern,
-      pattern,
-    );
+  if (opts?.requireFormat) {
+    conditions.push(`(${SONG_FORMAT_SQL}) IS NOT NULL`);
   }
 
-  if (options.filterBy === "lossless") {
-    conditions.push(LOSSLESS_FORMAT_SQL);
-  } else if (options.filterBy === "hi-res") {
+  const searchFields = [
+    "title",
+    ARTIST_NAME_SQL,
+    ALBUM_NAME_SQL,
+    ALBUM_ARTIST_SQL,
+    FOLDER_PATH_SQL,
+    "codec",
+    GENRE_NAME_SQL,
+    "filename",
+    `(${SONG_FORMAT_SQL})`,
+  ];
+  for (const term of splitSearchTerms(options.searchQuery)) {
+    const pattern = `%${escapeLikeTerm(term)}%`;
     conditions.push(
-      `(${LOSSLESS_FORMAT_SQL} AND (sampleRate > 48000 OR bitDepth > 16))`,
+      `(${searchFields.map((f) => `${f} LIKE ? ESCAPE '\\'`).join(" OR ")})`,
     );
+    for (let i = 0; i < searchFields.length; i++) params.push(pattern);
   }
+
+  const quality = qualityCondition(options.filterBy);
+  if (quality) conditions.push(quality);
 
   return { sql: conditions.join(" AND "), params };
 }
@@ -467,53 +509,35 @@ export class LibraryScanner {
         offset = 0,
       } = options;
 
-      let query = "SELECT * FROM songs WHERE uri IS NOT NULL AND uri != ''";
-      const conditions: string[] = [];
-      const params: any[] = [];
-
-      if (searchQuery) {
-        if (searchField === "title") {
-          conditions.push("title LIKE ?");
-          params.push(`%${searchQuery}%`);
-        } else if (searchField === "artist") {
-          conditions.push("artist LIKE ?");
-          params.push(`%${searchQuery}%`);
-        } else if (searchField === "album") {
-          conditions.push("album LIKE ?");
-          params.push(`%${searchQuery}%`);
-        } else {
-          conditions.push("(title LIKE ? OR artist LIKE ? OR album LIKE ?)");
-          params.push(`%${searchQuery}%`, `%${searchQuery}%`, `%${searchQuery}%`);
+      // Satu definisi search/filter dengan tab grouping
+      // (buildLibraryWhere): searchField "all" = multi-term lintas
+      // title/artist/album/albumArtist/folder/codec/genre/filename/
+      // format; chip Search (title/artist/album) = multi-term AND di
+      // kolom itu saja (artist/album ternormalisasi, jadi "unknown
+      // artist" menemukan grup kosong). Kualitas = format efektif.
+      let where: { sql: string; params: any[] };
+      if (searchField === "all") {
+        where = buildLibraryWhere({ searchQuery, filterBy });
+      } else {
+        const column =
+          searchField === "artist"
+            ? ARTIST_NAME_SQL
+            : searchField === "album"
+              ? ALBUM_NAME_SQL
+              : "title";
+        const conditions = ["uri IS NOT NULL AND uri != ''"];
+        const params: any[] = [];
+        for (const term of splitSearchTerms(searchQuery)) {
+          conditions.push(`${column} LIKE ? ESCAPE '\\'`);
+          params.push(`%${escapeLikeTerm(term)}%`);
         }
+        const quality = qualityCondition(filterBy);
+        if (quality) conditions.push(quality);
+        where = { sql: conditions.join(" AND "), params };
       }
 
-      if (filterBy === "lossless") {
-        // Daftar codec = LOSSLESS_CODECS_SQL_LIST (U-P1-01): cermin daftar
-        // di audioQuality.ts, karena SQLite tidak bisa memanggil helper.
-        conditions.push(`codec IN (${LOSSLESS_CODECS_SQL_LIST})`);
-      } else if (filterBy === "lossy") {
-        // LIB-36: lossy = komplemen lossless, bukan daftar sendiri —
-        // codec lain (mis. OPUS) dulu tidak muncul di filter lossy
-        // MAUPUN lossless.
-        // LIB-51: komplemen itu TIDAK mencakup M4A/MP4 — wadah yang
-        // bisa ALAC atau AAC, kelasnya tak pasti (bukan lossy). UPPER
-        // supaya codec yang tersimpan huruf kecil tetap ketemu (SQL
-        // `IN` case-sensitive; lihat getLosslessSongs di playlist
-        // service yang sudah memakai UPPER untuk alasan yang sama).
-        conditions.push(
-          `codec NOT IN (${LOSSLESS_CODECS_SQL_LIST}) AND UPPER(codec) NOT IN (${UNCERTAIN_CODECS_SQL_LIST})`,
-        );
-      } else if (filterBy === "hi-res") {
-        // HI-RES = lossless DAN (rate > 48 kHz ATAU depth > 16).
-        // Dulu tanpa gate codec: AAC 96 kHz ikut terfilter sebagai Hi-Res.
-        conditions.push(
-          `(codec IN (${LOSSLESS_CODECS_SQL_LIST}) AND (sampleRate > 48000 OR bitDepth > 16))`,
-        );
-      }
-
-      if (conditions.length > 0) {
-        query += " AND " + conditions.join(" AND ");
-      }
+      let query = `SELECT * FROM songs WHERE ${where.sql}`;
+      const params: any[] = [...where.params];
 
       switch (sortBy) {
         case "title-asc":
@@ -563,7 +587,7 @@ export class LibraryScanner {
   static async getLibraryFolders(
     options: LibraryFolderQuery = {},
   ): Promise<LibraryFolderSummary[]> {
-    const where = buildFolderWhere(options);
+    const where = buildLibraryWhere(options);
     try {
       const result = db.execute(
         `SELECT ${FOLDER_PATH_SQL} AS path,
@@ -604,7 +628,7 @@ export class LibraryScanner {
     folderPath: string,
     options: LibraryFolderQuery = {},
   ): Promise<Song[]> {
-    const where = buildFolderWhere(options);
+    const where = buildLibraryWhere(options);
     try {
       const result = db.execute(
         `SELECT * FROM songs
@@ -632,7 +656,7 @@ export class LibraryScanner {
   static async getLibraryFormats(
     options: LibraryFolderQuery = {},
   ): Promise<LibraryFormatSummary[]> {
-    const where = buildFormatWhere(options);
+    const where = buildLibraryWhere(options, { requireFormat: true });
     try {
       const result = db.execute(
         `SELECT ${SONG_FORMAT_SQL} AS codec,
@@ -667,7 +691,7 @@ export class LibraryScanner {
     format: string,
     options: LibraryFolderQuery = {},
   ): Promise<Song[]> {
-    const where = buildFormatWhere(options);
+    const where = buildLibraryWhere(options, { requireFormat: true });
     try {
       const result = db.execute(
         `SELECT * FROM songs
@@ -687,6 +711,268 @@ export class LibraryScanner {
   }
 
   /**
+   * Daftar album dari SELURUH DB (GROUP BY kunci album), bukan
+   * halaman 1000 lagu termuat / hasil search cap 200 — count tile,
+   * label kompilasi, dan cover tidak menyusut karena pagination
+   * Songs. Search/filter ikut query yang sama (buildLibraryWhere),
+   * tanpa cap jumlah lagu. Galat dilempar (bukan []).
+   */
+  static async getLibraryAlbums(
+    options: LibraryGroupQuery = {},
+  ): Promise<LibraryAlbumSummary[]> {
+    const where = buildLibraryWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT ${ALBUM_KEY_SQL} AS albumKey,
+                COALESCE(MAX(CASE WHEN ${ALBUM_NAME_SQL} != 'Unknown Album'
+                                  THEN ${ALBUM_NAME_SQL} END),
+                         'Unknown Album') AS name,
+                MAX(NULLIF(${ALBUM_ARTIST_SQL}, '')) AS albumArtist,
+                MIN(${ARTIST_NAME_SQL}) AS singleArtist,
+                COUNT(DISTINCT ${ARTIST_NAME_SQL}) AS artistCount,
+                MAX(COALESCE(compilation, 0)) AS compilation,
+                COUNT(*) AS count,
+                COALESCE(SUM(duration), 0) AS duration,
+                COALESCE(
+                  MAX(CASE WHEN COALESCE(isEnriched, 0) != 0
+                           THEN NULLIF(artwork, '') END),
+                  MAX(NULLIF(artwork, ''))
+                ) AS artwork
+           FROM songs
+          WHERE ${where.sql}
+          GROUP BY ${ALBUM_KEY_SQL}`,
+        where.params,
+      );
+      const rows = result.rows?._array ?? [];
+      return rows
+        .map((row: any): LibraryAlbumSummary => {
+          const albumArtist = row.albumArtist || undefined;
+          // Kompilasi = flag ATAU >1 artis (cermin getGroupedAlbums):
+          // artis tampil albumArtist / "Various Artists", bukan artis
+          // lagu pertama.
+          const isCompilation =
+            Boolean(row.compilation) || Number(row.artistCount || 0) > 1;
+          return {
+            key: String(row.albumKey),
+            id: String(row.albumKey),
+            name: String(row.name || "Unknown Album"),
+            artist: isCompilation
+              ? albumArtist || "Various Artists"
+              : String(row.singleArtist || "Unknown Artist"),
+            albumArtist,
+            isCompilation,
+            artwork: row.artwork || null,
+            count: Number(row.count || 0),
+            duration: Number(row.duration || 0),
+          };
+        })
+        .sort(
+          (a, b) =>
+            a.name.localeCompare(b.name) ||
+            a.artist.localeCompare(b.artist) ||
+            a.key.localeCompare(b.key),
+        );
+    } catch (error: any) {
+      console.error("[LibraryScanner] Album query error:", error.message);
+      throw error;
+    }
+  }
+
+  /** Semua lagu satu album dari DB (tanpa LIMIT), urut disc/track. */
+  static async getLibraryAlbumSongs(
+    albumKey: string,
+    options: LibraryGroupQuery = {},
+  ): Promise<Song[]> {
+    const where = buildLibraryWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT * FROM songs
+          WHERE ${where.sql} AND ${ALBUM_KEY_SQL} = ?
+          ORDER BY COALESCE(discNumber, 0) ASC,
+                   COALESCE(trackNumber, 0) ASC,
+                   title COLLATE NOCASE ASC, id ASC`,
+        [...where.params, albumKey],
+      );
+      const rows = result.rows?._array ?? [];
+      return rows.map((row: any) => this.dbRowToSong(row));
+    } catch (error: any) {
+      console.error(
+        "[LibraryScanner] Album songs query error:",
+        error.message,
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Daftar artis dari SELURUH DB (GROUP BY nama ternormalisasi).
+   * albumCount menghitung identitas album (kunci album), bukan nama
+   * album — dua album senama dari artis sama tidak lagi terhitung
+   * satu. "Unknown Artist" (kosong/spasi) terakhir. Galat dilempar.
+   */
+  static async getLibraryArtists(
+    options: LibraryGroupQuery = {},
+  ): Promise<LibraryArtistSummary[]> {
+    const where = buildLibraryWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT ${ARTIST_NAME_SQL} AS name,
+                COUNT(*) AS trackCount,
+                COUNT(DISTINCT ${ALBUM_KEY_SQL}) AS albumCount,
+                COALESCE(SUM(duration), 0) AS duration,
+                COALESCE(
+                  MAX(CASE WHEN COALESCE(isEnriched, 0) != 0
+                           THEN NULLIF(artwork, '') END),
+                  MAX(NULLIF(artwork, ''))
+                ) AS artwork
+           FROM songs
+          WHERE ${where.sql}
+          GROUP BY ${ARTIST_NAME_SQL}`,
+        where.params,
+      );
+      const rows = result.rows?._array ?? [];
+      return rows
+        .map((row: any): LibraryArtistSummary => {
+          const name = String(row.name || "Unknown Artist");
+          return {
+            id: name,
+            name,
+            trackCount: Number(row.trackCount || 0),
+            albumCount: Number(row.albumCount || 0),
+            artwork: row.artwork || undefined,
+            duration: Number(row.duration || 0),
+          };
+        })
+        .sort((a, b) => {
+          if (a.name === "Unknown Artist") return 1;
+          if (b.name === "Unknown Artist") return -1;
+          return a.name.localeCompare(b.name);
+        });
+    } catch (error: any) {
+      console.error("[LibraryScanner] Artist query error:", error.message);
+      throw error;
+    }
+  }
+
+  /** Semua lagu satu artis dari DB (tanpa LIMIT), urut album/track. */
+  static async getLibraryArtistSongs(
+    artistName: string,
+    options: LibraryGroupQuery = {},
+  ): Promise<Song[]> {
+    const where = buildLibraryWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT * FROM songs
+          WHERE ${where.sql} AND ${ARTIST_NAME_SQL} = ?
+          ORDER BY ${ALBUM_NAME_SQL} COLLATE NOCASE ASC,
+                   COALESCE(discNumber, 0) ASC,
+                   COALESCE(trackNumber, 0) ASC,
+                   title COLLATE NOCASE ASC, id ASC`,
+        [...where.params, artistName],
+      );
+      const rows = result.rows?._array ?? [];
+      return rows.map((row: any) => this.dbRowToSong(row));
+    } catch (error: any) {
+      console.error(
+        "[LibraryScanner] Artist songs query error:",
+        error.message,
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Daftar genre dari SELURUH DB (GROUP BY nama ternormalisasi),
+   * urut count menurun (perilaku lama — tanpa alphabet slider).
+   * Genre kosong/spasi = "Unknown Genre"; genre literal "Unknown"
+   * grup terpisah. Galat dilempar.
+   */
+  static async getLibraryGenres(
+    options: LibraryGroupQuery = {},
+  ): Promise<LibraryGenreSummary[]> {
+    const where = buildLibraryWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT ${GENRE_NAME_SQL} AS name,
+                COUNT(*) AS count,
+                COALESCE(SUM(duration), 0) AS duration
+           FROM songs
+          WHERE ${where.sql}
+          GROUP BY ${GENRE_NAME_SQL}
+          ORDER BY count DESC, name COLLATE NOCASE ASC, name ASC`,
+        where.params,
+      );
+      const rows = result.rows?._array ?? [];
+      return rows.map((row: any) => ({
+        name: String(row.name || "Unknown Genre"),
+        count: Number(row.count || 0),
+        duration: Number(row.duration || 0),
+      }));
+    } catch (error: any) {
+      console.error("[LibraryScanner] Genre query error:", error.message);
+      throw error;
+    }
+  }
+
+  /** Semua lagu satu genre dari DB (tanpa LIMIT). */
+  static async getLibraryGenreSongs(
+    genreName: string,
+    options: LibraryGroupQuery = {},
+  ): Promise<Song[]> {
+    const where = buildLibraryWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT * FROM songs
+          WHERE ${where.sql} AND ${GENRE_NAME_SQL} = ?
+          ORDER BY title COLLATE NOCASE ASC, id ASC`,
+        [...where.params, genreName],
+      );
+      const rows = result.rows?._array ?? [];
+      return rows.map((row: any) => this.dbRowToSong(row));
+    } catch (error: any) {
+      console.error(
+        "[LibraryScanner] Genre songs query error:",
+        error.message,
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Semua lagu favorit dari DB (tanpa cap halaman Songs) — count dan
+   * detail "Lagu Disukai" tidak lagi hanya favorit yang kebetulan
+   * termuat di halaman pertama. Galat dilempar.
+   */
+  static async getFavoriteSongs(): Promise<Song[]> {
+    try {
+      const result = db.execute(
+        `SELECT * FROM songs
+          WHERE uri IS NOT NULL AND uri != '' AND COALESCE(isFavorite, 0) != 0
+          ORDER BY title COLLATE NOCASE ASC, id ASC`,
+      );
+      const rows = result.rows?._array ?? [];
+      return rows.map((row: any) => this.dbRowToSong(row));
+    } catch (error: any) {
+      console.error("[LibraryScanner] Favorite query error:", error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * Id semua favorit dari DB — cermin favoriteIdSet store dibangun
+   * dari sini, bukan dari halaman tracks termuat. Galat dilempar
+   * supaya pemanggil mempertahankan cermin lama.
+   */
+  static getFavoriteIds(): Set<string> {
+    const result = db.execute(
+      `SELECT id FROM songs
+        WHERE uri IS NOT NULL AND uri != '' AND COALESCE(isFavorite, 0) != 0`,
+    );
+    const rows = result.rows?._array ?? [];
+    return new Set(rows.map((r: any) => String(r.id)).filter(Boolean));
+  }
+
+  /**
    * Get library statistics
    */
   static async getLibraryStats(): Promise<{
@@ -701,18 +987,22 @@ export class LibraryScanner {
     genresCount: number;
   }> {
     try {
+      // Seluruh DB (bukan halaman termuat): identitas ternormalisasi
+      // sama dengan tab grouping (Unknown terhitung satu grup), dan
+      // kualitas dari format efektif sama dengan filter tab.
       const result = db.execute(`
-        SELECT 
+        SELECT
           COUNT(*) as totalSongs,
-          SUM(duration) as totalDuration,
-          SUM(fileSize) as totalSize,
-          SUM(CASE WHEN codec IN (${LOSSLESS_CODECS_SQL_LIST}) THEN 1 ELSE 0 END) as losslessCount,
-          SUM(CASE WHEN codec IN (${LOSSLESS_CODECS_SQL_LIST}) AND (sampleRate > 48000 OR bitDepth > 16) THEN 1 ELSE 0 END) as hiResCount,
+          COALESCE(SUM(duration), 0) as totalDuration,
+          COALESCE(SUM(fileSize), 0) as totalSize,
+          SUM(CASE WHEN ${LOSSLESS_FORMAT_SQL} THEN 1 ELSE 0 END) as losslessCount,
+          SUM(CASE WHEN ${LOSSLESS_FORMAT_SQL} AND (sampleRate > 48000 OR bitDepth > 16) THEN 1 ELSE 0 END) as hiResCount,
           AVG(bitrate) as avgBitrate,
-          COUNT(DISTINCT artist) as artistsCount,
-          COUNT(DISTINCT album) as albumsCount,
-          COUNT(DISTINCT genre) as genresCount
+          COUNT(DISTINCT ${ARTIST_NAME_SQL}) as artistsCount,
+          COUNT(DISTINCT ${ALBUM_KEY_SQL}) as albumsCount,
+          COUNT(DISTINCT ${GENRE_NAME_SQL}) as genresCount
         FROM songs
+        WHERE uri IS NOT NULL AND uri != ''
       `);
 
       const row = result.rows?._array?.[0];
@@ -1183,17 +1473,22 @@ export class LibraryScanner {
   }
 
   public static dbRowToSong(row: any): Song {
+    // Normalisasi yang sama dengan grouping SQL: spasi tepi dibuang,
+    // kosong/spasi menjadi label Unknown (genre kosong = undefined,
+    // ditampilkan sebagai Unknown Genre oleh tab Genres).
+    const trimmed = (value: unknown): string =>
+      typeof value === "string" ? value.trim() : "";
     return {
       // Required fields
       id: String(row.id || ""),
       uri: row.uri || "",
-      title: row.title || "Unknown Title",
-      artist: row.artist || "Unknown Artist",
-      album: row.album || "Unknown Album",
+      title: trimmed(row.title) || "Unknown Title",
+      artist: trimmed(row.artist) || "Unknown Artist",
+      album: trimmed(row.album) || "Unknown Album",
       duration: Number(row.duration || 0),
 
       // Optional fields
-      genre: row.genre || undefined,
+      genre: trimmed(row.genre) || undefined,
       folder: row.folder || undefined,
       filename: row.filename || undefined,
       artwork: row.artwork || undefined,
@@ -1210,14 +1505,20 @@ export class LibraryScanner {
       // Boolean fields
       isEnriched: Boolean(row.isEnriched),
       isFavorite: Boolean(row.isFavorite),
-      isHiRes: isHiRes(row),
+      // Hi-Res dari format efektif (ekstensi dulu, codec fallback) —
+      // definisi yang sama dengan filter Hi-Res semua tab Library.
+      isHiRes: isHiRes({
+        codec: getSongFormat(row.filename, row.codec) ?? undefined,
+        sampleRate: row.sampleRate,
+        bitDepth: row.bitDepth,
+      }),
 
       // Additional fields
       // SEL-2: albumId akhirnya terisi (dulu membaca kolom yang tak
       // pernah ada → selalu undefined); albumArtist + compilation baru
       // dipetakan — keduanya dibaca dari kolom v8.
       albumId: Number(row.albumId) || undefined,
-      albumArtist: row.albumArtist || undefined,
+      albumArtist: trimmed(row.albumArtist) || undefined,
       compilation: Boolean(row.compilation),
       label: row.label || undefined,
       publisher: row.publisher || undefined,

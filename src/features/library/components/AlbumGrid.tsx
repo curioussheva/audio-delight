@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Dimensions,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
@@ -16,7 +17,7 @@ import { ChevronLeft, Play, Shuffle, Disc3 } from "lucide-react-native";
 import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, AA_NORMAL } from "@/shared/utils/contrast";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
-import type { MediaTrack } from "../store/libraryStore";
+import type { Song } from "@/shared/types/audio";
 import { formatTime } from "@/shared/utils/time";
 import { AlphabetSlider } from "@/features/library/components/AlphabetSlider";
 import { scrollToIndexWithFallback } from "@/features/library/utils/scrollToIndexFallback";
@@ -31,16 +32,21 @@ import {
   buildAlphabetIndex,
   resolveLetterTarget,
 } from "@/features/library/utils/alphabetIndex";
-// SEL-2: pengelompokan album (kunci albumId/albumArtist) tinggal di
-// util bersama — dulu duplikasi logika di sini dengan kunci
-// `${album}__${artist}` yang memecah kompilasi. selectAlbums
-// (selectors.ts) sudah dihapus SEL-3, jadi ini satu-satunya
-// pengelompokan album yang tersisa.
+// SEL-2: kunci album (albumId/albumArtist) dari albumGrouping —
+// kompilasi Various Artists satu tile. Grouping/count/detail kini
+// SQL seluruh DB (LibraryScanner.getLibraryAlbums), bukan dari
+// halaman tracks termuat; tipe Album tetap bentuk ringkasannya.
+import type { Album } from "@/features/library/utils/albumGrouping";
 import {
-  getAlbumKey,
-  getGroupedAlbums,
-  type Album,
-} from "@/features/library/utils/albumGrouping";
+  LibraryScanner,
+  type LibraryGroupFilter,
+} from "@/features/library/api/scanner";
+import {
+  useLibraryDbQuery,
+  useLibraryRefreshSource,
+} from "@/features/library/hooks/useLibraryDbQuery";
+import { EmptyState } from "@/shared/components/ui/EmptyState";
+import { ErrorState } from "@/shared/components/ui/ErrorState";
 // Log #29, item 4: AlbumGrid satu-satunya pemakai cover yang belum
 // memakai negative cache URI artwork gagal (SongRow, Player,
 // FloatingPlayer sudah) — URI mati yang sudah terbukti di daftar lagu
@@ -59,12 +65,16 @@ const TILE_SIZE = (SCREEN_WIDTH - H_PAD * 2 - TILE_GAP) / COLS;
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface AlbumGridProps {
-  tracks: MediaTrack[];
+  searchQuery?: string;
+  filterType?: LibraryGroupFilter;
   currentTrackId?: string;
-  onSongPress: (track: MediaTrack, queue: MediaTrack[]) => void;
-  onToggleFavorite?: (songId: string) => Promise<boolean>;
-  isFavorite?: (songId: string) => boolean;
+  favoriteIds?: Set<string>;
+  onSongPress: (track: Song, queue: Song[]) => void;
+  onToggleFavorite?: (songId: string) => Promise<boolean> | void;
 }
+
+// Konstanta level modul untuk default favoriteIds (identitas stabil).
+const EMPTY_FAVORITE_IDS: Set<string> = new Set();
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -183,11 +193,12 @@ const AlbumTile = memo(
 // Tanpa memo, tiap ganti lagu (induk render ulang karena
 // currentSongId) ikut me-render ulang grid + menghitung ulang `albums`.
 export const AlbumGrid = memo(function AlbumGrid({
-  tracks = [],
+  searchQuery = "",
+  filterType = "all",
   currentTrackId,
+  favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
   onToggleFavorite,
-  isFavorite = () => false,
 }: AlbumGridProps) {
   const { theme } = useTheme();
   const { colors } = theme;
@@ -201,15 +212,48 @@ export const AlbumGrid = memo(function AlbumGrid({
   const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
   const [heroImgError, setHeroImgError] = useState(false);
 
-  const albums = useMemo(() => getGroupedAlbums(tracks), [tracks]);
+  // Summary + detail SQL seluruh DB (pola Folder/Formats): search/
+  // filter ikut query, tanpa cap halaman/search 200. Refresh
+  // ter-debounce selama enrichment.
+  const refreshSource = useLibraryRefreshSource();
+  const {
+    data: albums,
+    loading: albumsLoading,
+    error: albumsError,
+    retry: retryAlbums,
+  } = useLibraryDbQuery(
+    () =>
+      LibraryScanner.getLibraryAlbums({
+        searchQuery,
+        filterBy: filterType,
+      }),
+    [searchQuery, filterType, refreshSource],
+    [] as Album[],
+  );
+  const selectedKey = selectedAlbum?.key;
+  const {
+    data: filteredSongs,
+    loading: detailLoading,
+    error: detailError,
+    retry: retryDetail,
+  } = useLibraryDbQuery(
+    selectedKey
+      ? () =>
+          LibraryScanner.getLibraryAlbumSongs(selectedKey, {
+            searchQuery,
+            filterBy: filterType,
+          })
+      : null,
+    [selectedKey, searchQuery, filterType, refreshSource],
+    [] as Song[],
+  );
 
   // ── AlphabetSlider (2026-11-30) ──────────────────────────────────────
-  // Album diurutkan nama ASC (getGroupedAlbums — localeCompare), jadi
-  // slider alfabetis valid. Grid 2 kolom: scrollToIndex memakai indeks
-  // album; fallback offset dihitung per baris (numColumns=2). Tanpa
-  // loadMore: album dihitung dari halaman termuat; huruf yang belum ada
-  // di situ langsung clamp ke huruf terdekat (tidak pernah lompat ke
-  // album yang salah).
+  // Album diurutkan nama ASC dari summary SQL seluruh DB, jadi indeks
+  // slider mencakup semua album (bukan halaman termuat). Grid 2
+  // kolom: scrollToIndex memakai indeks album; fallback offset
+  // dihitung per baris (numColumns=2). Huruf yang memang tidak ada
+  // clamp ke huruf terdekat.
   const albumsListRef = useRef<ScrollableListHandle | null>(null);
   const albumsIndex = useMemo(
     () => buildAlphabetIndex(albums, (a) => a.name ?? ""),
@@ -240,16 +284,6 @@ export const AlbumGrid = memo(function AlbumGrid({
     setSelectedAlbum(album);
   }, []);
 
-  const filteredSongs = useMemo(() => {
-    if (!selectedAlbum) return [];
-    // SEL-2: filter dengan kunci pengelompokan yang SAMA (albumId bila
-    // ada) — filter lama (album + artist) hanya menampilkan satu artis
-    // dari kompilasi yang baru saja disatukan tile-nya.
-    return tracks
-      .filter((t) => getAlbumKey(t) === selectedAlbum.key)
-      .sort((a, b) => (a.trackNumber || 0) - (b.trackNumber || 0));
-  }, [tracks, selectedAlbum]);
-
   const totalDuration = useMemo(
     () => filteredSongs.reduce((acc, t) => acc + (t.duration || 0), 0),
     [filteredSongs],
@@ -276,7 +310,7 @@ export const AlbumGrid = memo(function AlbumGrid({
   // induk, diteruskan ke SongRow.
   const router = useRouter();
   const handleSongLongPress = useCallback(
-    (track: MediaTrack) => {
+    (track: Song) => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.push(`/song/${track.id}`);
     },
@@ -299,12 +333,12 @@ export const AlbumGrid = memo(function AlbumGrid({
   // stabil dari hook + long-press dari induk, diteruskan langsung
   // (tanpa arrow inline) supaya komparator referensi SongRow hidup.
   const renderAlbumSongItem = useCallback(
-    ({ item }: { item: MediaTrack }) => (
+    ({ item }: { item: Song }) => (
       <SongRow
         item={item}
         variant="album"
         isNowPlaying={item.id === currentTrackId}
-        isFavorite={isFavorite(item.id)}
+        isFavorite={favoriteIds.has(item.id)}
         colors={colors}
         onPress={handleSongPress}
         onLongPress={handleSongLongPress}
@@ -313,7 +347,7 @@ export const AlbumGrid = memo(function AlbumGrid({
     ),
     [
       currentTrackId,
-      isFavorite,
+      favoriteIds,
       colors,
       handleSongPress,
       handleSongLongPress,
@@ -322,6 +356,37 @@ export const AlbumGrid = memo(function AlbumGrid({
   );
 
   if (!selectedAlbum) {
+    if (albumsLoading && albums.length === 0) {
+      return (
+        <View style={styles.stateCenter}>
+          <ActivityIndicator size="large" color={colors.primary[500]} />
+          <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+            Memuat album…
+          </Text>
+        </View>
+      );
+    }
+    if (albumsError && albums.length === 0) {
+      return (
+        <ErrorState
+          title="Gagal memuat album"
+          message={albumsError}
+          actionLabel="Coba lagi"
+          onActionPress={retryAlbums}
+        />
+      );
+    }
+    if (!albumsLoading && albums.length === 0) {
+      return (
+        <EmptyState
+          title="Tidak ada album"
+          message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+          icon={
+            <Disc3 size={60} color={colors.text.disabled} strokeWidth={1.5} />
+          }
+        />
+      );
+    }
     return (
       <View style={{ flex: 1 }}>
         <ScreenList
@@ -331,19 +396,6 @@ export const AlbumGrid = memo(function AlbumGrid({
           keyExtractor={(item) => item.id}
           contentContainerStyle={[styles.gridContent, { paddingBottom: 120 }]}
           renderItem={renderAlbumTile}
-          ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Disc3 size={48} color={colors.text.disabled} strokeWidth={1} />
-              <Text style={[styles.emptyText, { color: colors.text.disabled }]}>
-                No albums found
-              </Text>
-              <Text
-                style={[styles.emptySubText, { color: colors.text.disabled }]}
-              >
-                {tracks.length} tracks loaded
-              </Text>
-            </View>
-          }
         />
         {/* AlphabetSlider (2026-11-30): grid tidak diberi padding
             kanan — ukuran tile dihitung dari lebar layar (TILE_SIZE
@@ -388,6 +440,26 @@ export const AlbumGrid = memo(function AlbumGrid({
         </TouchableOpacity>
       </View>
 
+      {detailLoading && filteredSongs.length === 0 ? (
+        <View style={styles.stateCenter}>
+          <ActivityIndicator size="large" color={colors.primary[500]} />
+          <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+            Memuat lagu…
+          </Text>
+        </View>
+      ) : detailError && filteredSongs.length === 0 ? (
+        <ErrorState
+          title="Gagal memuat lagu album"
+          message={detailError}
+          actionLabel="Coba lagi"
+          onActionPress={retryDetail}
+        />
+      ) : !detailLoading && filteredSongs.length === 0 ? (
+        <EmptyState
+          title="Tidak ada lagu"
+          message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+        />
+      ) : (
       <ScreenList
         data={filteredSongs}
         keyExtractor={(item) => item.id}
@@ -469,6 +541,7 @@ export const AlbumGrid = memo(function AlbumGrid({
         renderItem={renderAlbumSongItem}
         extraData={currentTrackId}
       />
+      )}
     </View>
   );
 });
@@ -478,6 +551,14 @@ export default AlbumGrid;
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
+  stateCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: 24,
+  },
+  stateText: { fontSize: 14, fontFamily: FONT_FAMILY.regular },
   // Grid
   gridContent: { paddingHorizontal: H_PAD, paddingTop: 10 },
 
@@ -504,17 +585,6 @@ const styles = StyleSheet.create({
   tileMeta: { marginTop: 8, paddingHorizontal: 2 },
   tileName: { fontSize: 15, fontFamily: FONT_FAMILY.semiBold },
   tileArtist: { fontSize: 12, fontFamily: FONT_FAMILY.regular, marginTop: 2, opacity: 0.7 },
-
-  // Empty state
-  emptyContainer: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingTop: 80,
-    gap: 8,
-  },
-  emptyText: { fontSize: 16, fontFamily: FONT_FAMILY.semiBold },
-  emptySubText: { fontSize: 12, fontFamily: FONT_FAMILY.regular, opacity: 0.6 },
 
   // Detail container
   detailContainer: { flex: 1 },

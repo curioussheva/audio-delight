@@ -8,12 +8,12 @@
 // "Selesai" supaya bisa tambah beberapa lagu sekaligus. Lagu yang sudah
 // ada di playlist tampil bertanda centang dan tidak bisa ditekan lagi.
 //
-// Daftar lagu dibaca dari useLibraryStore (tracks ter-persist di
-// AsyncStorage, jadi tersedia walau tab Library belum dibuka sesi ini).
-// MediaTrack dipakai sebagai Song di sini: modal hanya membaca
-// id/title/artist/album/duration, semua ada di kedua tipe.
-import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, StyleSheet, Text, View } from "react-native";
+// Daftar lagu dibaca dari DB (search multi-term + pagination SQL),
+// bukan halaman tracks termuat — lagu di luar 1000 pertama bisa
+// dicari/ditambahkan. Halaman 100 lagu, halaman berikut dimuat saat
+// mendekati ujung daftar.
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Modal, StyleSheet, Text, View } from "react-native";
 import { Music2 } from "lucide-react-native";
 
 import { useTheme } from "@/shared/context/ThemeContext";
@@ -24,8 +24,8 @@ import { PristineButton } from "@/shared/components/ui/PristineButton";
 import { SearchInput } from "@/shared/components/ui/SearchInput";
 import { ScreenList } from "@/shared/components/ui/ScreenList";
 import { EmptyState } from "@/shared/components/ui/EmptyState";
-import { useLibraryStore } from "@/features/library/store/libraryStore";
-import { filterSongsByQuery } from "@/features/playlist/utils/filterSongs";
+import { LibraryScanner } from "@/features/library/api/scanner";
+import { ErrorState } from "@/shared/components/ui/ErrorState";
 import type { Song } from "@/shared/types/audio";
 import { SongRow } from "@/features/library/components/SongRow";
 import type { Theme } from "@/shared/constants/themes/types";
@@ -56,23 +56,100 @@ export const AddSongsModal: React.FC<AddSongsModalProps> = memo(({
     useCallback((t: Theme) => buildDialogStyles(t), []),
   );
 
-  const tracks = useLibraryStore((s) => s.tracks) as unknown as Song[];
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [songs, setSongs] = useState<Song[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
+  const loadingRef = useRef(false);
+  const debouncedQueryRef = useRef(debouncedQuery);
+  debouncedQueryRef.current = debouncedQuery;
+  const PAGE_SIZE = 100;
 
   // Reset pencarian setiap kali modal dibuka — query dari pemakaian
   // sebelumnya tidak boleh terbawa (pola yang sama dengan
   // CreatePlaylistModal).
   useEffect(() => {
-    if (visible) setQuery("");
+    if (visible) {
+      setQuery("");
+      setDebouncedQuery("");
+    }
   }, [visible]);
+
+  // Debounce 250 ms — tiap ketikan tidak memicu query SQL.
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(query.trim()), 250);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  // Halaman pertama dari DB setiap modal dibuka / query berubah.
+  // Search multi-term definisi yang sama dengan tab Library
+  // (getLibrarySongs searchField "all").
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    loadingRef.current = true;
+    setLoading(true);
+    LibraryScanner.getLibrarySongs({
+      searchQuery: debouncedQuery,
+      searchField: "all",
+      limit: PAGE_SIZE,
+      offset: 0,
+    })
+      .then((rows) => {
+        if (cancelled) return;
+        setSongs(rows);
+        setHasMore(rows.length === PAGE_SIZE);
+        setError(null);
+        setLoading(false);
+        loadingRef.current = false;
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setError(e?.message ?? "Gagal memuat lagu");
+        setLoading(false);
+        loadingRef.current = false;
+      });
+    return () => {
+      cancelled = true;
+      loadingRef.current = false;
+    };
+  }, [visible, debouncedQuery, retryTick]);
+
+  const loadMore = useCallback(() => {
+    if (!visible || !hasMore || loadingRef.current) return;
+    const queryAtStart = debouncedQuery;
+    loadingRef.current = true;
+    setLoading(true);
+    LibraryScanner.getLibrarySongs({
+      searchQuery: queryAtStart,
+      searchField: "all",
+      limit: PAGE_SIZE,
+      offset: songs.length,
+    })
+      .then((rows) => {
+        if (debouncedQueryRef.current !== queryAtStart) return;
+        setSongs((prev) => {
+          const seen = new Set(prev.map((x) => x.id));
+          return [...prev, ...rows.filter((x) => !seen.has(x.id))];
+        });
+        setHasMore(rows.length === PAGE_SIZE);
+        setError(null);
+      })
+      .catch((e: any) => {
+        setError(e?.message ?? "Gagal memuat lagu");
+      })
+      .finally(() => {
+        setLoading(false);
+        loadingRef.current = false;
+      });
+  }, [visible, hasMore, debouncedQuery, songs.length]);
 
   const existingIds = useMemo(
     () => new Set(existingSongIds),
     [existingSongIds],
-  );
-  const filtered = useMemo(
-    () => filterSongsByQuery(tracks, query),
-    [tracks, query],
   );
 
   // LIST-6: baris picker kini SongRow (variant picker) — dulu
@@ -127,21 +204,39 @@ export const AddSongsModal: React.FC<AddSongsModalProps> = memo(({
           />
 
           <View style={styles.listWrap}>
-            <ScreenList
-              data={filtered}
-              keyExtractor={(item) => item.id}
-              renderItem={renderPickerItem}
-              ListEmptyComponent={
-                <EmptyState
-                  title={
-                    tracks.length === 0
-                      ? "Belum ada lagu di library."
-                      : "Tidak ada lagu yang cocok."
-                  }
-                  icon={<Music2 size={40} color={colors.text.tertiary} />}
-                />
-              }
-            />
+            {loading && songs.length === 0 ? (
+              <View style={styles.stateCenter}>
+                <ActivityIndicator size="large" color={colors.primary[500]} />
+                <Text style={{ color: colors.text.secondary }}>
+                  Memuat lagu…
+                </Text>
+              </View>
+            ) : error && songs.length === 0 ? (
+              <ErrorState
+                title="Gagal memuat lagu"
+                message={error}
+                actionLabel="Coba lagi"
+                onActionPress={() => setRetryTick((v) => v + 1)}
+              />
+            ) : (
+              <ScreenList
+                data={songs}
+                keyExtractor={(item) => item.id}
+                renderItem={renderPickerItem}
+                onEndReached={loadMore}
+                onEndReachedThreshold={0.5}
+                ListEmptyComponent={
+                  <EmptyState
+                    title={
+                      debouncedQuery
+                        ? "Tidak ada lagu yang cocok."
+                        : "Belum ada lagu di library."
+                    }
+                    icon={<Music2 size={40} color={colors.text.tertiary} />}
+                  />
+                }
+              />
+            )}
           </View>
 
           <PristineButton
@@ -158,6 +253,13 @@ export const AddSongsModal: React.FC<AddSongsModalProps> = memo(({
 });
 
 const styles = StyleSheet.create({
+  stateCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: 24,
+  },
   // Daftar mengisi sisa kartu yang tingginya terikat 85% overlay dan
   // men-scroll di dalamnya. minHeight 0 (bukan 320) supaya wrapper
   // boleh menyusut di layar pendek; overflow hidden memotong baris

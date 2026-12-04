@@ -54,7 +54,9 @@ describe("playlist node render", () => {
     // selector run); isFavorite = Set.has O(1).
     expect(src).toContain("[...state.favoriteIdSet]");
     expect(src).toContain("favoriteIdSet.has(songId)");
-    expect(src).toContain("selectFavorites(state.tracks) as Song[],");
+    // favoriteSongs dari cermin DB seluruhnya, bukan filter halaman.
+    expect(src).toContain("state.favoriteSongs as unknown as Song[],");
+    expect(src).toContain("syncFavoritesFromDb");
     expect(src).toContain("shallow,");
     expect(src).not.toContain("useLibraryStore((state) => state.tracks)");
   });

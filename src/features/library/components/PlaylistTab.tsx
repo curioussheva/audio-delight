@@ -172,11 +172,9 @@ export function PlaylistTab({
         <PlaylistList
           playlists={tab.playlistItems}
           smartPlaylists={tab.smartItems}
-          // FAV-3: favoriteIds SUDAH diturunkan dari tracks (useFavorites)
-          // — panjangnya identik dengan tracks.filter(isFavorite).length,
-          // jadi ini murni hemat O(n)→O(1) per render, BUKAN hitungan
-          // yang lebih benar: favorit di luar halaman termuat tetap
-          // tidak terhitung (itu butuh COUNT dari DB, di luar butir ini).
+          // favoriteCount dari cermin favorit DB seluruhnya
+          // (useFavorites) — favorit di luar halaman termuat ikut
+          // terhitung.
           favoriteCount={favoriteCount}
           onPlaylistPress={tab.handlePlaylistPress}
           onCreateNew={tab.handleCreatePlaylist}

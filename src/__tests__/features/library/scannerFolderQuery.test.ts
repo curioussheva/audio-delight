@@ -27,6 +27,8 @@ type Row = {
   album: string;
   genre: string;
   folder: string | null;
+  filename: string | null;
+  albumArtist: string | null;
   codec: string;
   duration: number;
   sampleRate: number;
@@ -39,12 +41,13 @@ function seed(rows: Row[]) {
   sqlite.exec(
     `CREATE TABLE songs (
        id TEXT, uri TEXT, title TEXT, artist TEXT, album TEXT,
-       genre TEXT, folder TEXT, codec TEXT, duration INTEGER,
+       genre TEXT, folder TEXT, filename TEXT, albumArtist TEXT,
+       codec TEXT, duration INTEGER,
        sampleRate INTEGER, bitDepth INTEGER, artwork TEXT
      )`,
   );
   const insert = sqlite.prepare(
-    `INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const r of rows) {
     insert.run(
@@ -55,6 +58,8 @@ function seed(rows: Row[]) {
       r.album,
       r.genre,
       r.folder,
+      r.filename,
+      r.albumArtist,
       r.codec,
       r.duration,
       r.sampleRate,
@@ -76,6 +81,8 @@ function song(partial: Partial<Row> & { id: string }): Row {
     album: "Album",
     genre: "Pop",
     folder: "Music",
+    filename: `${partial.id}.mp3`,
+    albumArtist: null,
     codec: "MP3",
     duration: 180,
     sampleRate: 44100,
@@ -193,12 +200,13 @@ describe("getLibraryFolders / getLibraryFolderSongs — SQL atas seluruh DB", ()
     expect(under.map((s) => s.id)).toEqual(["3"]);
   });
 
-  it("filter lossless/hi-res meniru isLosslessCodec/isHiRes (trim+uppercase codec)", async () => {
+  it("filter lossless/hi-res dari format efektif (ekstensi dulu, codec fallback)", async () => {
     seed([
-      song({ id: "1", folder: "F", codec: " flac ", sampleRate: 44100, bitDepth: 16 }),
-      song({ id: "2", folder: "F", codec: "FLAC", sampleRate: 96000, bitDepth: 24 }),
-      song({ id: "3", folder: "F", codec: "MP3", sampleRate: 96000, bitDepth: 24 }),
-      song({ id: "4", folder: "F", codec: "M4A", sampleRate: 96000, bitDepth: 24 }),
+      // .flac codec kosong tetap lossless (definisi sama semua tab).
+      song({ id: "1", folder: "F", filename: "a.flac", codec: "", sampleRate: 44100, bitDepth: 16 }),
+      song({ id: "2", folder: "F", filename: "b.flac", codec: "FLAC", sampleRate: 96000, bitDepth: 24 }),
+      song({ id: "3", folder: "F", filename: "c.mp3", codec: "MP3", sampleRate: 96000, bitDepth: 24 }),
+      song({ id: "4", folder: "F", filename: "d.m4a", codec: "M4A", sampleRate: 96000, bitDepth: 24 }),
     ]);
     const lossless = await LibraryScanner.getLibraryFolders({
       filterBy: "lossless",

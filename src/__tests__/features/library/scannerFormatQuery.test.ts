@@ -29,6 +29,7 @@ type Row = {
   genre: string;
   folder: string;
   filename: string | null;
+  albumArtist: string | null;
   codec: string | null;
   duration: number;
   sampleRate: number;
@@ -41,13 +42,14 @@ function seed(rows: Row[]) {
   sqlite.exec(
     `CREATE TABLE songs (
        id TEXT, uri TEXT, title TEXT, artist TEXT, album TEXT,
-       genre TEXT, folder TEXT, filename TEXT, codec TEXT,
+       genre TEXT, folder TEXT, filename TEXT, albumArtist TEXT,
+       codec TEXT,
        duration INTEGER, sampleRate INTEGER, bitDepth INTEGER,
        fileSize INTEGER
      )`,
   );
   const insert = sqlite.prepare(
-    `INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const r of rows) {
     insert.run(
@@ -59,6 +61,7 @@ function seed(rows: Row[]) {
       r.genre,
       r.folder,
       r.filename,
+      r.albumArtist,
       r.codec,
       r.duration,
       r.sampleRate,
@@ -81,6 +84,7 @@ function song(partial: Partial<Row> & { id: string }): Row {
     genre: "Pop",
     folder: "Music",
     filename: `${partial.id}.mp3`,
+    albumArtist: null,
     codec: "MP3",
     duration: 180,
     sampleRate: 44100,

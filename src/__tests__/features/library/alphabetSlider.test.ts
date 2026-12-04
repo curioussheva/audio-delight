@@ -219,12 +219,12 @@ describe("AlphabetSlider — wiring tab Album/Artist/Folder", () => {
 
 describe("AlphabetSlider — tab yang sengaja TIDAK dapat slider", () => {
   it("Genre + Filetype: urutan count DESC (bukan alfabetis) — slider menyesatkan", () => {
-    // selectGenres/selectFileTypes mengurutkan jumlah DESC; indeks huruf
-    // di atas urutan itu akan melompat ke item yang salah.
-    const selectors = readSource(
-      "../../../features/library/store/selectors.ts",
+    // Genre/Formats SQL mengurutkan jumlah DESC; indeks huruf di atas
+    // urutan itu akan melompat ke item yang salah.
+    const scanner = readSource(
+      "../../../features/library/api/scanner.ts",
     );
-    expect(selectors).toContain(".sort((a, b) => b.count - a.count)");
+    expect(scanner).toContain("ORDER BY count DESC");
     const genre = readSource(
       "../../../features/library/components/GenreList.tsx",
     );

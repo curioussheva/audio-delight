@@ -490,28 +490,28 @@ describe("SEL-1 — gerbang tab aktif + debounce saat enrichment", () => {
     expect(library).toContain("setTimeout(() => setDebounced(value), delayMs)");
   });
 
-  it("stats header dari tracks ter-debounce 2 dtk selama enrichment", () => {
+  it("stats header dari DB seluruhnya, sinyal refresh ter-debounce 2 dtk", () => {
     expect(library).toContain(
       "const debouncedTracks = useDebouncedValue(tracks, 2000, isEnriching)",
     );
-    expect(library).toContain(
-      "selectLibraryStats(debouncedTracks), [debouncedTracks]",
-    );
+    // Bukan lagi hitungan halaman termuat: query stats seluruh DB.
+    expect(library).toContain("LibraryScanner.getLibraryStats()");
+    expect(library).toContain("const stats = dbStats ?? fallbackStats;");
   });
 
-  it("grouping digerbang tab aktif + pakai filteredSource ter-debounce", () => {
-    expect(library).toContain('activeTab === "artist"');
-    expect(library).toContain('activeTab === "genre"');
-    expect(library).toContain("selectArtists(debouncedFilteredSource)");
-    // Tab Folder: grouping SQL (getLibraryFolders), bukan selector
-    // atas halaman termuat — FolderList menerima search/filter saja.
+  it("grouping Albums/Artists/Genres/Folders/Formats SQL seluruh DB", () => {
+    // Bukan selector atas halaman termuat / search cap 200 lagi:
+    // tiap tab grouping menerima search/filter saja dan query
+    // summary SQL sendiri (getLibraryAlbums/Artists/Genres/Folders/
+    // Formats di komponennya).
+    expect(library).not.toContain("selectArtists(");
+    expect(library).not.toContain("selectGenres(");
     expect(library).not.toContain("selectFolders(");
+    expect(library).not.toContain("selectFileTypes(");
+    expect(library).not.toContain("debouncedFilteredSource");
     expect(library).toContain("searchQuery={debouncedSearchQuery}");
     expect(library).toContain("filterType={filterType}");
-    expect(library).toContain("selectGenres(debouncedFilteredSource)");
-    // Tab Formats: grouping SQL (getLibraryFormats), bukan selector
-    // atas halaman termuat — FileTypeList menerima search/filter saja.
-    expect(library).not.toContain("selectFileTypes(");
+    expect(library).toContain("favoriteIds={favoriteIdSet}");
   });
 
   it("daftar lagu utama tetap live (bukan ter-debounce)", () => {
@@ -524,7 +524,11 @@ describe("LIB-54 — filter Lossless Only pakai isLosslessCodec kanonik", () => 
   const library = readSource("../../../app/(drawer)/(tabs)/library.tsx");
 
   it("tidak ada lagi larik lokal 6 codec; pakai isLosslessCodec", () => {
-    expect(library).toContain("isLosslessCodec(t.codec)");
+    // Format efektif (ekstensi dulu, codec fallback) — definisi yang
+    // sama dengan SQL semua tab.
+    expect(library).toContain(
+      "isLosslessCodec(getSongFormat(t.filename, t.codec))",
+    );
     expect(library).not.toContain(
       'const losslessCodecs = ["FLAC", "ALAC", "WAV", "AIFF", "APE", "DSD"]',
     );

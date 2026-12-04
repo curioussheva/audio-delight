@@ -1,7 +1,6 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { shallow } from "zustand/shallow";
 import { useLibraryStore } from "@/features/library/store/libraryStore";
-import { selectFavorites } from "@/features/library/store/selectors";
 import { Song } from "@/shared/types/audio";
 
 /**
@@ -11,18 +10,19 @@ import { Song } from "@/shared/types/audio";
  * `favorites` terpisah (via FavoritesService), sementara Song Detail
  * menulis flag memori `libraryStore.toggleFavorite` — dua sumber
  * kebenaran yang tidak pernah sinkron. Sekarang hook ini TIDAK punya
- * state favorit sendiri: ia membaca cermin store (`libraryStore.tracks`,
- * yang dimuat dari kolom songs.isFavorite di DB) dan toggle-nya
- * mendelegasikan ke `libraryStore.toggleFavorite` (yang menulis DB lewat
- * LibraryScanner.toggleFavorite, penulis tunggal). Semua pembaca —
- * tab Songs, Song Detail, detail view, player — melihat nilai yang sama.
+ * state favorit sendiri: ia membaca cermin store yang dibangun dari
+ * DB SELURUHNYA (favoriteIdSet + favoriteSongs via
+ * syncFavoritesFromDb — bukan subset halaman tracks termuat) dan
+ * toggle-nya mendelegasikan ke `libraryStore.toggleFavorite` (yang
+ * menulis DB lewat LibraryScanner.toggleFavorite, penulis tunggal).
+ * Semua pembaca — tab Songs, Song Detail, detail view, player —
+ * melihat nilai yang sama, termasuk favorit di luar halaman pertama.
  */
 export const useFavorites = () => {
   // FAV-1: isFavorite = Set.has(id) O(1) — Set `favoriteIdSet` di
-  // store adalah cermin dari tracks.isFavorite (satu sumber kebenaran
-  // tetap tracks; Set dirawat di setTracks/toggleFavorite/updateTrack/
-  // clearLibrary). Dulu tiap isFavorite() memindai array favoriteIds
-  // O(n) — tiap baris daftar memindai seluruh favorit tiap render.
+  // store adalah cermin DB seluruhnya (syncFavoritesFromDb +
+  // toggleFavorite; halaman tracks baru tidak mengecilkan Set).
+  // Dulu tiap isFavorite() memindai array favoriteIds O(n).
   const favoriteIdSet = useLibraryStore((state) => state.favoriteIdSet);
   // Per-node render (2026-11-22): dulu hook ini melanggan SELURUH array
   // `tracks` + useMemo di atasnya — update track mana pun (enrichment,
@@ -37,9 +37,19 @@ export const useFavorites = () => {
     shallow,
   );
   const favoriteSongs = useLibraryStore(
-    (state) => selectFavorites(state.tracks) as Song[],
+    (state) => state.favoriteSongs as unknown as Song[],
     shallow,
   );
+  const syncFavoritesFromDb = useLibraryStore(
+    (state) => state.syncFavoritesFromDb,
+  );
+  // Sinkronkan cermin favorit dari DB saat pemakai pertama mount
+  // (mis. layar Playlist/Player sebelum tab Library memuat halaman).
+  // Query id sinkron + lagu async di store; mount berikutnya murah
+  // dan idempoten (Set sama = instans dipertahankan).
+  useEffect(() => {
+    syncFavoritesFromDb();
+  }, [syncFavoritesFromDb]);
   const toggleFavoriteStore = useLibraryStore(
     (state) => state.toggleFavorite,
   );
@@ -47,10 +57,8 @@ export const useFavorites = () => {
   const toggleFavorite = useCallback(
     async (songId: string): Promise<boolean> => {
       toggleFavoriteStore(songId);
-      return (
-        useLibraryStore.getState().tracks.find((t) => t.id === songId)
-          ?.isFavorite ?? false
-      );
+      // Dari Set DB-wide — lagu di luar halaman tracks tetap benar.
+      return useLibraryStore.getState().favoriteIdSet.has(songId);
     },
     [toggleFavoriteStore],
   );
@@ -66,9 +74,9 @@ export const useFavorites = () => {
     loading: false,
     toggleFavorite,
     isFavorite,
-    // Tidak ada lagi yang perlu di-refresh: store adalah cermin DB dan
-    // setiap toggle menulis DB + store sekaligus. Disediakan supaya
-    // pemanggil lama (refresh setelah scan) tidak pecah.
-    refresh: async () => {},
+    // Refresh = baca ulang cermin favorit dari DB (sesudah scan dll).
+    refresh: async () => {
+      syncFavoritesFromDb(true);
+    },
   };
 };

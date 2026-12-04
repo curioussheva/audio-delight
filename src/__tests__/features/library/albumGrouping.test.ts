@@ -102,6 +102,25 @@ describe("getGroupedAlbums — kompilasi satu tile", () => {
     expect(albums.length).toBe(2);
   });
 
+  it("kosong/spasi -> Unknown Album/Artist; spasi tepi dibuang", () => {
+    expect(
+      getAlbumKey(track({ albumId: 0, album: "  ", artist: " ", albumArtist: " " })),
+    ).toBe("name:Unknown Album__Unknown Artist");
+    expect(
+      getAlbumKey(track({ albumId: 0, album: "  Album  ", artist: "  Solo ", albumArtist: undefined })),
+    ).toBe("name:Album__Solo");
+    const albums = getGroupedAlbums([
+      track({ albumId: 0, album: "", artist: "", albumArtist: undefined }),
+      track({ albumId: 0, album: " ", artist: "  ", albumArtist: undefined }),
+    ]);
+    expect(albums).toHaveLength(1);
+    expect(albums[0]).toMatchObject({
+      name: "Unknown Album",
+      artist: "Unknown Artist",
+      count: 2,
+    });
+  });
+
   it("kosong -> []", () => {
     expect(getGroupedAlbums([])).toEqual([]);
   });

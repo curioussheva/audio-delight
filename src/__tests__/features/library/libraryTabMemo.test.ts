@@ -95,7 +95,9 @@ describe("props tab dari library.tsx — stabil untuk komparator default memo", 
 
   it("daftar + turunan di-useMemo, callback di-useCallback", () => {
     expect(library).toContain("const filteredSource = useMemo(");
-    expect(library).toContain("const artists = useMemo(");
+    // Grouping tidak lagi turunan useMemo layar — summary SQL di
+    // komponen tab masing-masing.
+    expect(library).not.toContain("const artists = useMemo(");
     expect(hook).toContain("const playlistItems: PlaylistItem[] = useMemo(");
     expect(library).toContain("const handleSongPress = useCallback(");
     expect(hook).toContain("const handlePlaylistPress = useCallback(");
@@ -105,7 +107,9 @@ describe("props tab dari library.tsx — stabil untuk komparator default memo", 
   });
 
   it("tab menerima array memo + primitif + callback stabil (bukan inline)", () => {
-    expect(library).toContain("tracks={filteredSource}");
+    // Tab grouping menerima search/filter primitif, bukan array tracks.
+    expect(library).not.toContain("tracks={filteredSource}");
+    expect(library).toContain("searchQuery={debouncedSearchQuery}");
     expect(library).toContain("currentTrackId={currentSongId}");
     expect(library).toContain("onSongPress={handleSongPress}");
     expect(library).toContain("onToggleFavorite={toggleFavorite}");

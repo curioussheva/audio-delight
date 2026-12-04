@@ -39,11 +39,7 @@ import { noteFlingStart, noteFlingEnd } from "@/features/library/api/flingDiag";
 import { useFavorites } from "@/features/favorites/hooks/useFavorites";
 import { useLibraryStore } from "@/features/library/store/libraryStore";
 import type { MediaTrack } from "@/features/library/store/libraryStore";
-import {
-  selectArtists,
-  selectGenres,
-  selectLibraryStats,
-} from "@/features/library/store/selectors";
+import { selectLibraryStats } from "@/features/library/store/selectors";
 
 // Scan System
 import {
@@ -93,7 +89,8 @@ import {
   usePlaylistTab,
   isReadOnlyPlaylistId,
 } from "@/features/library/hooks/usePlaylistTab";
-import { isLosslessCodec } from "@/shared/utils/audioQuality";
+import { isHiRes, isLosslessCodec } from "@/shared/utils/audioQuality";
+import { getSongFormat } from "@/features/library/services/songFileFilter";
 import type { Song } from "@/shared/types/audio";
 import {
   FLOATING_PLAYER_CLEARANCE,
@@ -220,13 +217,41 @@ const LibraryHeader = memo(function LibraryHeader({
 
   const tracks = useLibraryStore((st) => st.tracks);
   const isEnriching = useLibraryStore((st) => st.isEnriching);
-  // SEL-1: stats dihitung dari tracks ter-debounce 2 dtk selama
-  // enrichment — tiap updateTrack (satu lagu) tidak lagi memicu
-  // recompute O(n) selectLibraryStats + render header; flush langsung
-  // saat enrichment selesai. (Hitungan header boleh tertinggal ≤2 dtk
-  // selama enrichment; daftar lagu utama tetap live.)
+  // SEL-1: sinyal refresh ter-debounce 2 dtk selama enrichment —
+  // tiap updateTrack tidak memicu query stats berulang; flush
+  // langsung saat enrichment selesai.
   const debouncedTracks = useDebouncedValue(tracks, 2000, isEnriching);
-  const stats = useMemo(() => selectLibraryStats(debouncedTracks), [debouncedTracks]);
+  // Header stats dari SELURUH DB (getLibraryStats), bukan halaman
+  // tracks termuat — "1000 tracks" pada library 1915 lagu adalah
+  // bug subset lama. Fallback halaman termuat hanya sebelum query
+  // pertama selesai / bila query gagal (stats nol tidak menimpa).
+  const fallbackStats = useMemo(
+    () => selectLibraryStats(debouncedTracks),
+    [debouncedTracks],
+  );
+  const [dbStats, setDbStats] = useState<{
+    totalTracks: number;
+    artistsCount: number;
+  } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    LibraryScanner.getLibraryStats()
+      .then((row) => {
+        if (cancelled) return;
+        if (row.totalSongs === 0 && debouncedTracks.length > 0) return;
+        setDbStats({
+          totalTracks: row.totalSongs,
+          artistsCount: row.artistsCount,
+        });
+      })
+      .catch(() => {
+        // Fallback halaman termuat tetap tampil.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedTracks]);
+  const stats = dbStats ?? fallbackStats;
   const { isManualScanning, isAutoScanning } = useScanFlags();
   const isScanning = isManualScanning || isAutoScanning;
   const { totalTracks = 0, artistsCount = 0 } = stats || {};
@@ -460,15 +485,19 @@ export default function LibraryScreen() {
 
   // ── UI States ──────────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState("");
-  // LIB-52: pencarian tab Library lewat SQL (bukan filter klien di
-  // atas halaman termuat) — pola yang sama dengan layar Search:
-  // debounce 250 ms + query getLibrarySongs({ searchQuery, limit: 200 })
-  // ke state lokal, terpisah dari store.tracks.
+  // LIB-52: pencarian tab Songs lewat SQL (bukan filter klien di
+  // atas halaman termuat): debounce 250 ms + query getLibrarySongs
+  // halaman 200 + pagination ke state lokal, terpisah dari
+  // store.tracks. Tab grouping query summary SQL sendiri.
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [sqlSearchResults, setSqlSearchResults] = useState<
     MediaTrack[] | null
   >(null);
   const [sqlSearching, setSqlSearching] = useState(false);
+  const [sqlSearchHasMore, setSqlSearchHasMore] = useState(false);
+  // Kunci query hasil SQL terakhir — hasil filter/search lama tidak
+  // tampil sesudah query berubah (filter klien sementara yang tampil).
+  const [sqlSearchKey, setSqlSearchKey] = useState<string | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   // U-P1-30: state pengendali EnrichMetadataModal (dulu tidak ada — tombol
@@ -537,46 +566,60 @@ export default function LibraryScreen() {
   // ── CORE LOGIC: Reactive Filtering ─────────────────────────────────────────
   const filteredSource = useMemo(() => {
     // LIB-52: saat mencari dan hasil SQL sudah ada, pakai hasil SQL
-    // (seluruh library, cap 200) — bukan filter klien di atas halaman
-    // termuat. Selama debounce/query berjalan, pakai filter klien
-    // sementara supaya daftar tidak berkedip kosong tiap ketikan.
+    // (seluruh library, ter-pagination) — bukan filter klien di atas
+    // halaman termuat. Selama debounce/query berjalan, pakai filter
+    // klien sementara supaya daftar tidak berkedip kosong.
+    const sqlKey = `${debouncedSearchQuery}|${filterType}`;
     if (
-      searchQuery.trim() &&
-      debouncedSearchQuery &&
-      sqlSearchResults !== null
+      ((searchQuery.trim() && debouncedSearchQuery) ||
+        filterType !== "all") &&
+      sqlSearchResults !== null &&
+      sqlSearchKey === sqlKey
     ) {
       return sqlSearchResults;
     }
 
     let source = tracks ?? [];
 
-    // Apply search filter
+    // Filter klien sementara (selama debounce/query SQL): definisi
+    // yang sama dengan SQL — multi-term lintas title/artist/album/
+    // albumArtist/folder/codec/genre/filename/format, nama kosong
+    // terbaca sebagai label Unknown-nya.
     if (searchQuery.trim()) {
-      const terms = searchQuery.toLowerCase().split(" ").filter(Boolean);
-      source = source.filter((t) =>
-        terms.every(
-          (term) =>
-            t.title?.toLowerCase().includes(term) ||
-            t.artist?.toLowerCase().includes(term) ||
-            t.album?.toLowerCase().includes(term) ||
-            t.folder?.toLowerCase().includes(term) ||
-            t.codec?.toLowerCase().includes(term) ||
-            t.genre?.toLowerCase().includes(term),
-        ),
-      );
+      const terms = searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
+      source = source.filter((t) => {
+        const fields = [
+          t.title,
+          t.artist?.trim() || "Unknown Artist",
+          t.album?.trim() || "Unknown Album",
+          t.albumArtist,
+          t.folder?.trim() || "Music",
+          t.codec,
+          t.genre?.trim() || "Unknown Genre",
+          t.filename,
+          getSongFormat(t.filename, t.codec) ?? undefined,
+        ].map((f) => (f ?? "").toLowerCase());
+        return terms.every((term) =>
+          fields.some((f) => f.includes(term)),
+        );
+      });
     }
 
-    // Apply quality filter
+    // Kualitas dari format efektif (ekstensi dulu, codec fallback) —
+    // definisi yang sama dengan SQL semua tab. File .flac dengan
+    // codec kosong masuk Lossless; M4A tidak diklaim lossless.
     if (filterType === "lossless") {
-      // LIB-54: pakai isLosslessCodec kanonik (10 codec, incl. DFF) —
-      // larik lokal dulu hanya 6 codec, jadi DFF/DSF/WAVPACK/TTA
-      // terbuang dari filter "Lossless Only". Catatan jujur: yang
-      // benar-benar terperbaiki hanya DFF — WAVPACK/TTA salah
-      // klasifikasi di Kotlin sebagai "MP3", jadi codec-nya di DB
-      // tetap "MP3" dan isLosslessCodec tetap menolaknya.
-      source = source.filter((t) => isLosslessCodec(t.codec));
+      source = source.filter((t) =>
+        isLosslessCodec(getSongFormat(t.filename, t.codec)),
+      );
     } else if (filterType === "hi-res") {
-      source = source.filter((t) => t.isHiRes === true);
+      source = source.filter((t) =>
+        isHiRes({
+          codec: getSongFormat(t.filename, t.codec) ?? undefined,
+          sampleRate: t.sampleRate,
+          bitDepth: t.bitDepth,
+        }),
+      );
     }
 
     return source;
@@ -586,6 +629,7 @@ export default function LibraryScreen() {
     filterType,
     debouncedSearchQuery,
     sqlSearchResults,
+    sqlSearchKey,
   ]);
 
   // LIB-52: debounce 250 ms — tiap ketikan tidak memicu query SQL.
@@ -597,12 +641,20 @@ export default function LibraryScreen() {
     return () => clearTimeout(t);
   }, [searchQuery]);
 
-  // LIB-52: pencarian SQL atas SELURUH library (cap 200) — sama
-  // seperti layar Search. Kualitas ikut difilter di SQL supaya
-  // hasilnya konsisten dengan chip Lossless/Hi-Res.
+  // LIB-52: search/filter SQL tab Songs atas SELURUH library,
+  // halaman 200 lagu + pagination (onEndReached memuat halaman
+  // berikut) — hasil search/filter tidak terpotong diam-diam di 200
+  // maupun subset halaman termuat. Tab grouping tidak memakai hasil
+  // ini: query summary SQL mereka menerima search/filter langsung
+  // tanpa cap lagu.
   useEffect(() => {
-    if (!debouncedSearchQuery) {
+    if (
+      (!debouncedSearchQuery && filterType === "all") ||
+      activeTab !== "song"
+    ) {
       setSqlSearchResults(null);
+      setSqlSearchKey(null);
+      setSqlSearchHasMore(false);
       setSqlSearching(false);
       return;
     }
@@ -622,6 +674,8 @@ export default function LibraryScreen() {
       .then((rows) => {
         if (cancelled) return;
         setSqlSearchResults(rows as unknown as MediaTrack[]);
+        setSqlSearchKey(`${debouncedSearchQuery}|${filterType}`);
+        setSqlSearchHasMore(rows.length === 200);
         setSqlSearching(false);
       })
       .catch((e) => {
@@ -630,38 +684,73 @@ export default function LibraryScreen() {
         // bukan daftar kosong.
         console.error("[Library] Pencarian SQL gagal:", e);
         setSqlSearchResults(null);
+        setSqlSearchKey(null);
         setSqlSearching(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearchQuery, filterType]);
+  }, [debouncedSearchQuery, filterType, activeTab]);
 
-  // Tab data — SEL-1: tiap grouping hanya dihitung untuk tab aktifnya
-  // (tab lain mendapat array kosong); dulu keempat grouping O(n)
-  // dihitung ulang tiap filteredSource berubah, walau tabnya tidak
-  // tampil. Sumbernya filteredSource ter-debounce 2 dtk selama
-  // enrichment (daftar lagu utama di bawah tetap live).
-  const isEnriching = useLibraryStore((s) => s.isEnriching);
-  const debouncedFilteredSource = useDebouncedValue(
-    filteredSource,
-    2000,
-    isEnriching,
-  );
-  const artists = useMemo(
-    () =>
-      activeTab === "artist"
-        ? selectArtists(debouncedFilteredSource)
-        : [],
-    [activeTab, debouncedFilteredSource],
-  );
-  const genres = useMemo(
-    () =>
-      activeTab === "genre" ? selectGenres(debouncedFilteredSource) : [],
-    [activeTab, debouncedFilteredSource],
-  );
+  // Halaman berikut hasil search Songs (offset = hasil termuat).
+  // Guard race: halaman query lama tidak menempel ke hasil query baru.
+  const sqlQueryKeyRef = useRef(`${debouncedSearchQuery}|${filterType}`);
+  sqlQueryKeyRef.current = `${debouncedSearchQuery}|${filterType}`;
+  const loadMoreSearch = useCallback(() => {
+    if (
+      (!debouncedSearchQuery && filterType === "all") ||
+      !sqlSearchHasMore ||
+      sqlSearching ||
+      sqlSearchResults === null
+    ) {
+      return;
+    }
+    const queryAtStart = debouncedSearchQuery;
+    const keyAtStart = `${debouncedSearchQuery}|${filterType}`;
+    setSqlSearching(true);
+    LibraryScanner.getLibrarySongs({
+      searchQuery: queryAtStart,
+      searchField: "all",
+      filterBy:
+        filterType === "lossless"
+          ? "lossless"
+          : filterType === "hi-res"
+            ? "hi-res"
+            : "all",
+      limit: 200,
+      offset: sqlSearchResults.length,
+    })
+      .then((rows) => {
+        if (sqlQueryKeyRef.current !== keyAtStart) return;
+        setSqlSearchResults((prev) => {
+          if (prev === null) return prev;
+          const seen = new Set(prev.map((t) => t.id));
+          return [
+            ...prev,
+            ...(rows as unknown as MediaTrack[]).filter(
+              (t) => !seen.has(t.id),
+            ),
+          ];
+        });
+        setSqlSearchHasMore(rows.length === 200);
+        setSqlSearching(false);
+      })
+      .catch((e) => {
+        console.error("[Library] Pencarian SQL gagal:", e);
+        setSqlSearchHasMore(false);
+        setSqlSearching(false);
+      });
+  }, [
+    debouncedSearchQuery,
+    sqlSearchHasMore,
+    sqlSearching,
+    sqlSearchResults,
+    filterType,
+  ]);
 
-
+  // Tab grouping (Albums/Artists/Genres/Folders/Formats) membaca
+  // summary SQL seluruh DB sendiri-sendiri — layar hanya meneruskan
+  // search ter-debounce + filter (pola Folder/Formats).
 
   // ── CORE LOGIC: Reactive Filtering + URI Safety ───────────────────────────
   // U-P2-03: dulu ada memo `validSongs` yang mem-filter filteredSource
@@ -852,11 +941,14 @@ export default function LibraryScreen() {
         scrollSongsToIndex(exact);
         return;
       }
-      // Huruf belum ada di halaman termuat — mungkin di ekor (daftar
-      // termuat 1000 dulu). Muat halaman berikut, lalu coba lagi.
-      if (hasMore) {
+      // Huruf belum ada di halaman termuat — mungkin di ekor. Muat
+      // halaman berikut (search/filter SQL atau Songs biasa), lalu
+      // coba lagi.
+      const sqlMode = Boolean(debouncedSearchQuery) || filterType !== "all";
+      if (sqlMode ? sqlSearchHasMore : hasMore) {
         setPendingLetter(letter);
-        void loadMore();
+        if (sqlMode) loadMoreSearch();
+        else void loadMore();
         return;
       }
       // Sudah termuat semua dan huruf memang tidak ada → clamp ke huruf
@@ -864,7 +956,16 @@ export default function LibraryScreen() {
       const nearest = resolveLetterTarget(songsIndex, letter);
       if (nearest !== null) scrollSongsToIndex(nearest);
     },
-    [songsIndex, hasMore, loadMore, scrollSongsToIndex],
+    [
+      songsIndex,
+      hasMore,
+      loadMore,
+      scrollSongsToIndex,
+      debouncedSearchQuery,
+      filterType,
+      sqlSearchHasMore,
+      loadMoreSearch,
+    ],
   );
 
   // Retry huruf tertunda sesudah loadMore menambah daftar.
@@ -876,14 +977,26 @@ export default function LibraryScreen() {
       scrollSongsToIndex(exact);
       return;
     }
-    if (hasMore) {
-      void loadMore();
+    const sqlMode = Boolean(debouncedSearchQuery) || filterType !== "all";
+    if (sqlMode ? sqlSearchHasMore : hasMore) {
+      if (sqlMode) loadMoreSearch();
+      else void loadMore();
       return;
     }
     const nearest = resolveLetterTarget(songsIndex, pendingLetter);
     setPendingLetter(null);
     if (nearest !== null) scrollSongsToIndex(nearest);
-  }, [songsIndex, pendingLetter, hasMore, loadMore, scrollSongsToIndex]);
+  }, [
+    songsIndex,
+    pendingLetter,
+    hasMore,
+    loadMore,
+    scrollSongsToIndex,
+    debouncedSearchQuery,
+    filterType,
+    sqlSearchHasMore,
+    loadMoreSearch,
+  ]);
 
   // ── Render Helpers ─────────────────────────────────────────────────────────
   // Header DULU fungsi polos di sini (renderHeader) — pindah ke
@@ -907,7 +1020,10 @@ export default function LibraryScreen() {
       );
     }
 
-    if (loading && tracks.length === 0) {
+    // Loading/galat/empty halaman Songs hanya menggerbang tab Songs:
+    // tab grouping + playlist membaca DB sendiri dan tetap tampil
+    // walau halaman tracks kosong/gagal.
+    if (activeTab === "song" && loading && tracks.length === 0) {
       return (
         <View style={s.center}>
           {/* U-P2-53: pola loading bersama. */}
@@ -918,7 +1034,7 @@ export default function LibraryScreen() {
 
     // U-P1-39: gagal muat tampil jujur + bisa coba lagi — dulu hanya
     // console.error dan layar jatuh ke EmptyLibrary seolah tidak ada lagu.
-    if (libraryError && tracks.length === 0) {
+    if (activeTab === "song" && libraryError && tracks.length === 0) {
       return (
         <View style={s.center}>
           {/* Fase 3 Library: keadaan galat bersama (ErrorState),
@@ -933,10 +1049,12 @@ export default function LibraryScreen() {
       );
     }
 
-    // LIB-52: jangan berkedip "No results" selama query SQL masih
-    // berjalan — selama itu daftar memakai filter klien sementara.
+    // "No results" hanya tab Songs — tab grouping punya empty state
+    // sendiri dari query SQL mereka (dulu Formats terhalang guard ini
+    // walau query Formats sendiri menemukan hasil via filename/format).
+    // Jangan berkedip selama query SQL masih berjalan.
     if (
-      activeTab !== "folder" &&
+      activeTab === "song" &&
       filteredSource.length === 0 &&
       searchQuery.length > 0 &&
       !sqlSearching
@@ -961,7 +1079,7 @@ export default function LibraryScreen() {
       );
     }
 
-    if (tracks.length === 0) {
+    if (activeTab === "song" && tracks.length === 0) {
       return (
         // Batas 2 animasi notif: EmptyLibrary hanya terima flag scan —
         // statusnya statis ("Memindai library…"); angka progres hidup
@@ -993,12 +1111,17 @@ export default function LibraryScreen() {
             // N2: library terpotong diam-diam di 1000 lagu — `loadMore`
             // dulu tidak pernah dipanggil siapa pun. Tab Songs kini
             // memuat halaman berikut saat mendekati ujung daftar.
-            // Tab lain (album/artis/...) membaca filteredSource yang
-            // sama, jadi ikut membesar tanpa onEndReached sendiri.
+            // Tab grouping membaca SQL seluruh DB sendiri, tidak
+            // bergantung pagination ini. Saat search aktif,
+            // onEndReached memuat halaman hasil search berikutnya.
             // Guard di loadMore (hasMore / loading / promise in-flight)
             // menahan pemanggilan ganda; habisnya halaman ditandai
             // hasMore=false saat satu halaman kembali < limit.
-            onEndReached={loadMore}
+            onEndReached={
+              debouncedSearchQuery || filterType !== "all"
+                ? loadMoreSearch
+                : loadMore
+            }
             onEndReachedThreshold={0.5}
             // [FLING] diagnostik sementara (drawDistance 100): satu
             // baris per fling (mulai/selesai momentum), bukan per scroll.
@@ -1013,32 +1136,33 @@ export default function LibraryScreen() {
       case "album":
         return (
           <AlbumGrid
-            tracks={filteredSource}
+            searchQuery={debouncedSearchQuery}
+            filterType={filterType}
             currentTrackId={currentSongId}
-            onSongPress={handleSongPress} // Pakai bridge
+            favoriteIds={favoriteIdSet}
+            onSongPress={handleSongPress}
             onToggleFavorite={toggleFavorite}
-            isFavorite={isFavorite}
           />
         );
       case "artist":
-  return (
-    <ArtistList
-      artists={artists}           // <--- ADD THIS (Fixes TS2741)
-      tracks={filteredSource}
-      currentTrackId={currentSongId}
-      favoriteIds={favoriteIdSet}
-      onSongPress={handleSongPress}
-      onToggleFavorite={toggleFavorite}
-    />
-  );
+        return (
+          <ArtistList
+            searchQuery={debouncedSearchQuery}
+            filterType={filterType}
+            currentTrackId={currentSongId}
+            favoriteIds={favoriteIdSet}
+            onSongPress={handleSongPress}
+            onToggleFavorite={toggleFavorite}
+          />
+        );
       case "genre":
         return (
           <GenreList
-            genres={genres}
-            tracks={filteredSource}
+            searchQuery={debouncedSearchQuery}
+            filterType={filterType}
             currentTrackId={currentSongId}
             favoriteIds={favoriteIdSet}
-            onSongPress={handleSongPress} // Pakai bridge
+            onSongPress={handleSongPress}
             onToggleFavorite={toggleFavorite}
           />
         );
