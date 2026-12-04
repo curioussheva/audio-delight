@@ -270,6 +270,16 @@ export const useConvolverStore = create<ConvolverStore>()(
 
       setConvolverEnabled: async (enabled: boolean) => {
         set({ isConvolverEnabled: enabled });
+        if (enabled) {
+          // Toggle ON harus memastikan IR tersimpan benar-benar ada
+          // di native sebelum flag didorong. Dulu toggle hanya
+          // mendorong flag: bila native sudah lupa IR (engine/session
+          // dibuat ulang, applyAll ter-gate EQ mati, dsb.) convolver
+          // menyala tapi inert (ir=none taps=0 — logcat DSP
+          // 2026-12-04, toggle 15x tanpa efek). preload no-op bila
+          // IR yang sama sudah dimuat (EQ-20) atau belum ada IR.
+          await get().preloadConvolverIr();
+        }
         // EQ-17: satu helper pushDsp — tanpa createAudioSession
         // sendiri per perubahan (dulu 2 janji async: sesi + setter).
         await pushDsp("Convolver", (sessionId) =>

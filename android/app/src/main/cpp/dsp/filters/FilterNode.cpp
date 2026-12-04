@@ -12,6 +12,9 @@ void FilterNode::prepare(int sampleRate, int) {
     mHighPassR.prepare(rate);
     mLowPassL.prepare(rate);
     mLowPassR.prepare(rate);
+    // Koefisien tergantung laju: cache desain lama tidak berlaku.
+    mDesignedHighPassHz = -1.0f;
+    mDesignedLowPassHz = -1.0f;
     reset();
     mHighPassAmount = 0.0f;
     mLowPassAmount = 0.0f;
@@ -34,10 +37,20 @@ void FilterNode::reset() {
 }
 
 void FilterNode::updateCoefficients() {
-    mHighPassL.setCutoff(mCurrentHighPassHz);
-    mHighPassR.setCutoff(mCurrentHighPassHz);
-    mLowPassL.setCutoff(mCurrentLowPassHz);
-    mLowPassR.setCutoff(mCurrentLowPassHz);
+    // R3-OPT-2: jangan desain ulang biquad (sin/cos) bila cutoff
+    // current sudah sama dengan yang terakhir didesain. Dulu
+    // process() memanggil ini tiap subblok 32 sampel selamanya
+    // karena current mendekati target asimtotik tanpa snap.
+    if (mCurrentHighPassHz != mDesignedHighPassHz) {
+        mHighPassL.setCutoff(mCurrentHighPassHz);
+        mHighPassR.setCutoff(mCurrentHighPassHz);
+        mDesignedHighPassHz = mCurrentHighPassHz;
+    }
+    if (mCurrentLowPassHz != mDesignedLowPassHz) {
+        mLowPassL.setCutoff(mCurrentLowPassHz);
+        mLowPassR.setCutoff(mCurrentLowPassHz);
+        mDesignedLowPassHz = mCurrentLowPassHz;
+    }
 }
 
 void FilterNode::applyConfig(const DSPConfig& config) {
@@ -75,15 +88,28 @@ void FilterNode::process(float* left, float* right, int frames) {
     int offset = 0;
     while (offset < frames) {
         const int n = std::min(kSubBlock, frames - offset);
-        if (highTarget > 0.0f) {
+        // R3-OPT-2: haluskan hanya selagi current != target, lalu
+        // snap persis di dalam epsilon relatif — sesudah settle
+        // tidak ada lagi exp/log + redesign per subblok.
+        if (highTarget > 0.0f &&
+            mCurrentHighPassHz != mTargetHighPassHz) {
             const float ratio = mTargetHighPassHz /
                 std::max(1.0f, mCurrentHighPassHz);
             mCurrentHighPassHz *= std::exp(std::log(ratio) * 0.08f);
+            if (std::fabs(mCurrentHighPassHz - mTargetHighPassHz) <=
+                std::max(0.01f, mTargetHighPassHz * 1e-4f)) {
+                mCurrentHighPassHz = mTargetHighPassHz;
+            }
         }
-        if (lowTarget > 0.0f) {
+        if (lowTarget > 0.0f &&
+            mCurrentLowPassHz != mTargetLowPassHz) {
             const float ratio = mTargetLowPassHz /
                 std::max(1.0f, mCurrentLowPassHz);
             mCurrentLowPassHz *= std::exp(std::log(ratio) * 0.08f);
+            if (std::fabs(mCurrentLowPassHz - mTargetLowPassHz) <=
+                std::max(0.01f, mTargetLowPassHz * 1e-4f)) {
+                mCurrentLowPassHz = mTargetLowPassHz;
+            }
         }
         updateCoefficients();
 

@@ -43,6 +43,10 @@ class MediaSessionManager(private val service: PlaybackService) {
     private var lastRepeatMode: Int = 0
     private var lastShuffle: Boolean = false
     private var lastArtwork: android.graphics.Bitmap? = null
+    // URI artwork terakhir yang diminta updateMetadata — widget hanya
+    // membuang artwork lama bila URI ini berganti, bukan tiap
+    // play/pause atau publish ulang metadata yang sama.
+    private var lastArtworkUri: String? = null
 
     // Turunan 256px dari lastArtwork untuk setLargeIcon notifikasi — dibuat
     // sekali saat artwork selesai di-decode, bukan di-scale ulang tiap
@@ -191,6 +195,7 @@ class MediaSessionManager(private val service: PlaybackService) {
         isPlaying: Boolean = lastIsPlaying,
         artwork: android.graphics.Bitmap? = null,
         artworkChanged: Boolean = false,
+        artworkCleared: Boolean = false,
     ) {
         try {
             // Posisi terkuantisasi ke detik penuh: watcher JS menembak
@@ -211,6 +216,7 @@ class MediaSessionManager(private val service: PlaybackService) {
                 ),
                 artwork,
                 artworkChanged,
+                artworkCleared,
             )
         } catch (e: Exception) {
             android.util.Log.w("MediaSessionManager", "publishWidgetState: ${e.message}")
@@ -398,9 +404,13 @@ class MediaSessionManager(private val service: PlaybackService) {
         }
 
         refreshNotification()
-        // Track baru: artwork lama dibuang store (publish tanpa artwork
-        // baru); artwork track ini menyusul dari loadArtwork().
-        publishWidgetState()
+        // URI artwork berganti: artwork lama dibuang store supaya
+        // cover track sebelumnya tidak tampil; artwork track ini
+        // menyusul dari loadArtwork(). Metadata yang sama dipublish
+        // ulang (JS + notifyQueueChanged) tidak membuang apa pun.
+        val artworkUriChanged = artworkUri != lastArtworkUri
+        lastArtworkUri = artworkUri
+        publishWidgetState(artworkCleared = artworkUriChanged)
     }
 
     // 🔥 NEW: update playback state (playing/paused, posisi) untuk slider lock screen

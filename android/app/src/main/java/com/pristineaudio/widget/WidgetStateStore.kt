@@ -68,8 +68,12 @@ object WidgetStateStore {
     // sering (updatePlaybackState ~1/detik) tidak membanjiri launcher
     // dengan IPC.
     //
-    // Kalau state berubah (mis. ganti track) tanpa artwork baru, artwork
-    // lama dibuang supaya widget tidak menampilkan cover lagu sebelumnya.
+    // Artwork lama HANYA dibuang bila pemanggil eksplisit meminta
+    // (artworkCleared: URI artwork track berganti — lihat
+    // MediaSessionManager.updateMetadata). Dulu identitas berubah
+    // tanpa artwork baru ikut membuang artwork, padahal identitas
+    // mencakup isPlaying: tiap pause/play artwork widget hilang dan
+    // baru kembali sesudah decode berikutnya.
     //
     // Posisi: berubah tiap detik saat lagu jalan — update cache memori +
     // gambar ulang, tapi TIDAK dipersist dan TIDAK membuang artwork.
@@ -78,16 +82,21 @@ object WidgetStateStore {
         state: WidgetPlaybackState,
         artwork: Bitmap?,
         artworkChanged: Boolean,
+        artworkCleared: Boolean = false,
     ) {
         val changed = synchronized(lock) {
             val stateChanged = widgetStateChanged(cachedState, state)
-            if (!stateChanged && !artworkChanged) return@synchronized false
+            val clearPending = artworkCleared && !artworkChanged &&
+                (cachedArtwork != null || cachedArtworkLarge != null)
+            if (!stateChanged && !artworkChanged && !clearPending) {
+                return@synchronized false
+            }
             if (widgetIdentityChanged(cachedState, state)) {
                 cachedState = state
                 persistState(context, state)
                 if (artworkChanged) {
                     replaceArtwork(context, artwork)
-                } else {
+                } else if (artworkCleared) {
                     clearArtwork(context)
                 }
             } else if (artworkChanged) {
@@ -96,8 +105,11 @@ object WidgetStateStore {
                 replaceArtwork(context, artwork)
             } else {
                 // Hanya posisi yang bergerak: perbarui cache, tanpa
-                // persist dan tanpa menyentuh artwork.
+                // persist. Artwork hanya dibuang bila diminta eksplisit.
                 cachedState = state
+                if (artworkCleared) {
+                    clearArtwork(context)
+                }
             }
             true
         }

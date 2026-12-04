@@ -250,4 +250,17 @@ describe("analyzer node render", () => {
       );
     }
   });
+
+  test("satu canvas aktif: grafik EQ ikut gate fokus + foreground", () => {
+    // Tab Equalizer tetap mount saat Player/Analyzer tampil; tanpa
+    // gate ini Canvas grafik EQ hidup bersamaan dengan canvas
+    // visualizer (dua surface Skia, satu tak terlihat).
+    const graph = read("../../../features/equalizer/components/Graph.tsx");
+    expect(graph).toContain("const isFocused = useIsFocused();");
+    expect(graph).toContain("if (!isFocused || !appActive) {");
+    expect(graph).toContain("{readyToDraw && (");
+    expect(graph).toContain(
+      "const raf = requestAnimationFrame(() => setReadyToDraw(true));",
+    );
+  });
 });

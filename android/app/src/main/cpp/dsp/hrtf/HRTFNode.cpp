@@ -64,6 +64,14 @@ void HRTFNode::prepare(
     mTmpRL.assign(static_cast<size_t>(mMaxFrames), 0.0f);
     mTmpRR.assign(static_cast<size_t>(mMaxFrames), 0.0f);
 
+    // Siapkan convolver DULU (alokasi FIFO/FDL/scratch): loadKernels
+    // kini memakai jalur multi-partisi (publish + install), yang
+    // mengandaikan buffer process() sudah ada.
+    mConvLL.prepare(mSampleRate);
+    mConvLR.prepare(mSampleRate);
+    mConvRL.prepare(mSampleRate);
+    mConvRR.prepare(mSampleRate);
+
     mKernelsReady = loadKernels(mSampleRate);
     resetConvolvers();
 
@@ -106,33 +114,14 @@ void HRTFNode::resetConvolvers() {
 
 bool HRTFNode::loadKernels(int sampleRate) {
 
-    // Trim dilipat ke kernel saat load (bukan per sampel): toggle
-    // HRTF tidak menimbulkan lompatan loudness (trim +0,39 dB,
-    // terukur dari energi HRIR — lihat hrir_kemar_dfc48.h).
-    auto loadOne = [this](
-        const float* kernel,
-        UniformPartitionedConvolver& conv
-    ) {
-        std::vector<float> scaled(
-            kHrirNumTaps,
-            0.0f
-        );
-        for (size_t i = 0; i < kHrirNumTaps; ++i) {
-            scaled[i] = kernel[i] * kHrirTrimGain;
-        }
-        return conv.setKernel(scaled.data(), static_cast<int>(kHrirNumTaps));
-    };
-
-    if (sampleRate == kHrirSampleRateHz) {
-        return loadOne(kHrirLeftSpeakerLeftEar, mConvLL)
-            && loadOne(kHrirLeftSpeakerRightEar, mConvLR)
-            && loadOne(kHrirRightSpeakerLeftEar, mConvRL)
-            && loadOne(kHrirRightSpeakerRightEar, mConvRR);
-    }
-
-    // Laju lain: resample ke laju stream. Panjang hasil harus muat
-    // satu partisi konvolver (<= 256 tap); 96 kHz -> 512 tap tidak
-    // muat -> node inert (passthrough), dicatat di log.
+    // Kernel di-resample ke laju stream lalu dimuat lewat jalur
+    // MULTI-PARTISI UniformPartitionedConvolver (partisi 256 tap):
+    // 96 kHz = 512 tap = 2 partisi, 192 kHz = 1024 tap = 4 partisi.
+    // Jalur satu-partisi lama (setKernel, maks 256 tap) membuat HRTF
+    // inert di stream >48 kHz — terbukti logcat 2026-12-04 (prepare
+    // 96 kHz: "butuh 512 tap (maks 256) — HRTF nonaktif"). Mesin
+    // multi-partisi yang sama sudah dipakai convolver IR; latensi
+    // tetap tepat satu blok (256 sampel) di laju berapa pun.
     const int outLen = static_cast<int>(
         std::llround(
             static_cast<double>(kHrirNumTaps)
@@ -142,13 +131,13 @@ bool HRTFNode::loadKernels(int sampleRate) {
     );
     if (
         outLen < 1
-        || outLen > UniformPartitionedConvolver::kMaxKernelLength
+        || outLen > UniformPartitionedConvolver::kMaxMultiKernelLength
     ) {
         LOGD(
             "loadKernels: rate %d butuh %d tap (maks %d) — HRTF nonaktif",
             sampleRate,
             outLen,
-            UniformPartitionedConvolver::kMaxKernelLength
+            UniformPartitionedConvolver::kMaxMultiKernelLength
         );
         return false;
     }
@@ -166,10 +155,27 @@ bool HRTFNode::loadKernels(int sampleRate) {
         &mConvRR,
     };
 
+    // Skala kernel diskrit antar-laju: kernel konvolusi diskrit
+    // adalah h_d[k] = dt * h(k*dt), jadi pindah laju mengalikan
+    // amplitudo tap dengan dt_out/dt_in = inRate/outRate. Tanpa
+    // faktor ini kernel 96 kHz (tap 2x, nilai sama) memberi gain
+    // wet 2x (+6 dB) dan kernel 44,1 kHz -0,74 dB. Resample sinc
+    // di bawah adalah interpolasi SINYAL (amplitudo terjaga);
+    // faktor dt ini yang menjaga transfer function tetap sama.
+    const float rateScale =
+        static_cast<float>(kHrirSampleRateHz)
+        / static_cast<float>(sampleRate);
+
     std::vector<float> resampled(static_cast<size_t>(outLen), 0.0f);
     std::vector<float> scaled(static_cast<size_t>(outLen), 0.0f);
     for (int k = 0; k < 4; ++k) {
-        if (!resampleKernel(
+        if (sampleRate == kHrirSampleRateHz) {
+            std::copy(
+                sources[k],
+                sources[k] + kHrirNumTaps,
+                resampled.begin()
+            );
+        } else if (!resampleKernel(
                 sources[k],
                 static_cast<int>(kHrirNumTaps),
                 kHrirSampleRateHz,
@@ -178,12 +184,21 @@ bool HRTFNode::loadKernels(int sampleRate) {
                 sampleRate
             )
         ) {
+            for (auto* conv : convs) {
+                conv->clearPendingKernel();
+            }
             return false;
         }
         float peak = 0.0f;
         for (int i = 0; i < outLen; ++i) {
+            // Trim dilipat ke kernel saat load (bukan per sampel):
+            // toggle HRTF tidak menimbulkan lompatan loudness
+            // (trim +0,39 dB, terukur dari energi HRIR — lihat
+            // hrir_kemar_dfc48.h).
             scaled[static_cast<size_t>(i)] =
-                resampled[static_cast<size_t>(i)] * kHrirTrimGain;
+                resampled[static_cast<size_t>(i)]
+                * kHrirTrimGain
+                * rateScale;
             peak = std::fmax(
                 peak,
                 std::fabs(scaled[static_cast<size_t>(i)])
@@ -191,11 +206,24 @@ bool HRTFNode::loadKernels(int sampleRate) {
         }
         // Kernel hasil resample yang sunyi = ada yang salah.
         if (!(peak > 0.0f) || !std::isfinite(peak)) {
+            for (auto* conv : convs) {
+                conv->clearPendingKernel();
+            }
             return false;
         }
-        if (!convs[k]->setKernel(scaled.data(), outLen)) {
+        if (!convs[k]->setKernelPartitioned(scaled.data(), outLen)) {
+            for (auto* conv : convs) {
+                conv->clearPendingKernel();
+            }
             return false;
         }
+    }
+
+    // Keempat kernel ter-publish: pasang berpasangan sekarang
+    // (prepare-time, audio belum jalan) supaya process() pertama
+    // langsung memakai kernel laju ini, bukan kernel prepare lama.
+    for (auto* conv : convs) {
+        conv->installPendingKernel();
     }
     return true;
 }

@@ -16,6 +16,10 @@
 //       (IR/kernel lama utuh); preload + IR inert sesudah ganti laju.
 //   [7] Konkuren: load/clear/info vs prepare/rebuild, dan publish
 //       pasangan kernel vs process (L/R tidak pernah beda kernel).
+//   [8] HRTF laju tinggi (96/192 kHz multi-partisi) + gain wet
+//       antar-laju; gain IR convolver antar-laju stream.
+//   [9] R3-OPT-2: Filter/Loudness settle (snap + cache koefisien)
+//       tidak mengubah bunyi sesudah settle.
 //
 // Bangun & jalankan:
 //   g++ -std=c++17 -O2 -pthread -I android/app/src/main/cpp \
@@ -57,6 +61,9 @@
 #include "dsp/convolution/ConvolverNode.h"
 #include "dsp/convolution/IRLoader.h"
 #include "dsp/convolution/UniformPartitionedConvolver.h"
+#include "dsp/hrtf/HRTFNode.h"
+#include "dsp/filters/FilterNode.h"
+#include "dsp/LoudnessNode.h"
 
 using namespace pristine;
 
@@ -981,6 +988,145 @@ static void testConcurrency() {
     }
 }
 
+// =====================================================
+// [8] HRTF laju tinggi + gain antar-laju
+// =====================================================
+// DC steady-state sesudah wet settle = input * jumlah tap kernel
+// (gain DC transfer function). Jumlah itu harus sama antar-laju
+// stream: kernel diskrit diskala inRate/outRate saat resample.
+// Tanpa skala, 96 kHz memberi 2x gain DC dari 48 kHz.
+static float hrtfDcGain(int rate) {
+    HRTFNode node;
+    node.prepare(rate, 1920);
+    if (!node.kernelsReady()) return -1.0f;
+    DSPConfig config;
+    config.hrtfEnabled = true;
+    node.applyConfig(config);
+    const int n = rate; // 1 detik: fade + ekor kernel lewat
+    std::vector<float> l(static_cast<size_t>(n), 0.1f);
+    std::vector<float> r(static_cast<size_t>(n), 0.1f);
+    for (int pos = 0; pos < n; pos += 1920) {
+        const int chunk = std::min(1920, n - pos);
+        node.process(l.data() + pos, r.data() + pos, chunk);
+    }
+    return l[static_cast<size_t>(n - 1)] / 0.1f;
+}
+
+static void testHrtfHighRate() {
+    std::printf("\n[8] HRTF laju tinggi + gain antar-laju\n");
+
+    const float g48 = hrtfDcGain(48000);
+    const float g96 = hrtfDcGain(96000);
+    const float g192 = hrtfDcGain(192000);
+    const float g441 = hrtfDcGain(44100);
+    std::printf("  gain DC HRTF: 44,1k=%.4f 48k=%.4f 96k=%.4f 192k=%.4f\n",
+                g441, g48, g96, g192);
+    check("HRTF kernel siap @48k", g48 > 0.0f);
+    check("HRTF kernel siap @96k (512 tap multi-partisi)", g96 > 0.0f);
+    check("HRTF kernel siap @192k (1024 tap multi-partisi)", g192 > 0.0f);
+    check("gain DC HRTF 96k ~= 48k (bukan 2x)",
+          nearly(g96, g48, std::fabs(g48) * 0.15f + 1e-3f));
+    check("gain DC HRTF 192k ~= 48k (bukan 4x)",
+          nearly(g192, g48, std::fabs(g48) * 0.15f + 1e-3f));
+    check("gain DC HRTF 44,1k ~= 48k",
+          nearly(g441, g48, std::fabs(g48) * 0.15f + 1e-3f));
+
+    // Convolver: IR decay @48k di stream 48k vs 96k — DC steady
+    // harus sama antar-laju, bukan 2x di 96k. (IR delta 1 tap
+    // tidak dipakai: resample-nya terpotong jadi 2 tap sinc
+    // tanpa ekor, artefak truncasi bukan skala gain.)
+    auto convDc = [](int streamRate) {
+        ConvolverNode node;
+        node.prepare(streamRate, 1920);
+        std::vector<float> ir(4800, 0.0f);
+        for (size_t i = 0; i < ir.size(); ++i) {
+            ir[i] = 0.01f * std::exp(-static_cast<float>(i) / 480.0f);
+        }
+        node.setIrSource(ir, 48000);
+        node.prepare(streamRate, 1920);
+        DSPConfig config;
+        config.convolverEnabled = true;
+        config.convolverWetMix = 1.0f;
+        node.applyConfig(config);
+        const int n = streamRate;
+        std::vector<float> l(static_cast<size_t>(n), 0.1f);
+        std::vector<float> r(static_cast<size_t>(n), 0.1f);
+        for (int pos = 0; pos < n; pos += 1920) {
+            const int chunk = std::min(1920, n - pos);
+            node.process(l.data() + pos, r.data() + pos, chunk);
+        }
+        return l[static_cast<size_t>(n - 1)];
+    };
+    const float c48 = convDc(48000);
+    const float c96 = convDc(96000);
+    const float c441 = convDc(44100);
+    std::printf("  DC convolver IR decay: 44,1k=%.4f 48k=%.4f 96k=%.4f\n",
+                c441, c48, c96);
+    check("DC convolver @48k hidup", c48 > 0.01f);
+    check("DC convolver @96k ~= 48k (bukan 2x)",
+          nearly(c96, c48, std::fabs(c48) * 0.1f + 1e-3f));
+    check("DC convolver @44,1k ~= 48k",
+          nearly(c441, c48, std::fabs(c48) * 0.1f + 1e-3f));
+}
+
+// =====================================================
+// [9] R3-OPT-2 settle Filter/Loudness
+// =====================================================
+// Sesudah settle, output node yang dihaluskan dari nilai awal
+// harus sama dengan node yang langsung di-reset ke target
+// (koefisien akhir identik; snap tidak mengubah bunyi).
+static void testOpt2Settle() {
+    std::printf("\n[9] R3-OPT-2 settle Filter/Loudness\n");
+
+    DSPConfig config;
+    config.highPassHz = 120.0f;
+    config.lowPassHz = 8000.0f;
+    config.loudnessStrength = 0.8f;
+    config.masterGain = 0.5f;
+
+    auto runChain = [&config](bool settleFirst) {
+        FilterNode filter;
+        LoudnessNode loudness;
+        filter.prepare(48000, 1920);
+        loudness.prepare(48000, 1920);
+        filter.applyConfig(config);
+        loudness.applyConfig(config);
+        if (!settleFirst) {
+            // reset() menaruh current persis di target.
+            filter.reset();
+            loudness.reset();
+        }
+        const int n = 48000;
+        std::vector<float> l(static_cast<size_t>(n));
+        std::vector<float> r(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            const float v = 0.3f * std::sin(
+                2.0f * 3.14159265f * 440.0f * i / 48000.0f);
+            l[static_cast<size_t>(i)] = v;
+            r[static_cast<size_t>(i)] = v;
+        }
+        for (int pos = 0; pos < n; pos += 1920) {
+            const int chunk = std::min(1920, n - pos);
+            filter.process(l.data() + pos, r.data() + pos, chunk);
+            loudness.process(l.data() + pos, r.data() + pos, chunk);
+        }
+        double energy = 0.0;
+        for (int i = n - 4800; i < n; ++i) {
+            energy += static_cast<double>(l[static_cast<size_t>(i)]) *
+                      l[static_cast<size_t>(i)];
+        }
+        return std::sqrt(energy / 4800.0);
+    };
+
+    const double settled = runChain(true);
+    const double direct = runChain(false);
+    std::printf("  RMS ekor: settle=%.6f langsung=%.6f\n", settled, direct);
+    check("Filter+Loudness settle = target langsung",
+          std::fabs(settled - direct) < direct * 0.01);
+    check("Filter+Loudness output hidup + finite",
+          settled > 0.01 && std::isfinite(settled));
+}
+
 int main() {
     testMultiPartition();
     testSinglePartition();
@@ -989,6 +1135,8 @@ int main() {
     testConvolverNode();
     testDSPChain();
     testConcurrency();
+    testHrtfHighRate();
+    testOpt2Settle();
 
     std::printf("\n========================================\n");
     std::printf("HASIL: %d lulus, %d gagal\n", gPass, gFail);

@@ -1,4 +1,4 @@
-import React, { memo, useState, useMemo, useCallback, useRef } from "react";
+import React, { memo, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -39,6 +39,10 @@ import {
   useLibraryRefreshSource,
 } from "@/features/library/hooks/useLibraryDbQuery";
 import { EmptyState } from "@/shared/components/ui/EmptyState";
+import {
+  isFailedArtworkUri,
+  markArtworkUriFailed,
+} from "@/features/library/utils/failedArtworkUris";
 import { ErrorState } from "@/shared/components/ui/ErrorState";
 
 // ── Artist Row ───────────────────────────────────────────────────
@@ -46,7 +50,15 @@ import { ErrorState } from "@/shared/components/ui/ErrorState";
 // artwork lokal (atau cache yang diterapkan lewat [id].tsx). Tanpa
 // artwork, tampil ikon User (fallback) seperti sebelumnya.
 const ArtistRow = memo(({ item, onPress, colors }: any) => {
-  const usableUri = item.artwork || null;
+  // Negative cache artwork gagal (pola SongRow): URI rusak tidak
+  // dicoba lagi tiap baris masuk viewport saat fling (ExpoImage
+  // SVG kosong 296x di log visualizer 2026-12-04).
+  const [imgError, setImgError] = useState(false);
+  useEffect(() => setImgError(false), [item.artwork]);
+  const usableUri =
+    item.artwork && !imgError && !isFailedArtworkUri(item.artwork)
+      ? item.artwork
+      : null;
 
   return (
     <TouchableOpacity
@@ -62,6 +74,11 @@ const ArtistRow = memo(({ item, onPress, colors }: any) => {
             contentFit="cover"
             transition={200}
             cachePolicy="memory-disk"
+            recyclingKey={usableUri}
+            onError={() => {
+              markArtworkUriFailed(usableUri);
+              setImgError(true);
+            }}
           />
         ) : (
           <View
@@ -141,6 +158,7 @@ export const ArtistList = memo(function ArtistList({
 
   const [selectedArtist, setSelectedArtist] =
     useState<ArtistItem | null>(null);
+  const [heroErrorUri, setHeroErrorUri] = useState<string | null>(null);
 
   // Summary + detail SQL seluruh DB: search/filter ikut query, tanpa
   // cap halaman/search 200; count daftar dan detail dari query yang
@@ -259,7 +277,14 @@ export const ArtistList = memo(function ArtistList({
 
   // Render detail view (jika artis dipilih)
   if (selectedArtist) {
-    const heroImage = selectedArtist.resolvedArtwork || selectedArtist.artwork;
+    const heroCandidate =
+      selectedArtist.resolvedArtwork || selectedArtist.artwork;
+    const heroImage =
+      heroCandidate &&
+      heroCandidate !== heroErrorUri &&
+      !isFailedArtworkUri(heroCandidate)
+        ? heroCandidate
+        : null;
 
     return (
       <View
@@ -318,6 +343,11 @@ export const ArtistList = memo(function ArtistList({
                     style={styles.avatarLarge}
                     contentFit="cover"
                     transition={300}
+                    cachePolicy="memory-disk"
+                    onError={() => {
+                      markArtworkUriFailed(heroImage);
+                      setHeroErrorUri(heroImage);
+                    }}
                   />
                 ) : (
                   <View

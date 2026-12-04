@@ -104,6 +104,61 @@ let _latestPos = 0;
 // (seperti dedupe lama) supaya pemanggil tetap menavigasi ke Player.
 let _playRequestToken = 0;
 
+// JSLag setQueue (2026-12-04): antrean 4.000 item x 8 array menyeberang
+// bridge tiap tap lagu, walau antreannya sama persis dengan tap
+// sebelumnya (library yang sama) — [JSLag] 6.261 ms bertepatan
+// setQueue(4000). Penanda ini mengingat referensi antrean terakhir
+// yang BENAR-BENAR terkirim ke native; tap berikutnya pada antrean
+// yang sama (shuffle mati, ukuran native cocok) cukup jumpTo indeks
+// lagu, tanpa mengirim ulang 32 ribu string. Shuffle menyala tetap
+// setQueue penuh: indeks jumpTo adalah posisi antrean AKTIF
+// (teracak), bukan posisi asli lagu yang di-tap.
+let _lastNativeQueueRef: Song[] | null = null;
+let _lastNativeQueueSize = 0;
+// Antrean terakhir yang id-nya sudah dipersist ke LAST_QUEUE_IDS —
+// JSON.stringify ribuan id tidak perlu diulang untuk antrean sama.
+let _lastPersistedQueueRef: Song[] | null = null;
+
+// Payload setQueue dalam SATU pass: dulu filter + 7x map + findIndex
+// (9x jalan atas antrean 4.000). Metadata/laju dipasangkan dengan
+// uris yang sama sesudah filter lagu tanpa URI, supaya indeks tidak
+// bergeser (B17-headless/B17-P-b).
+function buildQueuePayload(queue: Song[], songId: string) {
+  const uris: string[] = [];
+  const queueRates: number[] = [];
+  const queueTitles: string[] = [];
+  const queueArtists: string[] = [];
+  const queueAlbums: string[] = [];
+  const queueArtworks: string[] = [];
+  const queueDurationsMs: number[] = [];
+  let tapIndex = 0;
+  let tapFound = false;
+  for (const song of queue) {
+    if (!song.uri) continue;
+    if (!tapFound && song.id === songId) {
+      tapIndex = uris.length;
+      tapFound = true;
+    }
+    uris.push(song.uri);
+    queueRates.push(song.sampleRate ?? 0);
+    queueTitles.push(song.title ?? "");
+    queueArtists.push(song.artist ?? "");
+    queueAlbums.push(song.album ?? "");
+    queueArtworks.push(song.artwork ?? "");
+    queueDurationsMs.push(Math.round((song.duration ?? 0) * 1000));
+  }
+  return {
+    uris,
+    queueRates,
+    queueTitles,
+    queueArtists,
+    queueAlbums,
+    queueArtworks,
+    queueDurationsMs,
+    tapIndex,
+  };
+}
+
 // J1-3 fix 2 (Batch JS-1): coalesce sync pergantian trek. Satu navigasi
 // bisa memicu handleTrackChanged dua kali berurutan — auto-advance native
 // meng-emit onPlaybackTrackEnded DAN onPlaybackTrackChanged untuk advance
@@ -854,24 +909,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     try {
-      // ── 1. Filter URIs ─────────────────────────────────
+      // ── 1. Payload antrean (satu pass) ─────────────────
       const tFilter0 = Date.now();
-      const targetQueueSafe = targetQueue.filter((s) => !!s.uri);
-      const uris = targetQueueSafe.map((s) => s.uri);
-      // Laju file dipasangkan dengan uris yang SAMA (setelah filter), supaya
-      // track tanpa laju tidak menggeser laju track lain.
-      const queueRates = targetQueueSafe.map((s) => s.sampleRate ?? 0);
-      // B17-headless: metadata dipasangkan dengan uris yang SAMA (setelah
-      // filter) — native menyimpannya di TrackInfo supaya notifikasi /
-      // lock screen benar saat Next headless (JS mati). Durasi Song
-      // dalam detik → ms untuk native (TrackInfo.durationMs).
-      const queueTitles = targetQueueSafe.map((s) => s.title ?? "");
-      const queueArtists = targetQueueSafe.map((s) => s.artist ?? "");
-      const queueAlbums = targetQueueSafe.map((s) => s.album ?? "");
-      const queueArtworks = targetQueueSafe.map((s) => s.artwork ?? "");
-      const queueDurationsMs = targetQueueSafe.map(
-        (s) => Math.round((s.duration ?? 0) * 1000),
-      );
+      const {
+        uris,
+        queueRates,
+        queueTitles,
+        queueArtists,
+        queueAlbums,
+        queueArtworks,
+        queueDurationsMs,
+        tapIndex,
+      } = buildQueuePayload(targetQueue, playableSong.id);
       if (uris.length === 0) {
         set({ playError: "No valid URIs" });
         return false;
@@ -880,31 +929,50 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       console.log(
         `[PERF] filter URIs: ${tFilter}ms (${uris.length}/${targetQueue.length} valid)`,
       );
-      console.log(
-        "🔍 [DEBUG] URIs dikirim ke native:",
-        JSON.stringify(uris.slice(0, 3)),
-      );
 
       // ── 2. setQueue (dengan await!) ────────────────────
-      // B17-P-b: tapIndex dihitung dari antrean YANG SUDAH DIFILTER
-      // (sama dengan uris/rates yang dikirim), supaya lagu tanpa URI
-      // yang terbuang filter tidak menggeser indeks.
-      const tapIndex = Math.max(
-        0,
-        targetQueueSafe.findIndex((s) => s.id === playableSong.id),
-      );
-      await timedCall("setQueue", () =>
-        NativePlaybackService.setQueue(
-          uris,
-          queueRates,
-          tapIndex,
-          queueTitles,
-          queueArtists,
-          queueAlbums,
-          queueArtworks,
-          queueDurationsMs,
-        ),
-      );
+      // B17-P-b: tapIndex dari antrean yang sudah difilter (sama
+      // dengan uris yang dikirim), supaya lagu tanpa URI tidak
+      // menggeser indeks. Antrean yang sama persis dengan yang
+      // terakhir terkirim + shuffle mati + ukuran native cocok =
+      // cukup jumpTo (lihat _lastNativeQueueRef); jumpTo gagal ->
+      // jatuh ke setQueue penuh, perilaku lama utuh.
+      let reusedNativeQueue = false;
+      if (
+        !state.shuffle &&
+        _lastNativeQueueRef === targetQueue &&
+        _lastNativeQueueSize === uris.length
+      ) {
+        try {
+          if (NativePlaybackService.getQueueSize() === uris.length) {
+            await timedCall("jumpTo(sameQueue)", () =>
+              NativePlaybackService.jumpTo(tapIndex),
+            );
+            reusedNativeQueue = true;
+          }
+        } catch (jumpErr) {
+          console.warn(
+            "[Player] jumpTo antrean sama gagal, setQueue penuh:",
+            jumpErr,
+          );
+        }
+      }
+      if (!reusedNativeQueue) {
+        await timedCall("setQueue", () =>
+          NativePlaybackService.setQueue(
+            uris,
+            queueRates,
+            tapIndex,
+            queueTitles,
+            queueArtists,
+            queueAlbums,
+            queueArtworks,
+            queueDurationsMs,
+          ),
+        );
+        _lastNativeQueueRef = targetQueue;
+        _lastNativeQueueSize = uris.length;
+      }
 
       // PS-1: disalip selama setQueue — antrean native sudah dikirim,
       // tapi jangan lanjut play()/state; panggilan baru akan setQueue
@@ -1081,10 +1149,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       AsyncStorage.setItem(KEYS.LAST_SONG_ID, playableSong.id).catch(
         () => {},
       );
-      AsyncStorage.setItem(
-        KEYS.LAST_QUEUE_IDS,
-        JSON.stringify(targetQueue.map((s) => s.id)),
-      ).catch(() => {});
+      if (_lastPersistedQueueRef !== targetQueue) {
+        _lastPersistedQueueRef = targetQueue;
+        AsyncStorage.setItem(
+          KEYS.LAST_QUEUE_IDS,
+          JSON.stringify(targetQueue.map((s) => s.id)),
+        ).catch(() => {});
+      }
       AsyncStorage.setItem(KEYS.LAST_POSITION, "0").catch(() => {});
 
       // STAT-2: playCount + recent_plays TIDAK dicatat di sini lagi —
@@ -1336,41 +1407,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
                 "[Player] 🔁 Native queue kosong — re-sync sebelum play()",
               );
               const target = s.queue.length > 0 ? s.queue : [song];
-              const targetSafe = target.filter((x) => !!x.uri);
-              const uris = targetSafe.map((x) => x.uri);
-              const rates = targetSafe.map((x) => x.sampleRate ?? 0);
-              // B17-headless: metadata dipasangkan dengan uris yang SAMA
-              // (setelah filter) — lihat playSong di atas.
-              const titles = targetSafe.map((x) => x.title ?? "");
-              const artists = targetSafe.map((x) => x.artist ?? "");
-              const albums = targetSafe.map((x) => x.album ?? "");
-              const artworks = targetSafe.map((x) => x.artwork ?? "");
-              const durationsMs = targetSafe.map((x) =>
-                Math.round((x.duration ?? 0) * 1000),
-              );
+              // Satu pass, metadata sejajar uris sesudah filter —
+              // lihat buildQueuePayload. tapIndex = posisi lagu
+              // resume di antrean terfilter (B17-P-b, tanpa rotasi).
+              const payload = buildQueuePayload(target, song.id);
+              const { uris, tapIndex: resumeIndex } = payload;
               if (uris.length > 0) {
-                // B17-P-b: resume TANPA rotasi — `target` sudah urutan
-                // ASLI (LAST_QUEUE_IDS tersimpan asli sejak rotasi
-                // dihapus; initStore me-restore apa adanya), jadi
-                // startIndex = posisi lagu yang di-resume di antrean
-                // yang sudah difilter. Tidak ketemu → 0 (fallback
-                // aman; terjadi kalau queue = [song] saja).
-                const resumeIndex = Math.max(
-                  0,
-                  targetSafe.findIndex((x) => x.id === song.id),
-                );
                 await timedCall("setQueue(resume)", () =>
                   NativePlaybackService.setQueue(
                     uris,
-                    rates,
+                    payload.queueRates,
                     resumeIndex,
-                    titles,
-                    artists,
-                    albums,
-                    artworks,
-                    durationsMs,
+                    payload.queueTitles,
+                    payload.queueArtists,
+                    payload.queueAlbums,
+                    payload.queueArtworks,
+                    payload.queueDurationsMs,
                   ),
                 );
+                _lastNativeQueueRef = target;
+                _lastNativeQueueSize = uris.length;
                 if (s.position > 0) {
                   // posisi restore: biarkan decoder siap dulu, baru seek
                   setTimeout(async () => {

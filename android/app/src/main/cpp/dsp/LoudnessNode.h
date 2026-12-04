@@ -31,6 +31,11 @@ private:
     float mAmount = 0.0f;
     float mCurrentBassDb = 0.0f;
     float mCurrentTrebleDb = 0.0f;
+    // R3-OPT-2: gain terakhir yang koefisien shelf-nya sudah
+    // didesain (NaN = belum / laju berubah). Lihat FilterNode.
+    float mDesignedBassDb = 0.0f;
+    float mDesignedTrebleDb = 0.0f;
+    bool mCoefficientsDesigned = false;
 
     static constexpr float kSmooth = 0.002f;
     static constexpr float kSettledEps = 1e-4f;

@@ -1,5 +1,6 @@
-import React, { memo, useMemo, useState } from "react";
-import { View, StyleSheet, Text } from "react-native";
+import React, { memo, useEffect, useMemo, useState } from "react";
+import { AppState, View, StyleSheet, Text } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
 
 import {
   Skia,
@@ -93,6 +94,35 @@ export const FrequencyGraph = memo(({
   masterGainDb = 0,
 }: Props) => {
   const { theme } = useTheme();
+
+  // Gate lifecycle canvas (2026-12-04): tab Equalizer tetap mount
+  // saat user pindah ke Player/Analyzer, jadi Canvas Skia grafik EQ
+  // dulu hidup bersamaan dengan canvas visualizer — dua surface
+  // Skia, satu di antaranya di layar yang tidak terlihat (tersangka
+  // updateAndRelease() 514x log visualizer fase 3). Pola yang sama
+  // dengan ParametricSpectrumView/AnalyzerSpectrum: Canvas hanya
+  // dirender saat tab fokus DAN app foreground, ditunda satu frame
+  // sesudah keduanya benar supaya surface native sudah attach.
+  // Layout/gesture tidak berubah: View pembungkus tetap ada.
+  const isFocused = useIsFocused();
+  const [appActive, setAppActive] = useState(
+    AppState.currentState === "active",
+  );
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) => {
+      setAppActive(next === "active");
+    });
+    return () => subscription.remove();
+  }, []);
+  const [readyToDraw, setReadyToDraw] = useState(false);
+  useEffect(() => {
+    if (!isFocused || !appActive) {
+      setReadyToDraw(false);
+      return;
+    }
+    const raf = requestAnimationFrame(() => setReadyToDraw(true));
+    return () => cancelAnimationFrame(raf);
+  }, [isFocused, appActive]);
 
   // Dimensi & Skala Konstan
   const midY = height / 2;
@@ -360,6 +390,7 @@ export const FrequencyGraph = memo(({
           dengan koordinat canvas. */}
       <GestureDetector gesture={graphGesture}>
         <View style={{ width, height }}>
+          {readyToDraw && (
           <Canvas style={{ width, height }}>
             {/* Shaded Area */}
             <Path path={fillPath}>
@@ -423,6 +454,7 @@ export const FrequencyGraph = memo(({
             {/* Dot band aktif saat drag (r=0 saat tidak drag). */}
             <Circle cx={dotX} cy={dotY} r={dotR} color={colors.primary} />
           </Canvas>
+          )}
         </View>
       </GestureDetector>
 

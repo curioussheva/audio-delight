@@ -174,6 +174,21 @@ int ConvolverNode::prepareIrCandidate(
         return kLoadFormatError;
     }
 
+    // Skala kernel diskrit antar-laju (sama seperti HRTFNode):
+    // h_d[k] = dt * h(k*dt), jadi tap hasil resample sinyal harus
+    // dikali inRate/outRate supaya transfer function IR sama di
+    // laju stream berapa pun. Tanpa faktor ini IR yang sama di
+    // stream 96 kHz berbunyi 2x (+6 dB) lebih panas daripada di
+    // 48 kHz (tap 2x, nilai sama) dan mendorong limiter.
+    if (sampleRateHz != streamRateHz) {
+        const float rateScale =
+            static_cast<float>(sampleRateHz)
+            / static_cast<float>(streamRateHz);
+        for (float& sample : resampled) {
+            sample *= rateScale;
+        }
+    }
+
     // Kedua kanal disiapkan sampai tuntas SEBELUM publish. Kernel
     // mono yang sama dipakai L/R, tetapi tiap convolver memiliki
     // spektrumnya sendiri; kegagalan salah satu di sini berarti

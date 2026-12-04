@@ -7,6 +7,8 @@ namespace pristine {
 
 void LoudnessNode::prepare(int sampleRate, int) {
     mSampleRate = sampleRate > 0 ? sampleRate : 48000;
+    // Koefisien shelf tergantung laju: invalidasi cache desain.
+    mCoefficientsDesigned = false;
     reset();
 }
 
@@ -37,11 +39,21 @@ void LoudnessNode::targetGains(float& bassDb, float& trebleDb) const {
 }
 
 void LoudnessNode::updateCoefficients() {
+    // R3-OPT-2: lewati redesign shelf (pow/sin/cos/sqrt) bila gain
+    // current sudah sama dengan yang terakhir didesain.
+    if (mCoefficientsDesigned &&
+        mCurrentBassDb == mDesignedBassDb &&
+        mCurrentTrebleDb == mDesignedTrebleDb) {
+        return;
+    }
     const float rate = static_cast<float>(mSampleRate);
     mBassL.setLowShelf(100.0f, 0.707f, mCurrentBassDb, rate);
     mBassR.setLowShelf(100.0f, 0.707f, mCurrentBassDb, rate);
     mTrebleL.setHighShelf(8000.0f, 0.707f, mCurrentTrebleDb, rate);
     mTrebleR.setHighShelf(8000.0f, 0.707f, mCurrentTrebleDb, rate);
+    mDesignedBassDb = mCurrentBassDb;
+    mDesignedTrebleDb = mCurrentTrebleDb;
+    mCoefficientsDesigned = true;
 }
 
 void LoudnessNode::applyConfig(const DSPConfig& config) {
@@ -76,9 +88,22 @@ void LoudnessNode::process(float* left, float* right, int frames) {
     int offset = 0;
     while (offset < frames) {
         const int n = std::min(kSubBlock, frames - offset);
-        mCurrentBassDb += (targetBassDb - mCurrentBassDb) * 0.08f;
-        mCurrentTrebleDb +=
-            (targetTrebleDb - mCurrentTrebleDb) * 0.08f;
+        // R3-OPT-2: snap persis di dalam epsilon — sesudah settle
+        // current == target dan updateCoefficients() jadi no-op,
+        // bukan redesign shelf tiap subblok 32 sampel selamanya.
+        if (mCurrentBassDb != targetBassDb) {
+            mCurrentBassDb += (targetBassDb - mCurrentBassDb) * 0.08f;
+            if (std::fabs(targetBassDb - mCurrentBassDb) <= 1e-4f) {
+                mCurrentBassDb = targetBassDb;
+            }
+        }
+        if (mCurrentTrebleDb != targetTrebleDb) {
+            mCurrentTrebleDb +=
+                (targetTrebleDb - mCurrentTrebleDb) * 0.08f;
+            if (std::fabs(targetTrebleDb - mCurrentTrebleDb) <= 1e-4f) {
+                mCurrentTrebleDb = targetTrebleDb;
+            }
+        }
         updateCoefficients();
         for (int i = 0; i < n; ++i) {
             if (std::fabs(target - mAmount) > kSettledEps) {

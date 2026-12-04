@@ -50,6 +50,10 @@ import {
 import { useTheme } from "@/shared/context/ThemeContext";
 import { pickReadable, accentOn, AA_NORMAL } from "@/shared/utils/contrast";
 import { useLibraryStore } from "@/features/library/store/libraryStore";
+import {
+  isFailedArtworkUri,
+  markArtworkUriFailed,
+} from "@/features/library/utils/failedArtworkUris";
 import { usePlayerStore } from "@/features/player/store/playerStore";
 import { LibraryScanner } from "@/features/library/api/scanner";
 import OnlineMetadataService from "@/features/library/services/OnlineMetadataService";
@@ -405,6 +409,9 @@ export default function SongDetailScreen() {
   const showToast = useToastStore((s) => s.showToast);
 
   const [syncModalVisible, setSyncModalVisible] = useState(false);
+  // URI gambar yang gagal di layar ini (negative cache bersama di
+  // failedArtworkUris menahan percobaan ulang antar-layar).
+  const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
   // L2: menu Lirik — editor tempel + dialog hapus.
   const [lyricsEditorVisible, setLyricsEditorVisible] = useState(false);
   const [lyricsDraft, setLyricsDraft] = useState("");
@@ -1134,12 +1141,21 @@ export default function SongDetailScreen() {
             >
               <Music size={80} color={colors.text.secondary} />
             </View>
-            <Image
-              source={song.artwork ? { uri: song.artwork } : null}
-              style={styles.artwork}
-              contentFit="cover"
-              transition={300}
-            />
+            {song.artwork &&
+              song.artwork !== failedImageUri &&
+              !isFailedArtworkUri(song.artwork) && (
+                <Image
+                  source={{ uri: song.artwork }}
+                  style={styles.artwork}
+                  contentFit="cover"
+                  transition={300}
+                  cachePolicy="memory-disk"
+                  onError={() => {
+                    markArtworkUriFailed(song.artwork);
+                    setFailedImageUri(song.artwork ?? null);
+                  }}
+                />
+              )}
           </View>
 
           <Text
@@ -1339,12 +1355,19 @@ export default function SongDetailScreen() {
                   TENTANG ARTIS
                 </Text>
               </View>
-              {song.artistImageUrl ? (
+              {song.artistImageUrl &&
+              song.artistImageUrl !== failedImageUri &&
+              !isFailedArtworkUri(song.artistImageUrl) ? (
                 <Image
                   source={{ uri: song.artistImageUrl }}
                   style={styles.artistImage}
                   contentFit="cover"
                   transition={300}
+                  cachePolicy="memory-disk"
+                  onError={() => {
+                    markArtworkUriFailed(song.artistImageUrl);
+                    setFailedImageUri(song.artistImageUrl ?? null);
+                  }}
                 />
               ) : (
                 <DetailRow label="Foto" value="-" colors={colors} />

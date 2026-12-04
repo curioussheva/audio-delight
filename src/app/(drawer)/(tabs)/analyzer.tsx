@@ -33,6 +33,10 @@ import {
 } from "@/shared/constants/themes/base";
 import { accentOn } from "@/shared/utils/contrast";
 import { usePlayerStore } from "@/features/player/store/playerStore";
+import {
+  isFailedArtworkUri,
+  markArtworkUriFailed,
+} from "@/features/library/utils/failedArtworkUris";
 import { useAudioSessionRetry } from "@/features/player/hooks/useAudioSessionRetry";
 import { useToastStore } from "@/shared/store/toastStore";
 import { FLOATING_PLAYER_CLEARANCE } from "@/features/player/layout";
@@ -157,7 +161,14 @@ export default function AnalyzerScreen() {
         );
         const row = result.rows?.item?.(0);
         if (row?.artist_image_url || row?.artist_bio) {
-          setArtistImageUrl(row.artist_image_url ?? null);
+          // Negative cache: URI foto yang terbukti gagal tidak
+          // dicoba lagi tiap ganti lagu (pola SongRow).
+          setArtistImageUrl(
+            row.artist_image_url &&
+              !isFailedArtworkUri(row.artist_image_url)
+              ? row.artist_image_url
+              : null,
+          );
           setArtistBio(row.artist_bio ?? null);
           setEnrichSource("db");
         } else {
@@ -637,6 +648,11 @@ export default function AnalyzerScreen() {
               style={styles.artistImage}
               contentFit="cover"
               transition={300}
+              cachePolicy="memory-disk"
+              onError={() => {
+                markArtworkUriFailed(artistImageUrl);
+                setArtistImageUrl(null);
+              }}
             />
           )}
         </View>

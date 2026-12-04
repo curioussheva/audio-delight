@@ -33,6 +33,12 @@ private:
     float mCurrentLowPassHz = 20000.0f;
     float mHighPassAmount = 0.0f;
     float mLowPassAmount = 0.0f;
+    // R3-OPT-2: cutoff terakhir yang koefisiennya sudah didesain.
+    // updateCoefficients() melewati redesign bila current tidak
+    // berubah dari nilai ini. -1 = belum didesain / laju berubah
+    // (prepare menginvalidasi, karena koefisien tergantung laju).
+    float mDesignedHighPassHz = -1.0f;
+    float mDesignedLowPassHz = -1.0f;
 
     static constexpr float kSmooth = 0.002f;
     static constexpr float kSettledEps = 1e-4f;

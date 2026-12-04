@@ -125,6 +125,26 @@ describe("convolverStore", () => {
     expect(mockSetConvolverEnabled).toHaveBeenCalledWith(true, 7);
   });
 
+  it("toggle ON sesudah engine restart -> IR dimuat ulang SEBELUM flag didorong", async () => {
+    const store = loadStore();
+    mockGetDocumentAsync.mockResolvedValue(pickedFile as any);
+    await store.getState().loadIr();
+    // Engine/session dibuat ulang: native lupa IR.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("@/features/convolver/store/convolverStore").resetConvolverIrLoaded();
+    jest.clearAllMocks();
+
+    await store.getState().setConvolverEnabled(true);
+
+    expect(mockLoadConvolverIr).toHaveBeenCalledWith(
+      "/doc/convolver/Hall Besar.wav",
+    );
+    expect(mockSetConvolverEnabled).toHaveBeenCalledWith(true, 7);
+    expect(mockLoadConvolverIr.mock.invocationCallOrder[0]).toBeLessThan(
+      mockSetConvolverEnabled.mock.invocationCallOrder[0],
+    );
+  });
+
   it("loadIr saat ON (opsi e) -> disable dulu, load, enable lagi, dalam urutan itu", async () => {
     const store = loadStore();
     mockGetDocumentAsync.mockResolvedValue(pickedFile as any);

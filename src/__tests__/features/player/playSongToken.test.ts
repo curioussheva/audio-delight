@@ -60,6 +60,7 @@ const mockPlayback = {
   setQueue: jest.fn(async () => {}),
   play: jest.fn(async () => {}),
   getQueueSize: jest.fn(() => 1),
+  jumpTo: jest.fn(async () => {}),
   updateMetadata: jest.fn(),
   updatePlaybackState: jest.fn(),
   updateShuffleMode: jest.fn(),
@@ -223,6 +224,21 @@ describe("PS-1 token request playSong (latest-wins)", () => {
     expect(store.getState().currentSong?.id).toBe("a");
     expect(store.getState().isPlaying).toBe(true);
     expect(store.getState().playError).toBeNull();
+  });
+
+  it("tap lagu lain di antrean yang sama -> jumpTo, tanpa setQueue ulang", async () => {
+    const store = loadStore();
+    const A = song("a");
+    const B = song("b");
+    const queue = [A, B];
+    mockPlayback.getQueueSize.mockReturnValue(2);
+    await expect(store.getState().playSong(A, queue)).resolves.toBe(true);
+    expect(mockPlayback.setQueue).toHaveBeenCalledTimes(1);
+    await expect(store.getState().playSong(B, queue)).resolves.toBe(true);
+    // Antrean identik + shuffle mati: cukup jumpTo indeks B.
+    expect(mockPlayback.setQueue).toHaveBeenCalledTimes(1);
+    expect(mockPlayback.jumpTo).toHaveBeenCalledWith(1);
+    expect(store.getState().currentSong?.id).toBe("b");
   });
 
   it("tap ganda lagu yang sedang diputar → early return, tanpa setQueue ulang", async () => {

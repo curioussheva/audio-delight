@@ -43,8 +43,14 @@
 //     processBitPerfect() no-op dan fast path melewatkan
 //     updateParameters() — bypass struktural, bukan flag.
 //
+// Kernel dimuat lewat jalur multi-partisi (partisi 256 tap), jadi
+// laju stream di atas 48 kHz tetap berfungsi: 96 kHz = 512 tap =
+// 2 partisi, 192 kHz = 1024 tap = 4 partisi. Amplitudo tap diskala
+// inRate/outRate saat resample supaya gain wet tidak berubah
+// antar-laju (tanpa itu 96 kHz = +6 dB).
+//
 // Latensi: convolver partitioned menunda sinyal tepat satu blok
-// (256 sampel = 5,3 ms @48 kHz). Dry TIDAK ikut ditunda: selama
+// (256 sampel = 5,3 ms @48 kHz, 2,7 ms @96 kHz). Dry TIDAK ikut ditunda: selama
 // fade ~10 ms ada ketidakselarasan fasa sementara antara dry dan
 // wet (comb sesaat), tapi tidak ada diskontinuitas nilai di ujung
 // mana pun — dan saat wet settle, output murni wet (latensi
