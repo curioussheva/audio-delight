@@ -502,7 +502,6 @@ describe("SEL-1 — gerbang tab aktif + debounce saat enrichment", () => {
   it("grouping digerbang tab aktif + pakai filteredSource ter-debounce", () => {
     expect(library).toContain('activeTab === "artist"');
     expect(library).toContain('activeTab === "genre"');
-    expect(library).toContain('activeTab === "filetype"');
     expect(library).toContain("selectArtists(debouncedFilteredSource)");
     // Tab Folder: grouping SQL (getLibraryFolders), bukan selector
     // atas halaman termuat — FolderList menerima search/filter saja.
@@ -510,7 +509,9 @@ describe("SEL-1 — gerbang tab aktif + debounce saat enrichment", () => {
     expect(library).toContain("searchQuery={debouncedSearchQuery}");
     expect(library).toContain("filterType={filterType}");
     expect(library).toContain("selectGenres(debouncedFilteredSource)");
-    expect(library).toContain("selectFileTypes(debouncedFilteredSource)");
+    // Tab Formats: grouping SQL (getLibraryFormats), bukan selector
+    // atas halaman termuat — FileTypeList menerima search/filter saja.
+    expect(library).not.toContain("selectFileTypes(");
   });
 
   it("daftar lagu utama tetap live (bukan ter-debounce)", () => {

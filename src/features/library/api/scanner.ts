@@ -8,6 +8,7 @@ import {
 } from "@/features/library/api/scanBatchWriter";
 import {
   isHiRes,
+  isLosslessCodec,
   LOSSLESS_CODECS_SQL_LIST,
   UNCERTAIN_CODECS_SQL_LIST,
 } from "@/shared/utils/audioQuality";
@@ -197,6 +198,14 @@ export interface LibraryFolderSummary {
   artwork?: string;
 }
 
+export interface LibraryFormatSummary {
+  codec: string;
+  count: number;
+  duration: number;
+  size: number;
+  isLossless: boolean;
+}
+
 // Identitas folder existing: basename tersimpan di kolom folder;
 // kosong/null dikelompokkan sebagai "Music" (cermin selectFolders lama).
 const FOLDER_PATH_SQL =
@@ -250,6 +259,89 @@ function buildFolderWhere(options: LibraryFolderQuery): {
     conditions.push(
       `(UPPER(TRIM(COALESCE(codec, ''))) IN (${LOSSLESS_CODECS_SQL_LIST}) ` +
         "AND (sampleRate > 48000 OR bitDepth > 16))",
+    );
+  }
+
+  return { sql: conditions.join(" AND "), params };
+}
+
+/**
+ * Format tab Formats diturunkan dari ekstensi filename (cermin
+ * getSongFormat di songFileFilter.ts), bukan codec saja: codec bisa
+ * kosong sebelum enrichment atau fallback native yang salah. Filename
+ * berekstensi non-lagu (.irs dll) menghasilkan NULL dan tidak tampil;
+ * filename hilang/tanpa ekstensi baru memakai codec yang dikenal.
+ */
+const SONG_FORMAT_SQL = `CASE
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.mp3' THEN 'MP3'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.flac' THEN 'FLAC'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.wav' THEN 'WAV'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.m4a' THEN 'M4A'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.mp4' THEN 'M4A'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.aac' THEN 'AAC'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.ogg' THEN 'OGG'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.opus' THEN 'OPUS'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.alac' THEN 'ALAC'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.aiff' THEN 'AIFF'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.aif' THEN 'AIFF'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.dsd' THEN 'DSD'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.dsf' THEN 'DSF'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.dff' THEN 'DFF'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.wma' THEN 'WMA'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.ape' THEN 'APE'
+  WHEN LOWER(COALESCE(filename, '')) LIKE '%.mka' THEN 'MKA'
+  WHEN COALESCE(filename, '') LIKE '%.%' THEN NULL
+  WHEN UPPER(TRIM(COALESCE(codec, ''))) = 'MP4' THEN 'M4A'
+  WHEN UPPER(TRIM(COALESCE(codec, ''))) = 'AIF' THEN 'AIFF'
+  WHEN UPPER(TRIM(COALESCE(codec, ''))) IN (
+    'MP3', 'FLAC', 'WAV', 'M4A', 'AAC', 'OGG', 'OPUS', 'ALAC',
+    'AIFF', 'DSD', 'DSF', 'DFF', 'WMA', 'APE', 'MKA', 'WAVPACK', 'TTA'
+  ) THEN UPPER(TRIM(codec))
+  ELSE NULL
+END`;
+
+const LOSSLESS_FORMAT_SQL = `(${SONG_FORMAT_SQL}) IN (${LOSSLESS_CODECS_SQL_LIST})`;
+
+function buildFormatWhere(options: LibraryFolderQuery): {
+  sql: string;
+  params: any[];
+} {
+  const conditions = [
+    "uri IS NOT NULL AND uri != ''",
+    `(${SONG_FORMAT_SQL}) IS NOT NULL`,
+  ];
+  const params: any[] = [];
+
+  const terms = (options.searchQuery ?? "")
+    .trim()
+    .toLowerCase()
+    .split(" ")
+    .filter(Boolean);
+  for (const term of terms) {
+    const pattern = `%${escapeLikeTerm(term)}%`;
+    conditions.push(
+      "(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR " +
+        "album LIKE ? ESCAPE '\\' OR folder LIKE ? ESCAPE '\\' OR " +
+        "codec LIKE ? ESCAPE '\\' OR genre LIKE ? ESCAPE '\\' OR " +
+        `filename LIKE ? ESCAPE '\\' OR (${SONG_FORMAT_SQL}) LIKE ? ESCAPE '\\')`,
+    );
+    params.push(
+      pattern,
+      pattern,
+      pattern,
+      pattern,
+      pattern,
+      pattern,
+      pattern,
+      pattern,
+    );
+  }
+
+  if (options.filterBy === "lossless") {
+    conditions.push(LOSSLESS_FORMAT_SQL);
+  } else if (options.filterBy === "hi-res") {
+    conditions.push(
+      `(${LOSSLESS_FORMAT_SQL} AND (sampleRate > 48000 OR bitDepth > 16))`,
     );
   }
 
@@ -525,6 +617,69 @@ export class LibraryScanner {
     } catch (error: any) {
       console.error(
         "[LibraryScanner] Folder songs query error:",
+        error.message,
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Daftar format dari SELURUH DB (GROUP BY format turunan ekstensi),
+   * bukan halaman 1000 lagu termuat — MP3/format lain tidak hilang
+   * hanya karena judulnya di luar halaman pertama atau codec-nya
+   * belum ter-enrich. Galat dilempar (bukan []).
+   */
+  static async getLibraryFormats(
+    options: LibraryFolderQuery = {},
+  ): Promise<LibraryFormatSummary[]> {
+    const where = buildFormatWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT ${SONG_FORMAT_SQL} AS codec,
+                COUNT(*) AS count,
+                COALESCE(SUM(duration), 0) AS duration,
+                COALESCE(SUM(fileSize), 0) AS size
+           FROM songs
+          WHERE ${where.sql}
+          GROUP BY ${SONG_FORMAT_SQL}
+          ORDER BY count DESC, codec ASC`,
+        where.params,
+      );
+      const rows = result.rows?._array ?? [];
+      return rows.map((row: any) => {
+        const codec = String(row.codec || "").toUpperCase();
+        return {
+          codec,
+          count: Number(row.count || 0),
+          duration: Number(row.duration || 0),
+          size: Number(row.size || 0),
+          isLossless: isLosslessCodec(codec),
+        };
+      });
+    } catch (error: any) {
+      console.error("[LibraryScanner] Format query error:", error.message);
+      throw error;
+    }
+  }
+
+  /** Semua lagu satu format dari DB (tanpa LIMIT pagination). */
+  static async getLibraryFormatSongs(
+    format: string,
+    options: LibraryFolderQuery = {},
+  ): Promise<Song[]> {
+    const where = buildFormatWhere(options);
+    try {
+      const result = db.execute(
+        `SELECT * FROM songs
+          WHERE ${where.sql} AND (${SONG_FORMAT_SQL}) = ?
+          ORDER BY title COLLATE NOCASE ASC, id ASC`,
+        [...where.params, format.toUpperCase()],
+      );
+      const rows = result.rows?._array ?? [];
+      return rows.map((row: any) => this.dbRowToSong(row));
+    } catch (error: any) {
+      console.error(
+        "[LibraryScanner] Format songs query error:",
         error.message,
       );
       throw error;

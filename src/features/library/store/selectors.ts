@@ -6,6 +6,7 @@
 
 import { MediaTrack } from "./libraryStore";
 import { isLosslessCodec } from "@/shared/utils/audioQuality";
+import { getSongFormat } from "@/features/library/services/songFileFilter";
 
 // ─── KONSTANTA GLOBAL ───────────────────────────────────────────────────────
 
@@ -151,7 +152,10 @@ export const selectFileTypes = (tracks: MediaTrack[]) => {
   >();
 
   for (const t of tracks) {
-    const codec = fallback(t.codec, "Unknown").toUpperCase();
+    // Format dari ekstensi filename dulu (codec bisa kosong/salah
+    // fallback); .irs/non-lagu tidak dikelompokkan.
+    const codec = getSongFormat(t.filename, t.codec);
+    if (!codec) continue;
     const existing = map.get(codec);
 
     if (!existing) {

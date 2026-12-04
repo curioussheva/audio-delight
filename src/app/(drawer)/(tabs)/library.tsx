@@ -42,7 +42,6 @@ import type { MediaTrack } from "@/features/library/store/libraryStore";
 import {
   selectArtists,
   selectGenres,
-  selectFileTypes,
   selectLibraryStats,
 } from "@/features/library/store/selectors";
 
@@ -661,13 +660,6 @@ export default function LibraryScreen() {
       activeTab === "genre" ? selectGenres(debouncedFilteredSource) : [],
     [activeTab, debouncedFilteredSource],
   );
-  const fileTypes = useMemo(
-    () =>
-      activeTab === "filetype"
-        ? selectFileTypes(debouncedFilteredSource)
-        : [],
-    [activeTab, debouncedFilteredSource],
-  );
 
 
 
@@ -1064,8 +1056,8 @@ export default function LibraryScreen() {
       case "filetype":
         return (
           <FileTypeList
-            fileTypes={fileTypes}
-            tracks={filteredSource}
+            searchQuery={debouncedSearchQuery}
+            filterType={filterType}
             currentTrackId={currentSongId}
             favoriteIds={favoriteIdSet}
             onSongPress={handleSongPress} // Pakai bridge

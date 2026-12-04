@@ -1,5 +1,6 @@
 import {
   filterSongFiles,
+  getSongFormat,
   isSongFilename,
 } from "../../../features/library/services/songFileFilter";
 
@@ -39,5 +40,21 @@ describe("songFileFilter", () => {
     ]);
     expect(songs.map((s) => s.filename)).toEqual(["a.mp3", "b.flac"]);
     expect(filteredCount).toBe(2);
+  });
+});
+
+describe("getSongFormat", () => {
+  it("ekstensi menang atas codec kosong/salah fallback", () => {
+    expect(getSongFormat("lagu.mp3", null)).toBe("MP3");
+    expect(getSongFormat("lagu.aiff", "MP3")).toBe("AIFF");
+    expect(getSongFormat("lagu.MP4", "AAC")).toBe("M4A");
+    expect(getSongFormat("lagu.aif", null)).toBe("AIFF");
+  });
+
+  it(".irs/non-lagu null walau codec WAV; filename hilang pakai codec", () => {
+    expect(getSongFormat("room.irs", "WAV")).toBeNull();
+    expect(getSongFormat(null, " mp3 ")).toBe("MP3");
+    expect(getSongFormat("tanpa-ekstensi", "AAC")).toBe("AAC");
+    expect(getSongFormat(null, null)).toBeNull();
   });
 });

@@ -1,10 +1,11 @@
-import React, { memo, useState, useMemo, useCallback } from "react";
+import React, { memo, useState, useMemo, useCallback, useEffect } from "react";
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -22,6 +23,14 @@ import { isLosslessCodec } from "@/shared/utils/audioQuality";
 import { SongRow } from "@/features/library/components/SongRow";
 import { useStableQueuePress } from "@/features/library/hooks/useStableQueuePress";
 import { ScreenList } from "@/shared/components/ui/ScreenList";
+import {
+  LibraryScanner,
+  type LibraryFolderFilter,
+  type LibraryFormatSummary,
+} from "@/features/library/api/scanner";
+import { useLibraryStore } from "@/features/library/store/libraryStore";
+import { EmptyState } from "@/shared/components/ui/EmptyState";
+import { ErrorState } from "@/shared/components/ui/ErrorState";
 // Konstanta level modul untuk default favoriteIds — `new Set()` di
 // default param membuat identitas Set baru tiap pemanggilan tanpa
 // argumen, menggagalkan memo default FileTypeList + renderItem.
@@ -44,6 +53,14 @@ const CODEC_CONFIG: Record<string, { color: string; label: string }> = {
   // #64748b terukur 3,96:1 di atas tinted-bg Porcelain dan 3,52:1 di Noir.
   MP3: { color: "#64748b", label: "MP3" },
   AAC: { color: "#64748b", label: "AAC" },
+  M4A: { color: "#64748b", label: "M4A" },
+  OGG: { color: "#64748b", label: "OGG" },
+  OPUS: { color: "#64748b", label: "OPUS" },
+  AIFF: { color: "#14b8a6", label: "AIFF" },
+  DFF: { color: "#f59e0b", label: "DFF" },
+  WMA: { color: "#64748b", label: "WMA" },
+  APE: { color: "#14b8a6", label: "APE" },
+  MKA: { color: "#64748b", label: "MKA" },
 };
 
 const getMeta = (codec: string) => {
@@ -105,13 +122,20 @@ const FileTypeRow = memo(({ item, onPress, colors }: any) => {
 // statis ALL_THEMES). Tanpa memo, tiap ganti lagu ikut me-render ulang
 // daftar + turunan di dalamnya.
 export const FileTypeList = memo(function FileTypeList({
-  fileTypes,
-  tracks,
+  searchQuery = "",
+  filterType = "all",
   currentTrackId,
   favoriteIds = EMPTY_FAVORITE_IDS,
   onSongPress,
   onToggleFavorite,
-}: any) {
+}: {
+  searchQuery?: string;
+  filterType?: LibraryFolderFilter;
+  currentTrackId?: string;
+  favoriteIds?: Set<string>;
+  onSongPress: (track: any, queue: any[]) => void;
+  onToggleFavorite: (id: string) => void;
+}) {
   const { theme } = useTheme();
   const { colors } = theme;
 
@@ -121,14 +145,84 @@ export const FileTypeList = memo(function FileTypeList({
     pickReadable(["#FFFFFF", "#000000"], colors.primary[500], AA_NORMAL) ??
     "#FFFFFF";
 
-  const [selectedType, setSelectedType] = useState<any | null>(null);
+  const [selectedType, setSelectedType] =
+    useState<LibraryFormatSummary | null>(null);
+  const [fileTypes, setFileTypes] = useState<LibraryFormatSummary[]>([]);
+  const [formatsLoading, setFormatsLoading] = useState(true);
+  const [formatsError, setFormatsError] = useState<string | null>(null);
+  const [detailSongs, setDetailSongs] = useState<any[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
-  const filteredSongs = useMemo(() => {
-    if (!selectedType) return [];
-    return (tracks ?? []).filter(
-      (t) => (t.codec || "").toUpperCase() === selectedType.codec.toUpperCase(),
-    );
-  }, [tracks, selectedType]);
+  // Sinyal perubahan DB seperti FolderList: identitas tracks berubah
+  // saat scan/enrichment menulis store; query ditunda 2 dtk selama
+  // enrichment supaya tick progres tidak memicu GROUP BY berulang.
+  const tracks = useLibraryStore((s) => s.tracks);
+  const isEnriching = useLibraryStore((s) => s.isEnriching);
+  const [refreshSource, setRefreshSource] = useState(tracks);
+  useEffect(() => {
+    if (!isEnriching) {
+      setRefreshSource(tracks);
+      return;
+    }
+    const t = setTimeout(() => setRefreshSource(tracks), 2000);
+    return () => clearTimeout(t);
+  }, [tracks, isEnriching]);
+
+  // Daftar format via SQL GROUP BY atas seluruh DB (format turunan
+  // ekstensi), bukan selector atas halaman 1000 lagu termuat.
+  useEffect(() => {
+    let cancelled = false;
+    setFormatsLoading(true);
+    LibraryScanner.getLibraryFormats({ searchQuery, filterBy: filterType })
+      .then((rows) => {
+        if (cancelled) return;
+        setFileTypes(rows);
+        setFormatsError(null);
+        setFormatsLoading(false);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setFormatsError(e?.message ?? "Gagal memuat format");
+        setFormatsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchQuery, filterType, refreshSource, retryTick]);
+
+  const selectedCodec = selectedType?.codec;
+  useEffect(() => {
+    if (!selectedCodec) {
+      setDetailSongs([]);
+      setDetailLoading(false);
+      setDetailError(null);
+      return;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
+    LibraryScanner.getLibraryFormatSongs(selectedCodec, {
+      searchQuery,
+      filterBy: filterType,
+    })
+      .then((rows) => {
+        if (cancelled) return;
+        setDetailSongs(rows);
+        setDetailError(null);
+        setDetailLoading(false);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setDetailError(e?.message ?? "Gagal memuat lagu format");
+        setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCodec, searchQuery, filterType, refreshSource, retryTick]);
+
+  const filteredSongs = detailSongs;
 
   // LIST-7: onPress stabil via ref (useStableQueuePress) — pola lama
   // `useCallback((t) => onSongPress(t, filteredSongs),
@@ -177,6 +271,37 @@ export const FileTypeList = memo(function FileTypeList({
   );
 
   if (!selectedType) {
+    if (formatsLoading && fileTypes.length === 0) {
+      return (
+        <View style={styles.stateCenter}>
+          <ActivityIndicator size="large" color={colors.primary[500]} />
+          <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+            Memuat format…
+          </Text>
+        </View>
+      );
+    }
+    if (formatsError && fileTypes.length === 0) {
+      return (
+        <ErrorState
+          title="Gagal memuat format"
+          message={formatsError}
+          actionLabel="Coba lagi"
+          onActionPress={() => setRetryTick((v) => v + 1)}
+        />
+      );
+    }
+    if (!formatsLoading && fileTypes.length === 0) {
+      return (
+        <EmptyState
+          title="Tidak ada format"
+          message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+          icon={
+            <Binary size={60} color={colors.text.disabled} strokeWidth={1.5} />
+          }
+        />
+      );
+    }
     return (
       <ScreenList
         data={fileTypes}
@@ -237,7 +362,14 @@ export const FileTypeList = memo(function FileTypeList({
         </View>
 
         <TouchableOpacity
-          style={[styles.playAllBtn, { backgroundColor: colors.primary[500] }]}
+          disabled={detailLoading || filteredSongs.length === 0}
+          style={[
+            styles.playAllBtn,
+            {
+              backgroundColor: colors.primary[500],
+              opacity: detailLoading || filteredSongs.length === 0 ? 0.5 : 1,
+            },
+          ]}
           // U-P2-09: guard antrean kosong — tanpa ini filteredSongs yang
           // sempat kosong memanggil playSong(undefined, []).
           onPress={() => {
@@ -252,19 +384,48 @@ export const FileTypeList = memo(function FileTypeList({
         </TouchableOpacity>
       </View>
 
-      <ScreenList
-        data={filteredSongs}
-        keyExtractor={(item) => item.id}
-        renderItem={renderFileTypeSongItem}
-        extraData={currentTrackId}
-        contentContainerStyle={{ paddingBottom: 150 }}
-      />
+      {detailLoading && filteredSongs.length === 0 ? (
+        <View style={styles.stateCenter}>
+          <ActivityIndicator size="large" color={colors.primary[500]} />
+          <Text style={[styles.stateText, { color: colors.text.secondary }]}>
+            Memuat lagu…
+          </Text>
+        </View>
+      ) : detailError && filteredSongs.length === 0 ? (
+        <ErrorState
+          title="Gagal memuat lagu format"
+          message={detailError}
+          actionLabel="Coba lagi"
+          onActionPress={() => setRetryTick((v) => v + 1)}
+        />
+      ) : !detailLoading && filteredSongs.length === 0 ? (
+        <EmptyState
+          title="Tidak ada lagu"
+          message="Tidak ada lagu yang cocok dengan pencarian atau filter aktif."
+        />
+      ) : (
+        <ScreenList
+          data={filteredSongs}
+          keyExtractor={(item) => item.id}
+          renderItem={renderFileTypeSongItem}
+          extraData={currentTrackId}
+          contentContainerStyle={{ paddingBottom: 150 }}
+        />
+      )}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  stateCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: 24,
+  },
+  stateText: { fontSize: 14, fontFamily: FONT_FAMILY.regular },
   formatRow: {
     flexDirection: "row",
     alignItems: "center",
