@@ -105,7 +105,7 @@ import {
 } from "@/features/equalizer/api/correctionResponse";
 import { MODE_INFO } from "@/features/equalizer/api/modeInfo";
 import { SolfeggioSubscreen } from "@/features/equalizer/components/SolfeggioSubscreen";
-import { DspGuideAccess } from "@/features/equalizer/components/DspGuideModal";
+import { ModeGuideAccess } from "@/features/equalizer/components/ModeGuideModal";
 import { TuningControl } from "@/features/player/components/TuningControl";
 import { BitPerfectSubscreen } from "@/features/equalizer/components/BitPerfectSubscreen";
 import { useBitPerfectStatus } from "@/features/player/hooks/useBitPerfectStatus";
@@ -1922,11 +1922,11 @@ export default function EqualizerScreen() {
             {MODE_INFO[audioMode].description}
           </Text>
 
-          {/* Panduan DSP (2026-12-03): satu baris ringkas di bawah
-              deskripsi mode, terlihat di ketiga mode — membuka modal
-              fungsi efek + contoh pakai + quick tips. State buka/tutup
-              milik DspGuideAccess sendiri (render per-node). */}
-          <DspGuideAccess />
+          {/* Panduan per mode (Fase 4, 2026-12-04): satu baris ringkas
+              di bawah deskripsi mode; label + isi mengikuti mode aktif
+              (DSP / Bit-Perfect / Solfeggio). ModeGuideAccess melanggan
+              audioMode sendiri (render per-node). */}
+          <ModeGuideAccess />
 
           {/* Status tanpa-MMAP di tab mode (keputusan 2026-11-16 19:07):
               hanya muncul kalau exclusive PERNAH ditolak (tone fallback) —

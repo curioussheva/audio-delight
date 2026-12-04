@@ -12,18 +12,20 @@ import { BookOpen, ChevronRight, X } from "lucide-react-native";
 import { useTheme } from "@/shared/context/ThemeContext";
 import { FONT_FAMILY, BASE_RADIUS } from "@/shared/constants/themes/base";
 import {
-  DSP_GUIDE_EXAMPLES,
-  DSP_GUIDE_QUICK_TIPS,
-  DSP_GUIDE_SECTIONS,
-} from "@/features/equalizer/api/dspGuide";
+  getModeGuide,
+  type ModeGuide,
+} from "@/features/equalizer/api/modeGuides";
+import { usePlayerStore } from "@/features/player/store/playerStore";
 
-// Panduan DSP (2026-12-03): tombol ringkas satu baris di layar
-// Equalizer/Audio membuka modal panduan yang bisa di-scroll. State
-// buka/tutup dimiliki komponen ini sendiri (render per-node): membuka
-// panduan tidak me-render ulang layar, dan panduan tidak melanggan
-// store DSP apa pun — isinya statis dari api/dspGuide.
+// Panduan per mode (Fase 4, 2026-12-04): tombol ringkas satu baris di
+// layar Equalizer/Audio membuka edukasi mode aktif — DSP, Bit-Perfect,
+// atau Solfeggio. Komponen ini hanya melanggan audioMode (render
+// per-node): ganti mode hanya me-render ulang tombol/modal panduan,
+// bukan layar; isi panduan statis dari api/modeGuides.
 
-export const DspGuideAccess = memo(function DspGuideAccess() {
+export const ModeGuideAccess = memo(function ModeGuideAccess() {
+  const audioMode = usePlayerStore((s) => s.audioMode);
+  const guide = getModeGuide(audioMode);
   const { theme } = useTheme();
   const colors = theme.colors;
   const spacing = theme.spacing;
@@ -36,7 +38,7 @@ export const DspGuideAccess = memo(function DspGuideAccess() {
       <TouchableOpacity
         onPress={open}
         accessibilityRole="button"
-        accessibilityLabel="Buka panduan DSP: fungsi efek dan quick tips"
+        accessibilityLabel={`Buka ${guide.title}: ${guide.hint}`}
         style={[
           styles.accessBtn,
           {
@@ -50,33 +52,31 @@ export const DspGuideAccess = memo(function DspGuideAccess() {
       >
         <BookOpen size={18} color={colors.accent.primary} />
         <View style={styles.accessText}>
-          <Text
-            style={[styles.accessTitle, { color: colors.text.primary }]}
-          >
-            Panduan DSP
+          <Text style={[styles.accessTitle, { color: colors.text.primary }]}>
+            {guide.title}
           </Text>
-          <Text
-            style={[styles.accessHint, { color: colors.text.secondary }]}
-          >
-            Fungsi tiap efek, contoh pakai, dan quick tips
+          <Text style={[styles.accessHint, { color: colors.text.secondary }]}>
+            {guide.hint}
           </Text>
         </View>
         <ChevronRight size={18} color={colors.text.secondary} />
       </TouchableOpacity>
-      <DspGuideModal visible={visible} onClose={close} />
+      <ModeGuideModal guide={guide} visible={visible} onClose={close} />
     </>
   );
 });
 
-interface DspGuideModalProps {
+interface ModeGuideModalProps {
+  guide: ModeGuide;
   visible: boolean;
   onClose: () => void;
 }
 
-export const DspGuideModal = memo(function DspGuideModal({
+export const ModeGuideModal = memo(function ModeGuideModal({
+  guide,
   visible,
   onClose,
-}: DspGuideModalProps) {
+}: ModeGuideModalProps) {
   const { theme } = useTheme();
   const colors = theme.colors;
   const spacing = theme.spacing;
@@ -92,7 +92,7 @@ export const DspGuideModal = memo(function DspGuideModal({
         <Pressable
           style={styles.overlayTap}
           onPress={onClose}
-          accessibilityLabel="Tutup panduan DSP"
+          accessibilityLabel={`Tutup ${guide.title}`}
         />
         <View
           style={[
@@ -106,12 +106,12 @@ export const DspGuideModal = memo(function DspGuideModal({
         >
           <View style={styles.header}>
             <Text style={[styles.title, { color: colors.text.primary }]}>
-              Panduan DSP
+              {guide.title}
             </Text>
             <TouchableOpacity
               onPress={onClose}
               accessibilityRole="button"
-              accessibilityLabel="Tutup panduan DSP"
+              accessibilityLabel={`Tutup ${guide.title}`}
               style={styles.closeBtn}
             >
               <X size={20} color={colors.text.secondary} />
@@ -121,14 +121,11 @@ export const DspGuideModal = memo(function DspGuideModal({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: spacing.lg }}
           >
-            <Text
-              style={[styles.intro, { color: colors.text.secondary }]}
-            >
-              DSP mengubah suara sebelum sampai ke telinga. Tiap efek punya
-              tugas sendiri — pakai seperlunya, bukan semuanya sekaligus.
+            <Text style={[styles.intro, { color: colors.text.secondary }]}>
+              {guide.intro}
             </Text>
 
-            {DSP_GUIDE_SECTIONS.map((section) => (
+            {guide.sections.map((section) => (
               <View key={section.id} style={styles.section}>
                 <Text
                   style={[
@@ -141,10 +138,7 @@ export const DspGuideModal = memo(function DspGuideModal({
                 {section.items.map((item) => (
                   <View key={item.name} style={styles.item}>
                     <Text
-                      style={[
-                        styles.itemName,
-                        { color: colors.text.primary },
-                      ]}
+                      style={[styles.itemName, { color: colors.text.primary }]}
                     >
                       {item.name}
                     </Text>
@@ -163,28 +157,19 @@ export const DspGuideModal = memo(function DspGuideModal({
 
             <View style={styles.section}>
               <Text
-                style={[
-                  styles.sectionTitle,
-                  { color: colors.accent.primary },
-                ]}
+                style={[styles.sectionTitle, { color: colors.accent.primary }]}
               >
-                Contoh Pakai
+                {guide.examplesTitle}
               </Text>
-              {DSP_GUIDE_EXAMPLES.map((example) => (
+              {guide.examples.map((example) => (
                 <View key={example.title} style={styles.item}>
                   <Text
-                    style={[
-                      styles.itemName,
-                      { color: colors.text.primary },
-                    ]}
+                    style={[styles.itemName, { color: colors.text.primary }]}
                   >
                     {example.title}
                   </Text>
                   <Text
-                    style={[
-                      styles.itemDesc,
-                      { color: colors.text.secondary },
-                    ]}
+                    style={[styles.itemDesc, { color: colors.text.secondary }]}
                   >
                     {example.recipe}
                   </Text>
@@ -194,14 +179,11 @@ export const DspGuideModal = memo(function DspGuideModal({
 
             <View style={styles.section}>
               <Text
-                style={[
-                  styles.sectionTitle,
-                  { color: colors.accent.primary },
-                ]}
+                style={[styles.sectionTitle, { color: colors.accent.primary }]}
               >
-                Quick Tips
+                {guide.tipsTitle}
               </Text>
-              {DSP_GUIDE_QUICK_TIPS.map((tip) => (
+              {guide.tips.map((tip) => (
                 <View key={tip} style={styles.tipRow}>
                   <Text
                     style={[styles.tipBullet, { color: colors.accent.primary }]}
